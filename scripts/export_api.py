@@ -167,6 +167,9 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.version.router", None, None),
     # One line per API request, nothing of the visitor (layer 1, a pure ASGI middleware).
     ("eifi1_server_kit.request_log", None, None),
+    # The PostgreSQL pytest plugin for an app's tests: a database per worker, the safe drop, the
+    # guard against the developer's database, models equal migrations.
+    ("eifi1_server_kit.database.testing", None, None),
 )
 
 Json = dict[str, Any]
@@ -502,6 +505,9 @@ def describe_member(module: ModuleType, name: str) -> Json:
         return _describe_class(name, value)
     if inspect.isfunction(value) or inspect.isbuiltin(value):
         return _describe_function(name, value)
+    wrapped = getattr(value, "_get_wrapped_function", None)
+    if callable(wrapped):  # a pytest fixture (0.33, database.testing): its function, decorator and all
+        return _describe_function(name, wrapped())
     return _describe_constant(module.__name__, name, value)
 
 

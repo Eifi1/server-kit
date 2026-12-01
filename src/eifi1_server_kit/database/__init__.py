@@ -20,7 +20,8 @@ written once:
 The request's session as FastAPI dependencies, function-scoped, is
 :mod:`eifi1_server_kit.database.dependencies` (the ``fastapi`` extra too); the schema-drift
 check at boot, advisory or refusing, :mod:`eifi1_server_kit.database.schema` (the app's Alembic,
-read lazily). The kit's stores flush and never commit: the commit is the unit of work's.
+read lazily); the app's tests on PostgreSQL, :mod:`eifi1_server_kit.database.testing` (a pytest
+plugin). The kit's stores flush and never commit: the commit is the unit of work's.
 """
 
 from eifi1_server_kit.database.after_commit import Send, owe, owe_on_rollback

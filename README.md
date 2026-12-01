@@ -2453,6 +2453,79 @@ its routes and dependencies on `DbSession`. A command (the migrations, the seed,
 calls `await database.ensure_reachable(hint="Run once: bash scripts/setup-postgres.sh")` before
 any work.
 
+### `eifi1_server_kit.database.testing`
+
+A pytest plugin for an app's tests on PostgreSQL (0.33): Staunlabor's per-worker database and
+its drop without `WITH (FORCE)`, Kurvenschmiede's run token, orphan sweep and models-equal-
+migrations test, keksdose's guard that no test opens the developer's database, kastlan's skipped
+database suite as a failure in the gate. Loaded from the app's root `conftest.py`:
+
+```python
+pytest_plugins = ["eifi1_server_kit.database.testing"]
+
+
+@pytest.fixture(scope="session")
+def postgres_maintenance_url() -> str:  # a throwaway database whose role has CREATEDB
+    return postgres_url_or_skip(os.environ.get("STAUNLABOR_TEST_DATABASE_URL", DEFAULT_TEST_URL))
+
+
+@pytest.fixture(scope="session")
+def postgres_metadata() -> MetaData:
+    return Base.metadata
+```
+
+| Fixture | What |
+|---|---|
+| `postgres_maintenance_url` (session) | Override it; by default `EIFI1_TEST_POSTGRES_URL`, through `postgres_url_or_skip(url, *, required=None)`: unset skips the tests that need it, or fails them with `EIFI1_REQUIRE_POSTGRES=1` (the gate's and CI's), so a skipped database suite never reports green |
+| `postgres_metadata` (session) | Override it: the app's `Base.metadata` |
+| `postgres_stem`, `postgres_worker_id`, `postgres_allowed_databases` (session) | The names' stem (the maintenance database's name), pytest-xdist's worker or `master`, and PostgreSQL databases besides the plugin's that tests may open (keksdose's integration database; none) |
+| `postgres_worker_url` (session) | This worker's database, `worker_database_name(stem, worker)` = `<stem>_<worker>_p<pid>`, the models built (`create_all`), dropped at the end; crashed runs' databases (their pid gone) swept first |
+| `postgres_database` | That database with every table emptied (DELETE, children first) and every sequence restarted, for this test |
+| `postgres_empty_database` | An empty database of the test's own (`…_migrations_p<pid>`), for `alembic upgrade head`, dropped after |
+
+**The drop** (`drop_database(url, name, *, attempts=5, pause=1.0)`) ends only the role's own
+sessions on the database, then a plain `DROP DATABASE IF EXISTS`, retried while PostgreSQL
+answers 55006 ("being accessed by other users"): never `WITH (FORCE)`, which also ended an
+autovacuum worker's session — the bootstrap superuser's, which the test role may not signal — and
+failed the drop under a gate's load. The refusal is read by its SQLSTATE (`sqlstate(exc)`),
+through the dialect's wrapper to the driver's. `create_database`, `maintenance(url, *statements)`
+(under the advisory lock `DDL_LOCK`, one worker at a time), `sweep_orphans(url, stem)`
+(`WORKER_DATABASE`, `owner_is_gone`), `build_schema`, `empty_tables` and `with_database` are the
+pieces, for an app's own fixtures.
+
+**The guard**: while the plugin is loaded, every connection to a PostgreSQL database other than
+the maintenance database, one of the stem's worker shape or `postgres_allowed_databases` is
+refused before it opens (`ForeignDatabaseError`), whoever built the engine — keksdose's dev #543,
+a job's own session stamping fossils into the developer's database for days. SQLite passes.
+`refuse_foreign_databases(allow)` and `only_test_databases(...)` are it, for a session of an
+app's own.
+
+**Models equal migrations**, on `postgres_empty_database` (Alembic is the app's; these three
+import it):
+
+```python
+async def test_the_migrations_build_exactly_what_the_models_describe(postgres_empty_database: str) -> None:
+    engine = create_async_engine(postgres_empty_database)
+    try:
+        async with engine.begin() as connection:  # Staunlabor's env.py takes the connection
+            await connection.run_sync(lambda sync: command.upgrade(alembic_config(sync), "head"))
+        async with engine.connect() as connection:  # types and server defaults compared too
+            assert await connection.run_sync(schema_differences, Base.metadata) == []
+    finally:
+        await engine.dispose()
+
+
+def test_the_chain_is_one_line() -> None:
+    assert migration_chain_problems(BACKEND / "alembic") == []
+
+
+def test_no_revision_imports_the_app() -> None:
+    assert revisions_importing(BACKEND / "alembic", "staunlabor") == []
+```
+
+The kit's own suite loads it too (`tests/conftest.py`): `tests/test_sql_on_postgresql.py` runs on
+`postgres_database` when `EIFI1_TEST_POSTGRES_URL` is set.
+
 ### `eifi1_server_kit.version`
 
 The running version, its changelog and the health check (0.33): keksdose's `/health` and
@@ -2794,7 +2867,9 @@ and imports nothing for it (`eifi1_server_kit.auth.sql._UtcDateTime()` in 0.29),
 revision fails; with it, `sa.DateTime(timezone=True)`, the `timestamptz` the database holds,
 so the revision needs nothing of the kit. Hold the migrations to the models with a test that
 runs `alembic upgrade head` on an empty database and asks Alembic's `compare_metadata` for
-the differences (`[]`), as Staunlabor's `tests/api/test_migrations.py` does.
+the differences (`[]`), as Staunlabor's `tests/api/test_migrations.py` does — since 0.33 the
+kit's [`database.testing`](#eifi1_server_kitdatabasetesting) plugin has the database
+(`postgres_empty_database`) and the comparison (`schema_differences`).
 
 **4. The unit of work** is one session per request, committed when the route returned and
 rolled back when it raised, and it MUST be function-scoped. Since 0.33 it is the kit's

@@ -119,6 +119,21 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `log_lines(logger)` (keksdose's and kastlan's logging). `route_template(scope)` reads the
   template on FastAPI 0.15x's included routers too; `errors`' crash line uses it.
 
+* **database.testing (round A of the kit inventory A11): a pytest plugin for an app's tests on
+  PostgreSQL.** `pytest_plugins = ["eifi1_server_kit.database.testing"]`, with the app's
+  `postgres_maintenance_url` and `postgres_metadata`: `postgres_worker_url` (a database per
+  worker and run, `<stem>_<worker>_p<pid>`, the models built, crashed runs' databases swept),
+  `postgres_database` (emptied and its sequences restarted per test), `postgres_empty_database`
+  (for the migrations). `drop_database` is Staunlabor's fix — the role's own sessions ended, then
+  a plain DROP retried on SQLSTATE 55006, never `WITH (FORCE)` — the refusal read by its SQLSTATE
+  through the dialect's wrapper (Kurvenschmiede's finding). While loaded, no test may open a
+  PostgreSQL database but the plugin's (`ForeignDatabaseError`, keksdose's dev #543).
+  `schema_differences`, `migration_chain_problems` and `revisions_importing` are the
+  models-equal-migrations checks. No database configured skips, or fails with
+  `EIFI1_REQUIRE_POSTGRES=1` (kastlan's). The kit's own suite loads it (`tests/conftest.py`), and
+  `tests/test_sql_on_postgresql.py` no longer drops `WITH (FORCE)`. The API export describes a
+  pytest fixture by its function.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

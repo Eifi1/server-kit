@@ -45,6 +45,7 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.database",
         "eifi1_server_kit.database.dependencies",
         "eifi1_server_kit.database.schema",
+        "eifi1_server_kit.database.testing",
         "eifi1_server_kit.demo",
         "eifi1_server_kit.dependency_audit",
         "eifi1_server_kit.dev_switch",

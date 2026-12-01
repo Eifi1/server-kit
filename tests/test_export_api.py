@@ -124,6 +124,7 @@ PLUMBING = (
     "eifi1_server_kit.version",
     "eifi1_server_kit.version.router",
     "eifi1_server_kit.request_log",
+    "eifi1_server_kit.database.testing",
 )
 
 
@@ -160,6 +161,8 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.database.dependencies",
         # The schema-drift check at boot (0.33), reading the app's Alembic lazily.
         "eifi1_server_kit.database.schema",
+        # The PostgreSQL pytest plugin (0.33) for an app's tests.
+        "eifi1_server_kit.database.testing",
         # The dev switch's two routes (0.33), behind the `fastapi` extra.
         "eifi1_server_kit.dev_switch.router",
         "eifi1_server_kit.feedback.router",
@@ -206,6 +209,12 @@ def test_the_members_are_each_modules_all_in_order(data: dict[str, Any]) -> None
 
 def test_members_are_described_by_kind(data: dict[str, Any]) -> None:
     members = {(module["name"], member["name"]): member for module in data["modules"] for member in module["members"]}
+
+    # A pytest fixture (0.33) is described by its function, decorator and all.
+    fixture = members["eifi1_server_kit.database.testing", "postgres_worker_url"]
+    assert fixture["kind"] == "function"
+    assert fixture["signature"].startswith("@pytest.fixture(scope='session') postgres_worker_url(")
+    assert fixture["doc"].startswith("This worker's own database")
 
     pick = members["eifi1_server_kit.mail", "pick"]
     assert pick["kind"] == "function"
