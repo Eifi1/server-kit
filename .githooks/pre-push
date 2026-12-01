@@ -17,10 +17,13 @@ else
   echo "pre-push: node is not installed; the commit-message check is skipped."
 fi
 
-# 2. Dependabot's half, locally (scripts/check-dependencies.py; Marcel, 2026-10-16, as
-#    keksdose's): an open Dependabot alert blocks the push; newer minor/patch versions
-#    are listed, never blocking. It replaces Dependabot's uv version-update PRs.
-#    SKIP_DEPENDENCY_CHECK=1 skips it. A push of tags or deletes only needs nothing.
+# 2. Dependabot's half, locally (the kit's own eifi1_server_kit.dependency_check, 0.33, the
+#    module every app's hook runs; Marcel, 2026-10-16, as keksdose's): an open Dependabot
+#    alert blocks the push unless this branch's lockfile already fixes it; newer
+#    minor/patch versions are listed, never blocking. It replaces Dependabot's uv
+#    version-update PRs. No [tool.eifi1-server-kit.dependency-check] table here: gh's
+#    repository of the checkout, no npm project, no holds. SKIP_DEPENDENCY_CHECK=1 skips
+#    it. A push of tags or deletes only needs nothing.
 tips=""
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -n "$local_ref" ] || continue
@@ -31,4 +34,4 @@ done <<EOF
 $input
 EOF
 [ -n "$tips" ] || exit 0
-uv run --quiet --no-sync python -I scripts/check-dependencies.py </dev/null || exit 1
+uv run --quiet --no-sync python -I -m eifi1_server_kit.dependency_check </dev/null || exit 1

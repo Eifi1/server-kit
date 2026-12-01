@@ -2655,7 +2655,64 @@ deprecated one prints a line. Standard library only, so it needs no extra.
 repeatable, the reason required (exit `2` without one) and printed on every run. uv leaves
 the advisory out only while no fixed version exists, so it blocks again the day a fix ships.
 It replaces `pip-audit` in each app's `check:security:backend`, which failed on any severity;
-the Dependabot check before a push (`scripts/check-dependencies.py`) stays beside it.
+the [Dependabot check before a push](#the-dependency-check-before-a-push) stays beside it.
+
+## The dependency check before a push
+
+Dependabot, locally (0.33, `eifi1_server_kit.dependency_check`): keksdose's
+`scripts/check-dependencies.py` of 2026-10-16, which Kurvenschmiede, Staunlabor, kastlan and this
+repository copied and let drift, as one module, each app's differences in its `pyproject.toml`
+(Marcel, 2026-12-01: the apps' Python tooling lives in the kit). The app's pre-push hook runs it
+from its uv project with the app's own Python, which has the kit and `tomllib`:
+
+```sh
+uv run --directory backend --frozen python -I -m eifi1_server_kit.dependency_check </dev/null || exit 1
+```
+
+| Exit | Means |
+|---|---|
+| `0` | no open Dependabot alert, or each one already fixed on this branch; offline, without `gh` or without its login, a warning and a pass (the gate's audits need no GitHub). `SKIP_DEPENDENCY_CHECK=1` skips the whole check |
+| `1` | an open alert this branch does not fix, listed with its severity, summary, fixed-in version and link |
+| `2` | the configuration cannot be read (a key it does not know, a value of another shape, no `pyproject.toml`), or a bad flag — never a pass |
+
+**The alerts** are one `gh api` call. GitHub files an alert against the default branch's
+lockfiles, so the push carrying a fix used to be blocked by the alert it fixes (keksdose,
+2026-10-23: 52 of them). An alert passes when the lockfile nearest its manifest in this checkout
+(`package-lock.json` for npm, `uv.lock` for pip; a workspace's `frontend/package.json` resolves in
+the root's lockfile) holds every copy of the package at or past the first patched version, or no
+longer holds it — kastlan's rule (npm only) and keksdose's (both ecosystems, fixed paths) as one.
+A lockfile that cannot be read never counts as fixed.
+
+**The report** never blocks: `npm outdated` in each npm project, with `--workspaces
+--include-workspace-root` where its `package.json` names workspaces, and `uv pip list --outdated`
+for the direct dependencies — `[project] dependencies`, the extras (new: the copies left them
+out) and every dependency group. A major is left out as Dependabot's semver-major ignore reads it
+(the first number, so a 0.x minor is an update); npm's newest within the current major is still a
+line. A tool without an answer is a warning, never "current".
+
+**The configuration** is a table rather than flags, so the hook's line is the same in every app
+and each hold keeps its reason beside it:
+
+```toml
+[tool.eifi1-server-kit.dependency-check]
+repo = "Eifi1/kastlan"   # default: the checkout's GitHub repository, as gh resolves {owner}/{repo}
+npm = [".", "frontend"]  # npm projects from the repository's top; default "." when it has a package.json
+
+[tool.eifi1-server-kit.dependency-check.holds]
+"@eifi1/ui-kit" = "*"    # never proposed: adopted in kit rounds, not as a bump
+fastapi = "0.137"        # the first version NOT to propose (while the app is below it)
+```
+
+**Moving an app onto it** — the kit does not edit the apps; each does this in its next round.
+`repo` needs no line anywhere: every checkout has one GitHub remote, which gh resolves.
+
+| App | Deletes | Its pre-push hook instead | Its `pyproject.toml` gains |
+|---|---|---|---|
+| keksdose | `scripts/check-dependencies.py` | `uv run --directory backend --frozen python -I -m eifi1_server_kit.dependency_check </dev/null \|\| exit 1` in `.husky/pre-push` (was the system `python3`, which has no kit) | `backend/pyproject.toml`: `holds` `fastapi = "0.137"`, `"@eifi1/ui-kit" = "*"`, `jsdom = "30.1"`, their reasons as comments |
+| Kurvenschmiede | `scripts/check-dependencies.py` | the same line in `.husky/pre-push` (was `… python -I ../scripts/check-dependencies.py`) | `backend/pyproject.toml`: `holds` `"@eifi1/ui-kit" = "*"` |
+| Staunlabor | `scripts/check-dependencies.py` | the same line in `.husky/pre-push` | `backend/pyproject.toml`: `holds` `"@eifi1/ui-kit" = "*"` |
+| kastlan | `scripts/check-dependencies.py` | `uv run --frozen python -I -m eifi1_server_kit.dependency_check </dev/null \|\| exit 1` in `.husky/pre-push` (was the system `python3`) | `pyproject.toml`: `npm = [".", "frontend"]` (two projects, no workspaces); `holds` `"@eifi1/ui-kit" = "*"`, `eifi1-server-kit = "*"` |
+| server-kit | `scripts/check-dependencies.py` (done in 0.33) | `.githooks/pre-push`: `uv run --quiet --no-sync python -I -m eifi1_server_kit.dependency_check` | nothing |
 
 ## Adopting layer 1
 
@@ -3133,11 +3190,12 @@ with the kit's own [dependency audit](#the-dependency-audit), the command every 
 gate runs; this repository accepts no advisory today.
 
 **Dependencies before a push** (0.13.1, as keksdose's): enable the hook once per clone with
-`git config core.hooksPath .githooks`. `.githooks/pre-push` runs
-`scripts/check-dependencies.py`: an open Dependabot alert blocks the push, and newer
-minor/patch versions of the direct dependencies are listed without blocking. Dependabot no
-longer opens uv version-update PRs; GitHub Actions keep theirs. `SKIP_DEPENDENCY_CHECK=1`
-skips it.
+`git config core.hooksPath .githooks`. `.githooks/pre-push` runs the kit's own
+[dependency check](#the-dependency-check-before-a-push) (`python -I -m
+eifi1_server_kit.dependency_check`, 0.33; no table in `pyproject.toml`): an open Dependabot alert
+blocks the push unless the branch already fixes it, and newer minor/patch versions of the direct
+dependencies are listed without blocking. Dependabot no longer opens uv version-update PRs;
+GitHub Actions keep theirs. `SKIP_DEPENDENCY_CHECK=1` skips it.
 
 **The API export.** The kit's documentation lives in the ui-kit showcase, as its "Server
 kit" group (Marcel, 2026-10-07). `scripts/export_api.py` reads the installed package —

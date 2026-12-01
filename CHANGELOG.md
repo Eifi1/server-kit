@@ -134,6 +134,20 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `tests/test_sql_on_postgresql.py` no longer drops `WITH (FORCE)`. The API export describes a
   pytest fixture by its function.
 
+* **dependency_check (the apps' repository tooling): Dependabot, locally, as one module.**
+  `python -I -m eifi1_server_kit.dependency_check`, run by an app's pre-push hook from its uv
+  project: GitHub's open Dependabot alerts block the push (exit 1) unless the lockfile nearest the
+  alert's manifest already holds every copy of the package at or past the fix, or no longer holds
+  it (kastlan's and keksdose's rule, now for npm and uv alike); offline or without a `gh` login it
+  warns and passes. Newer minor and patch versions of the direct dependencies — `[project]
+  dependencies`, the extras (new) and every dependency group, and each npm project, its workspaces
+  read from its `package.json` — are a report that never blocks; majors are left out, holds held.
+  Each app's differences are `[tool.eifi1-server-kit.dependency-check]` in its `pyproject.toml`
+  (`repo`, default the checkout's; `npm`; `holds`, `"*"` for never), a key it does not know exit
+  2. `SKIP_DEPENDENCY_CHECK=1` skips it. It replaces the `scripts/check-dependencies.py` of
+  keksdose, Kurvenschmiede, Staunlabor, kastlan and this repository, whose own is deleted (its
+  hook runs the module); the README says what each app deletes and what its hook runs instead.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

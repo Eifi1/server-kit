@@ -114,8 +114,8 @@ def test_the_export_has_format_version_1s_shape(data: dict[str, Any]) -> None:
     assert json.loads(json.dumps(data)) == data
 
 
-#: The apps' plumbing (0.33, round A of the kit inventory): lifted from their copies, no ui-kit
-#: contract behind it, so exported without one, in the exporter's order.
+#: The apps' plumbing and repository tooling (0.33, round A of the kit inventory): lifted from their
+#: copies, no ui-kit contract behind it, so exported without one, in the exporter's order.
 PLUMBING = (
     "eifi1_server_kit.app_routes",
     "eifi1_server_kit.database",
@@ -125,6 +125,7 @@ PLUMBING = (
     "eifi1_server_kit.version.router",
     "eifi1_server_kit.request_log",
     "eifi1_server_kit.database.testing",
+    "eifi1_server_kit.dependency_check",
 )
 
 

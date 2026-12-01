@@ -15,7 +15,8 @@ uv sync --locked
 # (no severity anywhere counts as high), and the step fails whenever uv's report is not one
 # it can read. An advisory accepted on purpose while it has no fix is one more
 # `--ignore-until-fixed ID="reason"` on the line below. None today. Dependabot's open alerts
-# are scripts/check-dependencies.py's, before a push; this runs on every check, CI's too.
+# are the kit's eifi1_server_kit.dependency_check's, before a push (.githooks/pre-push); this
+# runs on every check, CI's too.
 uv run --no-sync python -I -m eifi1_server_kit.dependency_audit
 uv run ruff check .
 uv run ruff format --check .
