@@ -188,6 +188,66 @@ written once (server-services §2, §4.1). The ports and the service come with
   then applies the row (one write per store, the report last); a status `PATCH` alone
   writes no reply and sends nothing. `outcome` is frozen for this release.
 
+### `eifi1_server_kit.feedback.loop` — the feedback loop as a command
+
+Kurvenschmiede's `feedback_loop.py` (0.34, round B of the kit inventory) on the kit's
+`FeedbackService` and the app's stores: read what people reported, then write back what was done,
+as a command rather than SQL typed by hand. keksdose's `scripts/feedback-live-*.sh` and kastlan's
+`scripts/feedback-db.sh` typed that SQL over a Cloud SQL proxy; the proxy, the role and the
+password stay the app's operations, and the command runs on whatever database the app's session
+factory opens. No FastAPI, no SQLAlchemy of its own.
+
+```text
+python -m <app>.feedback_loop                         # the queue
+python -m <app>.feedback_loop --all                   # every report
+python -m <app>.feedback_loop --show 13 [--save-attachments /tmp]
+python -m <app>.feedback_loop --resolve 13 --outcome "…" [--status POSTPONED] [--page /path]
+python -m <app>.feedback_loop --file --title "…" [--body "…"] [--category BUG] [--page /path]
+```
+
+The app's module is its binding and one call:
+
+```python
+from eifi1_server_kit.dev_switch import database_is_local
+from eifi1_server_kit.feedback.loop import FeedbackLoopDeps, mail_reaches_nobody, run_feedback_loop
+from eifi1_server_kit.feedback.sql import first_admin_actor
+
+DEPS = FeedbackLoopDeps(
+    session=database.sessions,
+    ready=lambda: database.ensure_reachable(hint="Run once: npm run db:setup"),
+    close=database.dispose,
+    service=loop_feedback_service,  # its FeedbackService on the session, WITHOUT alerts
+    acting_admin=lambda session: first_admin_actor(session, User, role="ADMIN"),
+    files=lambda session: feedback_storage(session),  # its SqlAttachmentStorage
+    mail_guard=lambda: mail_reaches_nobody(
+        mailer.backend, database_url=settings.database_url,
+        database_is_local=database_is_local(settings.database_url), app="kurvenschmiede",
+    ),
+    mails_sent=sent_after_commit,  # optional: [(kind, sent)] for --resolve's line
+    queue=QUEUE_STATUSES | {FeedbackStatus.OPEN},  # Kurvenschmiede's documented difference
+)
+
+if __name__ == "__main__":
+    run_feedback_loop(DEPS)
+```
+
+| Rule | What |
+|---|---|
+| Whom it acts as | `acting_admin`; `feedback.sql.first_admin_actor(session, accounts, *, role)` is the active account holding `role` with the lowest id, as a `FeedbackActor`. No sign-in, no token in a script |
+| The queue | `queue`, by default the contract's `QUEUE_STATUSES` (released for work or being worked on); Kurvenschmiede adds OPEN. `--all` lists every report |
+| `--resolve` | A reply through `FeedbackService.reply`: the kit's bounds (1–8000 characters after trimming, checked before anything is read), its status plan (`resolved_at` too), the reply store's `feedback_answered` armed for the commit. **IN_EVALUATION by default**: the reporter looks next; DONE is never the loop's. `--page` corrects the context's `url` and `route` through the repository |
+| The mail guard | `mail_reaches_nobody(backend, *, database_url, database_is_local, app)`: while the mail goes to the console and the database is not this machine's own, `--resolve` refuses with a sentence naming `<APP>_EMAIL_BACKEND` and the database without its user or password |
+| `--file` | Under the first admin through `FeedbackService.create`, with `{"url": page, "route": page without its query, "ua": "feedback-loop"}` (`LOOP_USER_AGENT`) as its context |
+| `--show` | The head (browser, build, a crash's count), the body, the replies, reworks and comments merged oldest first (`[hidden]` marked), and the report's files with their sizes, read through the app's `AttachmentStorage` as the admin; `--save-attachments DIR` writes them as `feedback-<id>-<n><suffix>` (the suffix only up to 8 characters), a file whose bytes are gone as `(missing)`. Without `files` they are listed "not read" |
+| The screen | Never an address: names through the app's `PeopleLookup`, `?` for one it does not name, "a deleted user" for an erased one |
+| The rest | One commit, at the end of a write (`commit`); every refusal a `SystemExit` with its sentence before anything is written; `ready`'s `DatabaseUnreachableError` printed as its sentence. `feedback_loop(deps, args)` is the async core, `feedback_loop_parser()` the command line; `page_of`, `queue_line`, `report_text`, `save_attachments`, `mail_line`, `LoopThread`, `LoopFile` are public for an app's own command |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `backend/kurvenschmiede/feedback_loop.py` down to its binding: `_rows`, `_authors`, `page_of`, `rework_counts`, `Thread`/`thread_of`, `_line`, `_full`, `save_attachments`, `mail_reaches_nobody`, `_mail_line`, `_first_admin`, `resolve`, `file_report`, `main`, `_parser` | the binding above (`queue=QUEUE_STATUSES \| {OPEN}`); `read_files` stays only while its pre-0061 sealed column holds bytes the object store does not |
+| keksdose | the SQL in `scripts/feedback-live-read.sh` and `feedback-live-write.sh` | a `keksdose/feedback_loop.py` binding, run over the proxy that `feedback-live-lib.sh` and `-setup.sh` keep starting (with the least-privilege `keksdose_feedback` role); its `KeksdoseMailer`'s backend in the guard |
+| kastlan (after its pause) | `scripts/feedback-db.sh`'s raw SQL | the same binding, the script still starting its proxy and reading the password from Secret Manager, the RLS bypass on the session (`session.info`) |
+
 ### `eifi1_server_kit.uploads`
 
 `check_upload(data, declared_type)` → `CheckedUpload(media_type, extension, disposition,

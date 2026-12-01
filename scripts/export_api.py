@@ -134,6 +134,9 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.feedback.router", "docs/server-services-harmonization.md", "§2.9"),
     # Layer 2's ready tables and stores (0.31), behind the `sql` extra, as the accounts' are.
     ("eifi1_server_kit.feedback.sql", "docs/server-services-harmonization.md", "§2"),
+    # The feedback loop (0.34, round B): Kurvenschmiede's command on the service and the app's
+    # stores, no FastAPI — the CLI server-services §2.1 names.
+    ("eifi1_server_kit.feedback.loop", "docs/server-services-harmonization.md", "§2.1"),
     ("eifi1_server_kit.tours", "docs/tours-harmonization.md", "§10.2, §10.3"),
     ("eifi1_server_kit.tours.router", "docs/tours-harmonization.md", "§10.3"),
     # The ready table and its store (0.34, round B), behind the `sql` extra: Kurvenschmiede's and

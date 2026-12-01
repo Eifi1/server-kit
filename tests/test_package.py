@@ -54,6 +54,7 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.dev_switch.router",
         "eifi1_server_kit.errors",
         "eifi1_server_kit.feedback",
+        "eifi1_server_kit.feedback.loop",
         "eifi1_server_kit.feedback.router",
         "eifi1_server_kit.feedback.testing",
         "eifi1_server_kit.jobs",
@@ -98,7 +99,7 @@ def test_feedback_layer_2_loads_no_web_framework() -> None:
     CLI such as Kurvenschmiede's ``feedback_loop.py`` (server-services §2.1). A fresh
     interpreter, so nothing another test imported counts."""
     probe = (
-        "import sys, eifi1_server_kit.feedback, eifi1_server_kit.feedback.testing;"
+        "import sys, eifi1_server_kit.feedback, eifi1_server_kit.feedback.testing, eifi1_server_kit.feedback.loop;"
         "print(sorted({name.split('.')[0] for name in sys.modules} & {'fastapi', 'httpx', 'sqlalchemy'}))"
     )
     loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout

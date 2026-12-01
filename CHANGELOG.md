@@ -12,6 +12,18 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Added
 
+* **feedback (round B of the kit inventory): the feedback loop as a command.** `feedback.loop`:
+  `FeedbackLoopDeps` (the app's session, its `FeedbackService` without alerts, whom it acts as,
+  its attachment storage, its mail guard) and `run_feedback_loop(deps)` — the queue
+  (`QUEUE_STATUSES`, the app's own with `queue=`), `--all`, `--show` with `--save-attachments`,
+  `--resolve` (a reply as the first admin through `FeedbackService.reply`, IN_EVALUATION by
+  default, `--page` correcting where it is about) and `--file` (through `FeedbackService.create`,
+  `"ua": "feedback-loop"`), committed once; `mail_reaches_nobody` refuses `--resolve` while the
+  mail goes to the console against a database that is not this machine's; never an address on the
+  screen. `feedback.sql.first_admin_actor(session, accounts, *, role)`: the active admin with the
+  lowest id as a `FeedbackActor`. Kurvenschmiede's `feedback_loop.py`, in place of keksdose's
+  `feedback-live-*.sh` SQL and kastlan's `feedback-db.sh`. No FastAPI; no SQLAlchemy but the app's.
+
 * **jobs (round B of the kit inventory): the job registry and its one route.** `jobs` is a package
   now (its 0.8 names unchanged). `Job(name, run, description, schedule)`, `JobRegistry` (a
   mapping in its order; `run(name)` → `JobOutcome {job, done, complete}`, shielded from a caller
