@@ -59,11 +59,14 @@ models, sessions or commits. Import from the submodules:
   the SQLAlchemy stamping in ``sync.mixin`` (the ``sync`` extra); the fake in ``sync.testing``;
 * :mod:`eifi1_server_kit.clock` — layer 2's clock, an aware UTC ``datetime``;
 * :mod:`eifi1_server_kit.errors` — every kit refusal answered at its contract status;
-* :mod:`eifi1_server_kit.dependency_audit` — the dependency audit for every backend's gate (0.21):
-  ``python -m eifi1_server_kit.dependency_audit``, high and critical block, as the ui-kit's npm audit.
 * :mod:`eifi1_server_kit.app_routes` — the routes built once (0.33, keksdose's cold start): a
   router that records its routes, ``mount`` building each once on the app, and the shared
-  dependencies analysed once (the ``fastapi`` extra).
+  dependencies analysed once (the ``fastapi`` extra);
+* :mod:`eifi1_server_kit.database` — the app's database (0.33): its settings with the shared
+  pool's cap, the engine, a session per request committed function-scoped
+  (``database.dependencies``), a job's one connection (the ``sql`` extra);
+* :mod:`eifi1_server_kit.dependency_audit` — the dependency audit for every backend's gate (0.21):
+  ``python -m eifi1_server_kit.dependency_audit``, high and critical block, as the ui-kit's npm audit.
 
 The contracts are ``docs/feedback-harmonization.md``, ``docs/auth-harmonization.md``,
 ``docs/user-admin-harmonization.md``, ``docs/settings-harmonization.md``,

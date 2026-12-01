@@ -2270,6 +2270,62 @@ Hold it with a test that builds the app both ways — `mount` under the block, a
 `tests/unit/test_app_routes.py`, the kit's `tests/test_app_routes.py`), so a FastAPI upgrade that
 changes what an inclusion merges fails there rather than in a schema.
 
+### `eifi1_server_kit.database`
+
+The app's database (0.33): the settings, the engine, the sessions and the unit of work, which
+Staunlabor (`Database`, `request_session`), keksdose (`commit_boundary`, `background_session`,
+`release_for_long_wait`), Kurvenschmiede (`ensure_reachable`) and kastlan (the engine) each
+wrote. The **`sql` extra** (SQLAlchemy's asyncio extension); the request's session as FastAPI
+dependencies is `eifi1_server_kit.database.dependencies`, with the **`fastapi` extra** too. The
+driver (asyncpg) and the migrations stay the app's.
+
+| Area | Names |
+|---|---|
+| Settings | `DatabaseSettings`: `database_url` (required, never in a `repr`), `db_pool_size` **1**, `db_max_overflow` **1**, `db_pool_timeout` **10** s — Marcel's cap for every app on the shared instance (2026-11-13); keksdose sets its 2 and 2 |
+| The engine | `create_database_engine(settings, *, hide_parameters, job=False, **engine_options)`: the pool from the settings (a `job` engine exactly one connection; SQLite none), `hide_parameters` required, so a deployment's log never holds a failed statement's values; the app's own options after the kit's (kastlan's `pool_pre_ping`) |
+| One per app | `Database(settings, *, hide_parameters, **engine_options)` on `app.state.database`: `.engine`, `.sessions` (not expired on commit), `.unit_of_work()` (a session, committed on a clean end, rolled back on a raise), `.ensure_reachable(hint="")` → `DatabaseUnreachableError` naming the database without its password, what the driver said, and PostgreSQL's "password authentication failed" for a role that does not exist; `.dispose()` |
+| The unit of work | `unit_of_work(session)`: commit when the block ends cleanly, roll back when it raises; a writer's own commit inside it leaves nothing to do |
+| A job | `background_session(settings, *, hide_parameters)`: a short-lived engine with one connection, outside the app's pool, disposed at the end; the commit policy is the job's. `release_for_long_wait(session)`: COMMITS, and lets a job's one connection go before a long wait that needs no database (a model call) |
+| The request (`database.dependencies`) | `RequestSession` (`Annotated[AsyncSession, request_session]`), `request_session = Depends(request_unit_of_work, scope="function")`: the route's session, committed with it. Or keksdose's split: `db_session` / `DbSession` (the lifetime, request-scoped) and `commit_boundary`, function-scoped and app-wide. `database_of(request)`, `DATABASE_STATE` (`"database"`) |
+
+**The unit of work is function-scoped**, and that is why the kit ships it: a `yield`
+dependency's default scope (`"request"`) ends AFTER the response is sent, so a commit that fails
+there comes too late — the client was told 201 for a row that is not there (keksdose met it as
+Starlette's "response already started"). Function-scoped, the commit ends with the route and its
+failure is the answer's 500. It needs a FastAPI whose `Depends` takes `scope=`; the module says
+so on import otherwise.
+
+```python
+from eifi1_server_kit.database import Database, DatabaseSettings
+from eifi1_server_kit.database.dependencies import RequestSession
+
+
+class Settings(BaseSettings, DatabaseSettings):
+    model_config = SettingsConfigDict(env_prefix="STAUNLABOR_")
+    database_url: str = Field(default=DEV_DATABASE_URL, repr=False)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    await app.state.database.dispose()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(lifespan=lifespan)
+    app.state.database = Database(settings, hide_parameters=settings.deployed)  # True on a deployment
+    ...
+
+
+@router.post("/notes", status_code=201)
+async def add_note(body: NoteIn, session: RequestSession) -> NoteOut: ...  # committed before the 201
+```
+
+keksdose keeps its shape: `FastAPI(dependencies=[Depends(commit_boundary, scope="function")])`,
+its routes and dependencies on `DbSession`. A command (the migrations, the seed, a feedback CLI)
+calls `await database.ensure_reachable(hint="Run once: bash scripts/setup-postgres.sh")` before
+any work.
+
 ## Installing it in an app
 
 Apps depend on a **published** version — the wheel attached to a tagged GitHub Release, whose hash `uv.lock` pins —
@@ -2555,22 +2611,14 @@ runs `alembic upgrade head` on an empty database and asks Alembic's `compare_met
 the differences (`[]`), as Staunlabor's `tests/api/test_migrations.py` does.
 
 **4. The unit of work** is one session per request, committed when the route returned and
-rolled back when it raised, and it MUST be function-scoped:
+rolled back when it raised, and it MUST be function-scoped. Since 0.33 it is the kit's
+([`database`](#eifi1_server_kitdatabase)):
 
 ```python
-async def _unit_of_work(request: Request) -> AsyncIterator[AsyncSession]:
-    async with request.app.state.database.sessions() as session:  # expire_on_commit=False
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
-        else:
-            await session.commit()
+from eifi1_server_kit.database import Database
+from eifi1_server_kit.database.dependencies import RequestSession  # Depends(…, scope="function")
 
-
-request_session = Depends(_unit_of_work, scope="function")
-RequestSession = Annotated[AsyncSession, request_session]
+app.state.database = Database(settings, hide_parameters=deployed)  # in create_app; disposed in the lifespan
 ```
 
 A `yield` dependency's default scope (`"request"`) ends AFTER the response is sent, so a
@@ -2579,7 +2627,8 @@ is not there (keksdose met it as Starlette's "response already started"). Functi
 the commit ends with the route, and its failure is the answer's 500 (`scope=` needs a FastAPI
 that has it: the kit's dev lock, 0.157, and Staunlabor's, 0.162, do). The kit's stores flush
 and never commit, and `SqlAfterCommit` sends the mails from that commit and drops them on a
-rollback. Staunlabor holds the order with a test:
+rollback. Staunlabor holds the order with a test (the kit's `tests/test_database.py` holds
+`RequestSession` to it too):
 
 ```python
 async def test_a_commit_that_fails_is_the_answer_s_500_and_writes_nothing(accounts, session, monkeypatch):

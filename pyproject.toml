@@ -46,7 +46,8 @@ sync = ["sqlalchemy>=2.0.0"]
 # `auth.sql` (layer 2, decision C of 2026-11-13): the account tables as declarative mixins
 # and the account ports' stores over them, on SQLAlchemy's asyncio extension (the apps'
 # AsyncSession, which needs greenlet). Imported lazily; the ports, the service and
-# `auth.testing` need none of it. The apps' floor, no ceiling.
+# `auth.testing` need none of it. The apps' floor, no ceiling. `database` (0.33): the engine,
+# the sessions and the unit of work on the same extension.
 sql = ["sqlalchemy[asyncio]>=2.0.0"]
 # `objects.GcsObjectStore` (0.26) reaches a Cloud Storage bucket through Google's own client,
 # keyless: Application Default Credentials, on Cloud Run the runtime service account. The

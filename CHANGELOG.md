@@ -20,6 +20,18 @@ entry in the Conventional Commit; this file is assembled from them at release.
   went from 4.3–5.7 s to 2.8–2.9 s with an identical OpenAPI; the kit's test compares a mounted
   app with an included one route for route and in the schema. The `fastapi` extra.
 
+* **database (round A of the kit inventory A2): the app's database, its settings and the unit of
+  work.** `DatabaseSettings` (`database_url`, and the shared instance's cap: `db_pool_size` 1,
+  `db_max_overflow` 1, `db_pool_timeout` 10 s), `create_database_engine` (`hide_parameters`
+  required; a `job` engine takes one connection), `Database` (one per app on
+  `app.state.database`: `.sessions`, `.unit_of_work()`, `.ensure_reachable(hint=)` →
+  `DatabaseUnreachableError`, `.dispose()`), `unit_of_work(session)`, `background_session` and
+  `release_for_long_wait` — Staunlabor's, keksdose's, Kurvenschmiede's and kastlan's copies as
+  one (the `sql` extra). `database.dependencies` (with the `fastapi` extra): `RequestSession` /
+  `request_session`, the route's session committed function-scoped, so a failing commit is the
+  answer's 500; or keksdose's `db_session` / `DbSession` with an app-wide `commit_boundary`. The
+  README's account-layer recipe uses it in place of its snippet.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

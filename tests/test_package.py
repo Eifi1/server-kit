@@ -42,6 +42,8 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.billing.testing",
         "eifi1_server_kit.clock",
         "eifi1_server_kit.cors",
+        "eifi1_server_kit.database",
+        "eifi1_server_kit.database.dependencies",
         "eifi1_server_kit.demo",
         "eifi1_server_kit.dependency_audit",
         "eifi1_server_kit.dev_switch",
@@ -89,6 +91,17 @@ def test_feedback_layer_2_loads_no_web_framework() -> None:
     probe = (
         "import sys, eifi1_server_kit.feedback, eifi1_server_kit.feedback.testing;"
         "print(sorted({name.split('.')[0] for name in sys.modules} & {'fastapi', 'httpx', 'sqlalchemy'}))"
+    )
+    loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout
+    assert loaded.strip() == "[]"
+
+
+def test_the_database_loads_no_web_framework() -> None:
+    """The engine, the sessions and the unit of work run without FastAPI (0.33): a job or a
+    command-line tool opens a ``Database`` with the ``sql`` extra alone. A fresh interpreter."""
+    probe = (
+        "import sys, eifi1_server_kit.database;"
+        "print(sorted({name.split('.')[0] for name in sys.modules} & {'fastapi', 'httpx'}))"
     )
     loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout
     assert loaded.strip() == "[]"

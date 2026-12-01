@@ -153,6 +153,10 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # The apps' own plumbing, lifted from their copies (0.33, round A of the kit inventory):
     # no ui-kit contract describes it. The routes built once (the `fastapi` extra).
     ("eifi1_server_kit.app_routes", None, None),
+    # The database, its settings and the unit of work (the `sql` extra), and the request's
+    # session as function-scoped FastAPI dependencies (with the `fastapi` extra).
+    ("eifi1_server_kit.database", None, None),
+    ("eifi1_server_kit.database.dependencies", None, None),
 )
 
 Json = dict[str, Any]
