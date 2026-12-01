@@ -118,6 +118,8 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.dev_switch.router", "docs/top-bar-harmonization.md", "§2.7, §6.1, §6.2, §6.3"),
     ("eifi1_server_kit.billing", "docs/billing-harmonization.md", "§10, §14"),
     ("eifi1_server_kit.jobs", "docs/billing-harmonization.md", "§14.7"),
+    # The registry's one route (0.34, round B), behind the `fastapi` extra: kastlan's and keksdose's.
+    ("eifi1_server_kit.jobs.router", "docs/billing-harmonization.md", "§14.7"),
     ("eifi1_server_kit.mail", "docs/auth-harmonization.md", "§8"),
     # A change to the terms or the privacy policy, announced by mail and in the app (0.22):
     # decision 10 of §2, the decisions.

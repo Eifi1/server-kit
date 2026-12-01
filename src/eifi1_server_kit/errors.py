@@ -11,7 +11,8 @@ user administration's :class:`~eifi1_server_kit.user_admin.AccountError` 409 and
 :class:`~eifi1_server_kit.dev_switch.DevSwitchError` 404 / 409 / 422, and billing's
 :class:`~eifi1_server_kit.billing.BillingError` 400 / 402 / 404 / 409 / 422 / 502 / 503 and
 :class:`~eifi1_server_kit.billing.PlanLimitError` 402, a token route's
-:class:`~eifi1_server_kit.jobs.JobsTokenError` 401, and the notifications'
+:class:`~eifi1_server_kit.jobs.JobsTokenError` 401, a job's
+:class:`~eifi1_server_kit.jobs.JobError` 404 / 409 (0.34), and the notifications'
 :class:`~eifi1_server_kit.notifications.NotificationError` 400 / 409 / 422, and tour
 progress's :class:`~eifi1_server_kit.tours.TourProgressError` 422, a legal change's
 :class:`~eifi1_server_kit.legal.LegalNoticeError` 409, and a full window's
@@ -98,7 +99,7 @@ from eifi1_server_kit.billing.errors import BillingError, PlanLimitError
 from eifi1_server_kit.demo import DemoError
 from eifi1_server_kit.dev_switch import DevSwitchError
 from eifi1_server_kit.feedback.errors import FeedbackError
-from eifi1_server_kit.jobs import JobsTokenError
+from eifi1_server_kit.jobs import JobError, JobsTokenError
 from eifi1_server_kit.legal import LegalNoticeError
 from eifi1_server_kit.limiter import ThrottledError
 from eifi1_server_kit.notifications.errors import NotificationError
@@ -158,6 +159,7 @@ CONTRACT_ERRORS: tuple[type[Exception], ...] = (
     BillingError,
     PlanLimitError,
     JobsTokenError,
+    JobError,
     NotificationError,
     TourProgressError,
     LegalNoticeError,

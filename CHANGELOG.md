@@ -12,6 +12,16 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Added
 
+* **jobs (round B of the kit inventory): the job registry and its one route.** `jobs` is a package
+  now (its 0.8 names unchanged). `Job(name, run, description, schedule)`, `JobRegistry` (a
+  mapping in its order; `run(name)` → `JobOutcome {job, done, complete}`, shielded from a caller
+  that goes away; `run_logged(name)` never raises), `JobResult(done, complete)` for a batch that
+  left work, and `JobError` — `job_unknown` 404, `job_running` 409 for a second run beside a first
+  in one process — answered by `install_contract_error_handlers`. `jobs.router.jobs_router(registry,
+  *, guards, prefix="/ops")`: `POST /ops/jobs/{name}`, refusing to be built without a guard —
+  kastlan's `ops_router.py` and keksdose's admin "run now" as one, in place of Kurvenschmiede's
+  route per job.
+
 * **mail (round B of the kit inventory): the transport from the app's settings.** `MailSettings`
   (`email_backend`, `resend_api_key` as a `SecretStr`, `email_from`, `email_reply_to`) for the
   app's settings to inherit, `MailConfig` for its own, and `SettingsMailer(settings, *,

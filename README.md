@@ -1914,6 +1914,35 @@ from eifi1_server_kit.jobs import require_jobs_token
 router = APIRouter(prefix="/ops", dependencies=[Depends(require_jobs_token(lambda: get_settings().jobs_token))])
 ```
 
+**The registry and its one route** (0.34, round B of the kit inventory). kastlan
+(`infrastructure/jobs.py`'s `JOBS`, `POST /ops/jobs/{name}`) and keksdose (`keksdose.jobs.JOBS`,
+the admin's `POST /admin/jobs/{job_id}/run`) each kept one name → job table and ran it by name;
+Kurvenschmiede wrote a route per job. `JobRegistry(*jobs)` is the table, `jobs.router.jobs_router`
+(the `fastapi` extra) the route:
+
+```python
+from eifi1_server_kit.jobs import Job, JobRegistry, JobResult, require_jobs_token
+from eifi1_server_kit.jobs.router import jobs_router
+
+JOBS = JobRegistry(
+    Job("billing-notices", billing_notices, "The trial and grant end notices", "0 6 * * *"),
+    Job("legal-change-mails", legal_change_mails, "The legal-change notice", "0 7 * * *"),
+)
+mount(app, jobs_router(JOBS, guards=(require_jobs_token(lambda: get_settings().jobs_token),)), prefix="/api/v1")
+```
+
+| Name | What |
+|---|---|
+| `Job(name, run, description="", schedule=None)` | `name` matches `JOB_NAME_PATTERN` (`^[a-z][a-z0-9_-]{0,63}$`: `legal-change-mails`, `fx_refresh`); `run` a coroutine function of no arguments that opens its own session, is idempotent, and answers a count, a `JobResult(done, complete=True)` (`complete=False`: a batch left work, call again) or `None`; `schedule` the deploy's crontab line, read by nothing in the kit (an app's local scheduler and its test against the deploy files) |
+| `JobRegistry` | `iter`, `len`, `in`, `JOBS[name]`, `names` in order; a name twice is a `ValueError`. `await run(name)` → `JobOutcome {job, done, complete}`, logged with its counts: `JobError` `job_unknown` (404) for a name nobody registered, `job_running` (409) while it runs in this process already (keksdose's two sweeps raced for the same rows); the run is shielded, so a caller that goes away does not cancel it; what it raises is raised. `running` names the running ones. `await run_logged(name)` never raises (a local scheduler's, an app start's: kastlan's `run_logged`) |
+| `jobs_router(registry, *, guards, prefix="/ops", tags=("ops",))` | `POST /jobs/{name}` → `JobOutcome`, awaited to the end; a job's exception is the app's 500, so the scheduler retries. `registry` is the registry, or a typed dependency answering one (`def app_jobs(request: Request) -> JobRegistry`). **At least one guard** (`ValueError` without): `require_jobs_token(...)` for the scheduler, the app's admin dependency for a person's "run now" (`prefix="/admin"`) |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| kastlan (after its pause) | `adapters/api/ops_router.py`, `infrastructure/jobs.run_logged`, the `JOBS` tuples | `JobRegistry` of its six jobs (each `partial(job, session_factory)`, built in `create_app`), `jobs_router(app_jobs, guards=(require_jobs_token(...),))`; `build_scheduler` reads `JOBS` and calls `run_logged` |
+| keksdose | `admin_router.admin_run_job`'s registry lookup and `_RUNNING_JOBS` | `JobRegistry` over `keksdose.jobs.JOBS` (`job_registry.JOB_SPECS`' crontab as `schedule`), its "run now" a `jobs_router(..., guards=(require_admin,), prefix="/admin")` — or `JOBS.run` inside its own route, which keeps the 240-second wait and the `track_job` receipt |
+| Kurvenschmiede | `adapters/api/ops_router.py`'s two routes and their answer models | `Job("billing-notices", …)` and `Job("legal-changes", …)` in a registry behind `jobs_router`; the two Cloud Scheduler jobs move to `/api/v1/ops/jobs/billing-notices` and `/api/v1/ops/jobs/legal-changes` (`deploy/gcp/README.md` §9) |
+
 ### `eifi1_server_kit.mail`
 
 The **`mail` extra** (`httpx`) for `ResendClient` only; the rest needs nothing.
