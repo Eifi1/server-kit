@@ -1,8 +1,8 @@
 # Monthly GitHub Actions updates for eifi1-server-kit — the apps' convention:
 #   - uv version updates left Dependabot on 2026-10-16 (Marcel, as keksdose's): the
-#     pre-push hook .githooks/pre-push runs scripts/check-dependencies.py, which blocks a
-#     push on an open Dependabot alert and lists newer minor/patch versions. GitHub keeps
-#     raising alerts and security updates for uv.
+#     pre-push hook .githooks/pre-push runs eifi1_server_kit.dependency_check (0.33), which
+#     blocks a push on an open Dependabot alert and lists newer minor/patch versions. GitHub
+#     keeps raising alerts and security updates for uv.
 #   - MONTHLY at 06:00 Zurich; `ci(deps): …`; minor and patch grouped; NO majors (Marcel,
 #     2026-09-26, harmonised across the repos).
 version: 2

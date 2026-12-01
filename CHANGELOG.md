@@ -10,6 +10,158 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.33.0] (2026-12-01)
+
+### Fixed
+
+* **auth (round A of the kit inventory A6): `SqlAfterCommit` drops the work queued inside a
+  savepoint that rolled back.** It ran that work at the outer commit all the same — a mail for a
+  write that did not happen (Kurvenschmiede's inventory found its `_drop_uncommitted` dropped
+  only at the outer transaction's end). It now queues through `database.owe`: work queued before
+  and after the savepoint still goes with the commit, each item on its own, a failing one logged
+  as before.
+
+### Added
+
+* **app_routes (keksdose's cold-start lift, round A of the kit inventory A1): the routes built
+  once.** `DeferredRouter` records its decorators' routes, `mount(app, router, prefix=)` builds
+  each once on the app from exactly what an inclusion would have passed on, and
+  `shared_dependency_analysis()` analyses each shared sub-dependency once while the app is
+  assembled. A plain router goes through `mount` as through `include_router`. keksdose's import
+  went from 4.3–5.7 s to 2.8–2.9 s with an identical OpenAPI; the kit's test compares a mounted
+  app with an included one route for route and in the schema. The `fastapi` extra.
+
+* **database (round A of the kit inventory A2): the app's database, its settings and the unit of
+  work.** `DatabaseSettings` (`database_url`, and the shared instance's cap: `db_pool_size` 1,
+  `db_max_overflow` 1, `db_pool_timeout` 10 s), `create_database_engine` (`hide_parameters`
+  required; a `job` engine takes one connection), `Database` (one per app on
+  `app.state.database`: `.sessions`, `.unit_of_work()`, `.ensure_reachable(hint=)` →
+  `DatabaseUnreachableError`, `.dispose()`), `unit_of_work(session)`, `background_session` and
+  `release_for_long_wait` — Staunlabor's, keksdose's, Kurvenschmiede's and kastlan's copies as
+  one (the `sql` extra). `database.dependencies` (with the `fastapi` extra): `RequestSession` /
+  `request_session`, the route's session committed function-scoped, so a failing commit is the
+  answer's 500; or keksdose's `db_session` / `DbSession` with an app-wide `commit_boundary`. The
+  README's account-layer recipe uses it in place of its snippet.
+
+* **limiter (round A of the kit inventory A3): the caller's address in one call.**
+  `request_client_ip(request, settings, *, edge_header)` is `vouched_hops` and `client_ip` on a
+  request and the app's settings, and `caller_address(settings, *, edge_header)` the same as the
+  one-argument function `AuthDeps.client_address` takes, the settings (or `get_settings`) read
+  at every request — the wrapper keksdose, Kurvenschmiede, Staunlabor and kastlan each wrote.
+  `EdgeSettings` is the mixin for their two settings: `trusted_proxy_hops` (0) and `edge_token`
+  (a `SecretStr`); `EdgeConfig` types an app's own settings with the same names. The
+  docstring of `auth.router.peer_address` no longer tells an app to write it itself.
+
+* **errors (round A of the kit inventory A4): the app's own errors, by option on
+  `install_contract_error_handlers`.** `unhandled_errors=True`: a crash answers `500
+  {"detail": SERVER_ERROR_DETAIL, "error_id": "<8 hex>"}` and is logged at ERROR under that id
+  with the method and the route's template (never the path as sent); `expose_error_detail=True`
+  adds the exception's type and message, `error_logger=` is the app's logger.
+  `value_errors=True`: any other uncaught `ValueError` answers `400 {"detail": str(exc)}`. With
+  either, `SERVER_DATA_ERRORS` (pydantic's `ValidationError` raised in a route's body,
+  `PydanticSerializationError`) answer as a crash, never as the caller's 400. All off by
+  default; an app's own handler for one of these classes, registered before the call, is kept.
+  `server_error_handler(expose_detail=, error_logger=)` and `value_error_response` are the
+  handlers, for an app that registers them itself — Kurvenschmiede's, Staunlabor's and
+  keksdose's copies as one.
+
+* **settings (round A of the kit inventory A5): the startup gate.** `check_startup(problems, *,
+  deployed, log=None)` refuses a deployment with any problem (`StartupRefusedError`, a
+  `RuntimeError` naming them all) and only warns on a laptop ("… Development only."): the three
+  steps Kurvenschmiede's `verify_deployment`, Staunlabor's `check_deployment`, kastlan's
+  `validate_security` and keksdose's lifespan each wrote around `secret_problems`.
+  `is_deployed(app_base_url, *, environ=None)` is Staunlabor's rule (Cloud Run's `K_SERVICE` or
+  `CLOUD_RUN_JOB`, or an origin that is not `origin_is_local`; both fail towards "deployed"),
+  `CLOUD_RUN_VARIABLES` its two names, and `distinct_secrets_problems({name: value})` kastlan's
+  "the seal key is not the JWT secret". `secret_problems` reads a `SecretStr` as its text. The
+  checks stay the app's: the rules differ per app.
+
+* **database (round A of the kit inventory A6): work owed after the commit, across savepoints.**
+  `owe(session, send, *items)` hands the items owed to one `send` in one transaction to it as one
+  list once the outermost transaction commits; a rollback, a failed commit or a session closed
+  with its transaction open drops them, a savepoint's rollback only those owed inside it, and a
+  savepoint's release sends nothing yet. `owe_on_rollback` is the mirror (work done before the
+  commit that only the commit makes right). keksdose's `infrastructure/after_commit.py`, with
+  owing before any SQL beginning a transaction (as `SqlAfterCommit` does) and the outermost
+  transaction's end without a commit dropping what was owed; Kurvenschmiede's two copies lack
+  the savepoint rule. Re-exported by `eifi1_server_kit.database`, with `Send`.
+
+* **database.schema (round A of the kit inventory A7): the schema-drift check at boot.**
+  `check_schema(engine, migrations, *, refuse=False, timeout=5.0, hint=, log=)` compares
+  `alembic_version` with the head of the migrations directory: advisory (keksdose's
+  `schema_check.py`: one ERROR line, never a refusal) or `refuse=True` (Kurvenschmiede's
+  `schema.verify`: `SchemaOutOfDateError`). Behind (with the pending revisions) and ahead (a
+  database migrated by other code, which upgrading cannot fix) are told apart; not knowing — no
+  `alembic_version`, no database, no files, out of time — stays quiet. `read_schema_state`,
+  `SchemaState`, `describe_drift` and `stamp_head` (Kurvenschmiede's, for a database `create_all`
+  built). Alembic stays the app's, imported only when the files are read, in a thread.
+
+* **dev_switch.router (round A of the kit inventory A8): the dev switch's two routes.**
+  `dev_switch_router(DevSwitchDeps(gate=, switcher=, roles=, plans=, clock=, guards=,
+  answer_model=))`: `GET` and `POST /dev/switch`, out of the schema, the gate first (a 404 to
+  anybody), then the app's guards, then its `DevSwitcher` (`current()`, `switch(request)` with
+  the body through `validate_dev_switch`). keksdose's, Kurvenschmiede's and kastlan's
+  `dev_router.py` as one; the writes stay the app's. `eifi1_server_kit.dev_switch` is a package
+  now, its imports unchanged.
+
+* **version (round A of the kit inventory A9): the running version, its changelog and the health
+  check.** `parse_changelog`, `load_changelog`, `released_at` and the wire shapes
+  `ChangelogVersion`, `ChangelogSection`, `VersionResponse`, `HealthResponse` (keksdose's
+  `changelog_service.py` and schemas, a bullet's continuation lines now joined to it); and
+  `version.router` (the `fastapi` extra): `health_router(version=)` for `GET /health`
+  `{status, version}`, `version_router(version=, changelog=)` for keksdose's `GET /version`
+  with `include_changelog`. The `/health` all four apps answer and keksdose's `/version`, once.
+
+* **request_log (round A of the kit inventory A10): one line per API request, nothing of the
+  visitor.** `RequestLogMiddleware` (pure ASGI, layer 1): the route's template (never the path as
+  sent; `unmatched` without a route), the method, the status, the severity, the time, the CPU
+  share (`CpuShares`), a cold start, a budget's 429 and the app's `flags`; on request the query
+  (`redact_query`) and a write's JSON body as the route read it (`redact_body`, `<not logged>`
+  under `unlogged_bodies`). `json_lines` (Staunlabor's JSON on standard output, the default) and
+  `log_lines(logger)` (keksdose's and kastlan's logging). `route_template(scope)` reads the
+  template on FastAPI 0.15x's included routers too; `errors`' crash line uses it.
+
+* **database.testing (round A of the kit inventory A11): a pytest plugin for an app's tests on
+  PostgreSQL.** `pytest_plugins = ["eifi1_server_kit.database.testing"]`, with the app's
+  `postgres_maintenance_url` and `postgres_metadata`: `postgres_worker_url` (a database per
+  worker and run, `<stem>_<worker>_p<pid>`, the models built, crashed runs' databases swept),
+  `postgres_database` (emptied and its sequences restarted per test), `postgres_empty_database`
+  (for the migrations). `drop_database` is Staunlabor's fix — the role's own sessions ended, then
+  a plain DROP retried on SQLSTATE 55006, never `WITH (FORCE)` — the refusal read by its SQLSTATE
+  through the dialect's wrapper (Kurvenschmiede's finding). While loaded, no test may open a
+  PostgreSQL database but the plugin's (`ForeignDatabaseError`, keksdose's dev #543).
+  `schema_differences`, `migration_chain_problems` and `revisions_importing` are the
+  models-equal-migrations checks. No database configured skips, or fails with
+  `EIFI1_REQUIRE_POSTGRES=1` (kastlan's). The kit's own suite loads it (`tests/conftest.py`), and
+  `tests/test_sql_on_postgresql.py` no longer drops `WITH (FORCE)`. The API export describes a
+  pytest fixture by its function.
+
+* **dependency_check (the apps' repository tooling): Dependabot, locally, as one module.**
+  `python -I -m eifi1_server_kit.dependency_check`, run by an app's pre-push hook from its uv
+  project: GitHub's open Dependabot alerts block the push (exit 1) unless the lockfile nearest the
+  alert's manifest already holds every copy of the package at or past the fix, or no longer holds
+  it (kastlan's and keksdose's rule, now for npm and uv alike); offline or without a `gh` login it
+  warns and passes. Newer minor and patch versions of the direct dependencies — `[project]
+  dependencies`, the extras (new) and every dependency group, and each npm project, its workspaces
+  read from its `package.json` — are a report that never blocks; majors are left out, holds held.
+  Each app's differences are `[tool.eifi1-server-kit.dependency-check]` in its `pyproject.toml`
+  (`repo`, default the checkout's; `npm`; `holds`, `"*"` for never), a key it does not know exit
+  2. `SKIP_DEPENDENCY_CHECK=1` skips it. It replaces the `scripts/check-dependencies.py` of
+  keksdose, Kurvenschmiede, Staunlabor, kastlan and this repository, whose own is deleted (its
+  hook runs the module); the README says what each app deletes and what its hook runs instead.
+
+* **database.local_setup (the apps' repository tooling): the local PostgreSQL, set up once.**
+  `python -m eifi1_server_kit.database.local_setup --app <app> [--role NAME] [--database NAME]…`:
+  the role `LOGIN NOSUPERUSER NOBYPASSRLS CREATEDB`, what `database.testing` needs, and the
+  development and maintenance databases (`<app>`, `<app>_test`) created owned by it or made its
+  own — one idempotent psql script on standard input, through `sudo -u postgres` or
+  `PG_SUPERUSER_DSN`. The password is `<APP>_DB_PASSWORD`, else `<app>_dev`; an existing role keeps
+  its own unless the variable is set. Without a terminal for sudo it stops before the first
+  statement and prints the statements to paste. It replaces Kurvenschmiede's, Staunlabor's and
+  kastlan's `scripts/setup-postgres.sh` and keksdose's `scripts/setup-test-pg.sh` (the README
+  says what each app's `db:setup` runs instead); `database.testing`'s message for an unreachable
+  database names it.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

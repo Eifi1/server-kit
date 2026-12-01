@@ -114,6 +114,22 @@ def test_the_export_has_format_version_1s_shape(data: dict[str, Any]) -> None:
     assert json.loads(json.dumps(data)) == data
 
 
+#: The apps' plumbing and repository tooling (0.33, round A of the kit inventory): lifted from their
+#: copies, no ui-kit contract behind it, so exported without one, in the exporter's order.
+PLUMBING = (
+    "eifi1_server_kit.app_routes",
+    "eifi1_server_kit.database",
+    "eifi1_server_kit.database.dependencies",
+    "eifi1_server_kit.database.schema",
+    "eifi1_server_kit.version",
+    "eifi1_server_kit.version.router",
+    "eifi1_server_kit.request_log",
+    "eifi1_server_kit.database.testing",
+    "eifi1_server_kit.dependency_check",
+    "eifi1_server_kit.database.local_setup",
+)
+
+
 def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any]) -> None:
     public = {
         f"eifi1_server_kit.{info.name}"
@@ -143,6 +159,16 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.user_admin.router",
         "eifi1_server_kit.user_admin.scope",
         "eifi1_server_kit.user_admin.service",
+        # The request's session as FastAPI dependencies (0.33), beside the database's `sql` half.
+        "eifi1_server_kit.database.dependencies",
+        # The schema-drift check at boot (0.33), reading the app's Alembic lazily.
+        "eifi1_server_kit.database.schema",
+        # The PostgreSQL pytest plugin (0.33) for an app's tests.
+        "eifi1_server_kit.database.testing",
+        # The local PostgreSQL's one-time setup (0.33), a command run with `python -m`.
+        "eifi1_server_kit.database.local_setup",
+        # The dev switch's two routes (0.33), behind the `fastapi` extra.
+        "eifi1_server_kit.dev_switch.router",
         "eifi1_server_kit.feedback.router",
         # The feedback's and the verdicts' ready tables and stores (0.31), behind the `sql` extra.
         "eifi1_server_kit.feedback.sql",
@@ -153,15 +179,18 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.teams.sql",
         "eifi1_server_kit.tours.router",
         "eifi1_server_kit.translation_review.router",
+        # The health and version routes (0.33), behind the `fastapi` extra.
+        "eifi1_server_kit.version.router",
     }
     names = [module["name"] for module in data["modules"]]
     assert len(names) == len(set(names)) and set(names) == public, "a new module joins MODULES in the exporter"
     contracts = {module["name"]: module.get("contract") for module in data["modules"]}
-    # Every module implements a ui-kit contract but the dependency audit, a command (0.21).
-    assert [name for name, contract in contracts.items() if contract is None] == ["eifi1_server_kit.dependency_audit"]
-    assert "contract" not in next(
-        module for module in data["modules"] if module["name"] == "eifi1_server_kit.dependency_audit"
-    )
+    # Every module implements a ui-kit contract but the dependency audit, a command (0.21), and
+    # the apps' plumbing lifted in 0.33 (round A of the kit inventory), which none describes.
+    without = [name for name, contract in contracts.items() if contract is None]
+    assert without == ["eifi1_server_kit.dependency_audit", *PLUMBING]
+    for name in without:
+        assert "contract" not in next(module for module in data["modules"] if module["name"] == name)
     assert contracts["eifi1_server_kit.settings"] == {"doc": "docs/settings-harmonization.md", "section": "§6"}
     assert contracts["eifi1_server_kit.demo"] == {"doc": "docs/landing-demo-harmonization.md", "section": "§6"}
     assert contracts["eifi1_server_kit.billing"] == {"doc": "docs/billing-harmonization.md", "section": "§10, §14"}
@@ -184,6 +213,12 @@ def test_the_members_are_each_modules_all_in_order(data: dict[str, Any]) -> None
 
 def test_members_are_described_by_kind(data: dict[str, Any]) -> None:
     members = {(module["name"], member["name"]): member for module in data["modules"] for member in module["members"]}
+
+    # A pytest fixture (0.33) is described by its function, decorator and all.
+    fixture = members["eifi1_server_kit.database.testing", "postgres_worker_url"]
+    assert fixture["kind"] == "function"
+    assert fixture["signature"].startswith("@pytest.fixture(scope='session') postgres_worker_url(")
+    assert fixture["doc"].startswith("This worker's own database")
 
     pick = members["eifi1_server_kit.mail", "pick"]
     assert pick["kind"] == "function"

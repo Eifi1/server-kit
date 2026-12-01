@@ -37,31 +37,53 @@ checks its signing secret and its keys when it starts and refuses to start in pr
 on a weak one: :func:`secret_problems` is that check — not set, a placeholder (keksdose's
 ``change[-_]?me`` rule, :data:`PLACEHOLDER_SECRET`), too short (:data:`MIN_SECRET_LENGTH`).
 What follows from a problem — fatal in production, a warning on a laptop — stays the app's.
+
+**The startup gate** (0.33, round A of the kit inventory A5). Every app then wrapped that list
+by hand in the same three steps — Kurvenschmiede ``main.verify_deployment``, Staunlabor
+``main.check_deployment``, kastlan ``config.validate_security``, keksdose ``main.lifespan``:
+collect the problems, refuse to start a deployment on any of them, and only warn on a laptop.
+:func:`check_startup` is those steps, :func:`is_deployed` the "is this a deployment" every
+one of them asked (Staunlabor's rule: served from an origin the internet can reach, or run by
+Cloud Run — both signals fail towards "deployed"), and :func:`distinct_secrets_problems`
+kastlan's "the seal key is not the JWT secret". Which checks an app runs stays its own: the
+rules differ per app, and the kit's checks are pieces of the list (:func:`secret_problems`,
+``auth.passkeys.rp_id_fits``), not a rule set.
 """
 
 from __future__ import annotations
 
+import logging
+import os
 import re
 import types
 from collections.abc import Collection, Iterable, Mapping, MutableMapping, Sequence
 from typing import TYPE_CHECKING, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
+
+from eifi1_server_kit.dev_switch import origin_is_local
 
 if TYPE_CHECKING:
     from eifi1_server_kit.auth.schemas import ProfileUpdate
 
 __all__ = [
+    "CLOUD_RUN_VARIABLES",
     "MIN_SECRET_LENGTH",
     "PATCH_NULL_CODE",
     "PLACEHOLDER_SECRET",
     "PatchNullError",
+    "StartupRefusedError",
     "apply_patch",
     "canonical_locale",
+    "check_startup",
+    "distinct_secrets_problems",
+    "is_deployed",
     "parse_accept_language",
     "profile_update_model",
     "secret_problems",
 ]
+
+logger = logging.getLogger("eifi1_server_kit.settings")
 
 #: The ``code`` of :class:`PatchNullError`, named after ``apply_patch``'s ``not_nullable``.
 PATCH_NULL_CODE = "not_nullable"
@@ -326,8 +348,13 @@ MIN_SECRET_LENGTH = 32
 PLACEHOLDER_SECRET = re.compile(r"change[-_]?me", re.IGNORECASE)
 
 
+def _plain(value: str | SecretStr | None) -> str:
+    """A secret's text, for a check that never prints it."""
+    return value.get_secret_value() if isinstance(value, SecretStr) else value or ""
+
+
 def secret_problems(
-    value: str | None,
+    value: str | SecretStr | None,
     *,
     name: str = "The secret",
     min_length: int = MIN_SECRET_LENGTH,
@@ -356,9 +383,11 @@ def secret_problems(
 
     ``name`` begins each sentence: the variable to fix (``KASTLAN_JWT_SECRET``). The value
     itself is never in one, so the list can go to any log. Whether a problem is fatal is
-    the app's: in production, refuse to start; on a laptop, a warning.
+    the app's: in production, refuse to start; on a laptop, a warning — :func:`check_startup`
+    (0.33). A ``SecretStr`` is read as its text (0.33: ``JobsSettings.jobs_token``,
+    ``EdgeSettings.edge_token``).
     """
-    secret = (value or "").strip()
+    secret = _plain(value).strip()
     if not secret:
         return [f"{name} is not set"]
     problems: list[str] = []
@@ -367,3 +396,99 @@ def secret_problems(
     if len(secret) < min_length:
         problems.append(f"{name} is too short ({len(secret)} characters; at least {min_length})")
     return problems
+
+
+def distinct_secrets_problems(secrets: Mapping[str, str | SecretStr | None]) -> list[str]:
+    """Each pair of secrets that are the same, as sentences for the startup log; ``[]`` when
+    every one is its own (kastlan ``validate_security``'s "the seal key is the JWT secret")::
+
+        problems += distinct_secrets_problems({
+            "KASTLAN_JWT_SECRET": s.jwt_secret,
+            "KASTLAN_TOTP_SEAL_KEY": s.totp_seal_key,
+        })
+
+    Two jobs on one key tie them together: rotating the signing key would lock every sealed
+    second factor, and whoever learns one holds both. Surrounding whitespace is not counted,
+    and an unset secret is no pair (:func:`secret_problems` says it is unset). Named in the
+    mapping's order; the values are never in a sentence.
+    """
+    seen: dict[str, str] = {}
+    problems: list[str] = []
+    for name, value in secrets.items():
+        secret = _plain(value).strip()
+        if not secret:
+            continue
+        if secret in seen:
+            problems.append(f"{name} is the same as {seen[secret]}; each must be its own")
+        else:
+            seen[secret] = name
+    return problems
+
+
+#: What Cloud Run sets in every service's container (``K_SERVICE``) and every job's
+#: (``CLOUD_RUN_JOB``): either one present, the process is a deployment whatever its URL says.
+CLOUD_RUN_VARIABLES = ("K_SERVICE", "CLOUD_RUN_JOB")
+
+
+def is_deployed(app_base_url: str, *, environ: Mapping[str, str] | None = None) -> bool:
+    """Is this instance a deployment — served from an origin the internet can reach, or run by
+    Cloud Run? (Staunlabor's ``Settings.deployed``, 0.33)::
+
+        deployed = is_deployed(settings.app_base_url) or settings.deployment is Deployment.PRODUCTION
+
+    * **Cloud Run** — :data:`CLOUD_RUN_VARIABLES` in ``environ`` (the process's own unless
+      given): a service or a job there is a deployment, whatever its URL;
+    * **the origin** — not :func:`~eifi1_server_kit.dev_switch.origin_is_local`: a public host,
+      and anything unreadable. ``localhost``, a ``.local`` or ``.test`` name and a private
+      address (a phone on the desk opening the dev server over the LAN) are a laptop.
+
+    Both signals fail towards "deployed", so an instance that forgot a variable is still
+    treated as the one the internet reaches. An app with an explicit signal of its own
+    (Kurvenschmiede's ``KURVENSCHMIEDE_DEPLOYMENT``, kastlan's ``environment``) ORs it in: a
+    deployment by either is one. Never the environment's name alone: those default to
+    "development", and a deployment that forgot it would boot with a forgeable key.
+    """
+    variables = os.environ if environ is None else environ
+    if any(variables.get(name) for name in CLOUD_RUN_VARIABLES):
+        return True
+    return not origin_is_local(app_base_url)
+
+
+class StartupRefusedError(RuntimeError):
+    """A deployment refused at start (:func:`check_startup`): ``problems`` are the sentences,
+    the message is "Refusing to start a deployment: " and them, joined. A ``RuntimeError``, as
+    the apps raised by hand, so a test that expects one passes unchanged."""
+
+    def __init__(self, problems: Sequence[str]) -> None:
+        self.problems = tuple(problems)
+        super().__init__("Refusing to start a deployment: " + "; ".join(self.problems) + ".")
+
+
+def check_startup(problems: Sequence[str], *, deployed: bool, log: logging.Logger | None = None) -> None:
+    """Refuse to start a deployment anybody could take over; on a laptop, say so (0.33)::
+
+        def check_deployment(settings: Settings) -> None:
+            deployed = is_deployed(settings.app_base_url)
+            problems = secret_problems(settings.jwt_secret, name="STAUNLABOR_JWT_SECRET")
+            if not rp_id_fits(settings.webauthn_rp_id, settings.app_base_url):
+                problems.append("STAUNLABOR_WEBAUTHN_RP_ID is neither the site's host nor a suffix of it")
+            if deployed:  # what only a deployment needs
+                problems += secret_problems(settings.jobs_token, name="STAUNLABOR_JOBS_TOKEN")
+            check_startup(problems, deployed=deployed)
+
+    * **deployed**, any problem — :class:`StartupRefusedError`, every sentence in one message,
+      so the operator fixes them in one round;
+    * **not deployed** — each problem one WARNING, ``"<problem>. Development only."``, on
+      ``log`` (the kit's ``eifi1_server_kit.settings`` unless given): a fresh checkout must
+      boot with nothing configured, and say what a deployment would refuse.
+
+    The list is the app's: :func:`secret_problems`, :func:`distinct_secrets_problems`,
+    ``auth.passkeys.rp_id_fits``, and its own sentences. A sentence names the variable to fix
+    and never a secret's value.
+    """
+    if not problems:
+        return
+    if deployed:
+        raise StartupRefusedError(problems)
+    for problem in problems:
+        (log or logger).warning("%s. Development only.", problem)

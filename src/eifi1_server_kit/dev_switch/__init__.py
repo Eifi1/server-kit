@@ -8,7 +8,9 @@ impossible to switch on in a deployment by accident.
 
 Layer 1, like the rest of the kit: the gate, the startup check, the body, the refusals and
 a validator — no route, no database. Each app writes the role and the plan its own way (the
-recipe below and in the README).
+recipe below and in the README). The two routes themselves are
+:mod:`eifi1_server_kit.dev_switch.router` since 0.33 (the ``fastapi`` extra): the app hands it
+its gate and a ``DevSwitcher`` that does the writes.
 
 * :class:`DevSwitchSettings` — ``dev_switch_enabled: bool = False``, for the app's settings
   to inherit (``<APP>_DEV_SWITCH_ENABLED``, set only in the local ``.env``);
@@ -51,8 +53,9 @@ host alone, because a tunnel to a deployment's database listens on the loopback 
 :func:`origin_is_local` (0.30) asks the other question an app's boot asks: is the site
 served where the internet cannot reach it, so the boot checks may warn instead of refuse?
 
-**The recipe** (the kit ships no router for it, as for billing's routes; ``<APP>``,
-``is_local_run`` and ``is_production`` are the app's own, as above)::
+**The recipe** (``<APP>``, ``is_local_run`` and ``is_production`` are the app's own, as above;
+since 0.33 :func:`eifi1_server_kit.dev_switch.router.dev_switch_router` is these two routes,
+and the app writes only the switcher)::
 
     class Settings(BaseSettings, DevSwitchSettings):  # <APP>_DEV_SWITCH_ENABLED=true in .env only
         model_config = SettingsConfigDict(env_prefix="<APP>_")

@@ -33,7 +33,7 @@ each once per request.
 3), answered by :func:`~eifi1_server_kit.errors.install_contract_error_handlers`; a signed-in
 route answers ``401`` only about the session, never for a wrong input. The limits are the
 app's :class:`~eifi1_server_kit.auth.AuthLimiters` on ``app.state.auth_limiters``, each window
-keyed by the app's ``client_address`` (its ``client_ip`` with ``vouched_hops``).
+keyed by the app's ``client_address`` (the kit's ``limiter.caller_address`` since 0.33).
 
 No ``from __future__ import annotations`` here, on purpose: the endpoints' parameter types
 are the app's models, closed over in the factory, and FastAPI cannot resolve a string
@@ -176,7 +176,10 @@ def app_state_limiters(request: Request) -> AuthLimiters:
 
 def peer_address(request: Request) -> str:
     """The TCP peer: ``AuthDeps.client_address``'s default, right only for a process no proxy
-    fronts. Behind one, pass the app's own ``client_ip(…, trusted_hops=vouched_hops(…))``."""
+    fronts. Behind one, pass the kit's
+    :func:`~eifi1_server_kit.limiter.caller_address` (0.33): ``caller_address(get_settings,
+    edge_header="x-<app>-edge")``, the app's :class:`~eifi1_server_kit.limiter.EdgeSettings`
+    read at every request."""
     return request.client.host if request.client else UNKNOWN_CLIENT
 
 

@@ -113,6 +113,9 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.settings", "docs/settings-harmonization.md", "§6"),
     ("eifi1_server_kit.demo", "docs/landing-demo-harmonization.md", "§6"),
     ("eifi1_server_kit.dev_switch", "docs/top-bar-harmonization.md", "§2.7, §6.1, §6.2, §6.3"),
+    # Its two routes (0.33), behind the `fastapi` extra: the gate first, the app's writes behind
+    # a `DevSwitcher`.
+    ("eifi1_server_kit.dev_switch.router", "docs/top-bar-harmonization.md", "§2.7, §6.1, §6.2, §6.3"),
     ("eifi1_server_kit.billing", "docs/billing-harmonization.md", "§10, §14"),
     ("eifi1_server_kit.jobs", "docs/billing-harmonization.md", "§14.7"),
     ("eifi1_server_kit.mail", "docs/auth-harmonization.md", "§8"),
@@ -150,6 +153,27 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.sync", "docs/local-first-harmonization.md", "§1.5, §1.6, §2.4"),
     # Every backend's gate (0.21): the dependency audit, a command rather than a contract.
     ("eifi1_server_kit.dependency_audit", None, None),
+    # The apps' own plumbing, lifted from their copies (0.33, round A of the kit inventory):
+    # no ui-kit contract describes it. The routes built once (the `fastapi` extra).
+    ("eifi1_server_kit.app_routes", None, None),
+    # The database, its settings and the unit of work (the `sql` extra), and the request's
+    # session as function-scoped FastAPI dependencies (with the `fastapi` extra).
+    ("eifi1_server_kit.database", None, None),
+    ("eifi1_server_kit.database.dependencies", None, None),
+    # The schema-drift check at boot, advisory or refusing (Alembic, the app's, read lazily).
+    ("eifi1_server_kit.database.schema", None, None),
+    # The running version, its changelog and the health check; its two routes behind `fastapi`.
+    ("eifi1_server_kit.version", None, None),
+    ("eifi1_server_kit.version.router", None, None),
+    # One line per API request, nothing of the visitor (layer 1, a pure ASGI middleware).
+    ("eifi1_server_kit.request_log", None, None),
+    # The PostgreSQL pytest plugin for an app's tests: a database per worker, the safe drop, the
+    # guard against the developer's database, models equal migrations.
+    ("eifi1_server_kit.database.testing", None, None),
+    # The repository tooling every app copied (0.33): the Dependabot check before a push, and the
+    # local PostgreSQL's one-time setup — commands, as the dependency audit.
+    ("eifi1_server_kit.dependency_check", None, None),
+    ("eifi1_server_kit.database.local_setup", None, None),
 )
 
 Json = dict[str, Any]
@@ -485,6 +509,9 @@ def describe_member(module: ModuleType, name: str) -> Json:
         return _describe_class(name, value)
     if inspect.isfunction(value) or inspect.isbuiltin(value):
         return _describe_function(name, value)
+    wrapped = getattr(value, "_get_wrapped_function", None)
+    if callable(wrapped):  # a pytest fixture (0.33, database.testing): its function, decorator and all
+        return _describe_function(name, wrapped())
     return _describe_constant(module.__name__, name, value)
 
 

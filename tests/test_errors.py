@@ -3,11 +3,17 @@ handler, which is what keksdose (``main.py:166``) and Kurvenschmiede (``main.py:
 
 from __future__ import annotations
 
+import logging
+import re
+from typing import Any
+
 import pytest
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic_core import PydanticSerializationError
 from starlette.applications import Starlette
 from starlette.routing import Route
 
@@ -17,9 +23,13 @@ from eifi1_server_kit.demo import DemoError
 from eifi1_server_kit.dev_switch import DevSwitchError
 from eifi1_server_kit.errors import (
     CONTRACT_ERRORS,
+    SERVER_DATA_ERRORS,
+    SERVER_ERROR_DETAIL,
     contract_error_response,
     install_contract_error_handlers,
+    server_error_handler,
     validation_error_response,
+    value_error_response,
 )
 from eifi1_server_kit.feedback import (
     CrashCategoryNotAssignableError,
@@ -228,7 +238,7 @@ async def test_the_handler_answers_a_stray_exception_as_a_server_error() -> None
 SECRET = "hunter2-" + "x" * 200  # past bcrypt's 72 bytes: a too-long password, still a secret
 
 
-def _validating_app(*, own_handler: str | None = None, **install: bool) -> FastAPI:
+def _validating_app(*, own_handler: str | None = None, **install: Any) -> FastAPI:
     """The four bodies that carry a password or a token, behind ``install_contract_error_handlers``.
 
     ``own_handler`` is ``"before"`` / ``"after"`` for an app that registers its own
@@ -357,3 +367,187 @@ async def test_the_redacting_handler_drops_input_ctx_and_url() -> None:
         b'{"detail":[{"type":"string_too_long","loc":["body","token"],'
         b'"msg":"String should have at most 256 characters"}]}'
     )
+
+
+# ── the app's own errors, by option (0.33, round A of the kit inventory A4) ──────────────
+
+TOKEN_IN_PATH = "tok_9f8e7d6c5b4a"
+
+
+class _Row(BaseModel):
+    amount: int
+
+
+def _crashing_app(**install: Any) -> FastAPI:
+    """Kurvenschmiede's three handlers' cases: a crash, a server-side validation error, a value
+    error, a value that does not serialise — and a kit refusal, which keeps its own status."""
+    app = FastAPI()
+    router = APIRouter(prefix="/things")
+
+    @router.get("/{token}/crash")
+    async def crash(token: str) -> None:
+        raise RuntimeError("the engine fell over")
+
+    @router.get("/{token}/stored-row")
+    async def stored_row(token: str) -> _Row:
+        return _Row.model_validate({"amount": "not a number"})  # the server's own data, refused
+
+    @router.get("/{token}/unserialisable")
+    async def unserialisable(token: str) -> None:
+        TypeAdapter(object).dump_json(object())
+
+    @router.get("/{token}/combination")
+    async def combination(token: str) -> None:
+        raise ValueError("a trapezoid that cannot reach its own design lock")
+
+    @router.get("/{token}/forbidden")
+    async def forbidden(token: str) -> None:
+        raise FeedbackForbiddenError("Not your report")
+
+    app.include_router(router, prefix="/api/v1")
+    install_contract_error_handlers(app, **install)
+    return app
+
+
+async def _get(app: FastAPI, what: str) -> tuple[int, Any]:
+    # As a server answers: the 500 is sent, and the exception goes on to the server's log.
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(f"/api/v1/things/{TOKEN_IN_PATH}/{what}")
+    try:
+        return response.status_code, response.json()
+    except ValueError:
+        return response.status_code, response.text
+
+
+async def test_without_the_options_an_app_answers_as_before() -> None:
+    app = _crashing_app()
+    assert await _get(app, "crash") == (500, "Internal Server Error")
+    assert await _get(app, "forbidden") == (403, {"detail": "Not your report"})
+    assert ValueError not in app.exception_handlers and Exception not in app.exception_handlers
+
+
+async def test_a_crash_is_a_500_with_an_error_id_its_log_line_quotes(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.ERROR, logger="eifi1_server_kit.errors"):
+        status, body = await _get(_crashing_app(unhandled_errors=True), "crash")
+    assert status == 500
+    assert body["detail"] == SERVER_ERROR_DETAIL
+    assert re.fullmatch(r"[0-9a-f]{8}", body["error_id"])
+    (record,) = [r for r in caplog.records if r.name == "eifi1_server_kit.errors"]
+    assert record.getMessage() == f"[{body['error_id']}] unhandled error on GET /api/v1/things/{{token}}/crash"
+    assert record.exc_info is not None and isinstance(record.exc_info[1], RuntimeError)
+    assert TOKEN_IN_PATH not in record.getMessage()  # the template, never the path as sent
+
+
+async def test_the_detail_names_the_exception_only_where_the_app_allows_it(caplog: pytest.LogCaptureFixture) -> None:
+    own = logging.getLogger("demoapp.errors")
+    with caplog.at_level(logging.ERROR, logger="demoapp.errors"):
+        _, body = await _get(_crashing_app(unhandled_errors=True, expose_error_detail=True, error_logger=own), "crash")
+    assert body["detail"] == f"{SERVER_ERROR_DETAIL} RuntimeError: the engine fell over"
+    assert [r.name for r in caplog.records if body["error_id"] in r.getMessage()] == ["demoapp.errors"]
+
+
+@pytest.mark.parametrize("options", [{"value_errors": True}, {"value_errors": True, "unhandled_errors": True}])
+async def test_a_value_error_is_the_caller_s_400_and_the_server_s_own_data_a_500(options: dict[str, bool]) -> None:
+    app = _crashing_app(**options)
+    assert await _get(app, "combination") == (400, {"detail": "a trapezoid that cannot reach its own design lock"})
+    for server_side in ("stored-row", "unserialisable"):
+        status, body = await _get(app, server_side)
+        assert status == 500 and body["detail"] == SERVER_ERROR_DETAIL and "error_id" in body, server_side
+    assert await _get(app, "forbidden") == (403, {"detail": "Not your report"})
+
+
+async def test_value_errors_alone_leave_a_crash_to_the_server() -> None:
+    app = _crashing_app(value_errors=True)
+    assert await _get(app, "crash") == (500, "Internal Server Error")
+
+
+async def test_unhandled_errors_alone_answer_a_value_error_as_a_crash() -> None:
+    status, body = await _get(_crashing_app(unhandled_errors=True), "combination")
+    assert status == 500 and body["detail"] == SERVER_ERROR_DETAIL
+
+
+async def test_an_app_s_own_handlers_registered_first_are_kept() -> None:
+    app = FastAPI()
+
+    async def teapot(_request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse({"mine": type(exc).__name__}, status_code=418)
+
+    app.add_exception_handler(ValueError, teapot)
+    app.add_exception_handler(ValidationError, teapot)
+    app.add_exception_handler(500, teapot)
+
+    @app.get("/combination")
+    async def combination() -> None:
+        raise ValueError("mine")
+
+    @app.get("/crash")
+    async def crash() -> None:
+        raise RuntimeError("mine")
+
+    install_contract_error_handlers(app, unhandled_errors=True, value_errors=True)
+    assert app.exception_handlers[ValueError] is teapot
+    assert app.exception_handlers[ValidationError] is teapot
+    assert Exception not in app.exception_handlers
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.get("/combination")).json() == {"mine": "ValueError"}
+        assert (await client.get("/crash")).json() == {"mine": "RuntimeError"}
+
+
+async def test_a_crash_before_any_route_is_logged_without_one(caplog: pytest.LogCaptureFixture) -> None:
+    app = Starlette()
+    install_contract_error_handlers(app, unhandled_errors=True)
+
+    class Broken:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+            raise RuntimeError("a middleware fell over")
+
+    app.add_middleware(Broken)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    with caplog.at_level(logging.ERROR, logger="eifi1_server_kit.errors"):
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get(f"/anything/{TOKEN_IN_PATH}")
+    assert response.status_code == 500 and response.json()["detail"] == SERVER_ERROR_DETAIL
+    assert caplog.records[-1].getMessage().endswith("unhandled error on GET (no route)")
+
+
+async def test_a_route_built_on_the_app_names_its_own_template(caplog: pytest.LogCaptureFixture) -> None:
+    """``mount``'s routes, and a FastAPI that copies included routes: the route has the prefix."""
+    app = FastAPI()
+
+    @app.get("/api/v1/direct/{token}")
+    async def direct(token: str) -> None:
+        raise RuntimeError("down")
+
+    install_contract_error_handlers(app, unhandled_errors=True)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    with caplog.at_level(logging.ERROR, logger="eifi1_server_kit.errors"):
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            await client.get(f"/api/v1/direct/{TOKEN_IN_PATH}")
+    assert caplog.records[-1].getMessage().endswith("unhandled error on GET /api/v1/direct/{token}")
+
+
+async def test_the_handlers_answer_when_registered_by_hand() -> None:
+    response = await value_error_response(None, ValueError("no"))  # type: ignore[arg-type]
+    assert (response.status_code, response.body) == (400, b'{"detail":"no"}')
+    handler = server_error_handler()
+    request = Request({"type": "http", "method": "POST", "headers": [], "path": "/x"})
+    crashed = await handler(request, RuntimeError("down"))
+    assert crashed.status_code == 500
+
+
+async def test_a_fastapi_without_an_effective_route_names_the_matched_one(caplog: pytest.LogCaptureFixture) -> None:
+    """A FastAPI that keeps no inclusion context in its scope: the matched route's template."""
+
+    class Matched:
+        path_format = "/api/v1/things/{token}"
+
+    scope = {"type": "http", "method": "GET", "headers": [], "fastapi": {}, "route": Matched()}
+    with caplog.at_level(logging.ERROR, logger="eifi1_server_kit.errors"):
+        await server_error_handler()(Request(scope), RuntimeError("down"))
+    assert caplog.records[-1].getMessage().endswith("unhandled error on GET /api/v1/things/{token}")
+    assert (ValidationError, PydanticSerializationError) == SERVER_DATA_ERRORS

@@ -28,6 +28,7 @@ def test_the_package_is_typed() -> None:
 
 def test_every_exported_name_exists() -> None:
     for module_name in (
+        "eifi1_server_kit.app_routes",
         "eifi1_server_kit.auth",
         "eifi1_server_kit.auth.bcrypt_hasher",
         "eifi1_server_kit.auth.jwt_signer",
@@ -41,9 +42,16 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.billing.testing",
         "eifi1_server_kit.clock",
         "eifi1_server_kit.cors",
+        "eifi1_server_kit.database",
+        "eifi1_server_kit.database.dependencies",
+        "eifi1_server_kit.database.local_setup",
+        "eifi1_server_kit.database.schema",
+        "eifi1_server_kit.database.testing",
         "eifi1_server_kit.demo",
         "eifi1_server_kit.dependency_audit",
+        "eifi1_server_kit.dependency_check",
         "eifi1_server_kit.dev_switch",
+        "eifi1_server_kit.dev_switch.router",
         "eifi1_server_kit.errors",
         "eifi1_server_kit.feedback",
         "eifi1_server_kit.feedback.router",
@@ -56,6 +64,7 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.notifications.router",
         "eifi1_server_kit.notifications.testing",
         "eifi1_server_kit.objects",
+        "eifi1_server_kit.request_log",
         "eifi1_server_kit.settings",
         "eifi1_server_kit.sync",
         "eifi1_server_kit.sync.scopes",
@@ -73,6 +82,8 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.translation_review.testing",
         "eifi1_server_kit.uploads",
         "eifi1_server_kit.user_admin",
+        "eifi1_server_kit.version",
+        "eifi1_server_kit.version.router",
     ):
         module = importlib.import_module(module_name)
         exported = module.__all__
@@ -88,6 +99,18 @@ def test_feedback_layer_2_loads_no_web_framework() -> None:
     probe = (
         "import sys, eifi1_server_kit.feedback, eifi1_server_kit.feedback.testing;"
         "print(sorted({name.split('.')[0] for name in sys.modules} & {'fastapi', 'httpx', 'sqlalchemy'}))"
+    )
+    loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout
+    assert loaded.strip() == "[]"
+
+
+def test_the_database_loads_no_web_framework() -> None:
+    """The engine, the sessions and the unit of work run without FastAPI (0.33): a job or a
+    command-line tool opens a ``Database`` with the ``sql`` extra alone; the changelog parser
+    needs nothing but Pydantic. A fresh interpreter."""
+    probe = (
+        "import sys, eifi1_server_kit.database, eifi1_server_kit.version;"
+        "print(sorted({name.split('.')[0] for name in sys.modules} & {'fastapi', 'httpx'}))"
     )
     loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout
     assert loaded.strip() == "[]"
