@@ -20,7 +20,9 @@ loop — not a cross-instance total. ``hit()`` is the whole contract, so a share
 ``X-Forwarded-For``, as many hops as the app has proxies — never the left-most entry,
 which the client writes itself. Where the backend's own URL is public too (Cloud Run's
 ``run.app``), :func:`vouched_hops` (0.28) trusts those hops only for a request that proves
-it crossed the edge proxy.
+it crossed the edge proxy. :func:`request_client_ip` (0.33) is the two together on a request
+and the app's :class:`EdgeSettings`, and :func:`caller_address` the same as the one-argument
+function ``AuthDeps.client_address`` takes — what every app wrote for itself.
 
 **When to charge: before the work.** Call ``hit()`` where a request starts costing the
 server something — the feedback contract's rule since round 0.36 (§3.5, §3.6, as all
@@ -49,8 +51,11 @@ import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Mapping
+from typing import Protocol
 
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.datastructures import Headers
+from starlette.requests import Request
 
 __all__ = [
     "FEEDBACK_COMMENTS_PER_HOUR",
@@ -59,11 +64,15 @@ __all__ = [
     "FEEDBACK_VOTES_PER_HOUR",
     "UNKNOWN_CLIENT",
     "Clock",
+    "EdgeConfig",
+    "EdgeSettings",
     "FeedbackLimiters",
     "SlidingWindowRateLimiter",
     "ThrottledError",
+    "caller_address",
     "charge",
     "client_ip",
+    "request_client_ip",
     "retry_after_header",
     "vouched_hops",
 ]
@@ -364,6 +373,86 @@ def _warn_no_edge_token(trusted_hops: int, edge_header: str) -> None:
         trusted_hops,
         edge_header,
     )
+
+
+class EdgeSettings(BaseModel):
+    """The proxies in front of the app, for the app's settings to INHERIT, so each reads its own
+    variables (``KEKSDOSE_TRUSTED_PROXY_HOPS``, ``STAUNLABOR_EDGE_TOKEN``)::
+
+        class Settings(BaseSettings, EdgeSettings, JobsSettings):
+            model_config = SettingsConfigDict(env_prefix="STAUNLABOR_")
+
+    The two settings every app's caller address reads (0.33, round A of the kit inventory A3):
+    keksdose, Kurvenschmiede, Staunlabor and kastlan each declared them, under these names.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    #: How many proxies in front of this process append to ``X-Forwarded-For``: every per-IP
+    #: window counts the caller's address this many entries from the RIGHT (:func:`client_ip`),
+    #: never the left-most, which the client writes. 0, the default, is the TCP peer: right for
+    #: a process nothing stands in front of. Measured once per environment: Caddy alone is 1,
+    #: Cloud Run behind the web service's Caddy 3.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=10)
+    #: What proves a request came through the edge proxy, which SETS the app's edge header to it
+    #: (:func:`vouched_hops`): only then are more than one of the hops above trusted. A secret,
+    #: from the secret store. Unset with more than one hop, every request counts one hop, and
+    #: every caller shares the edge's window: the safe error.
+    edge_token: SecretStr | None = None
+
+
+class EdgeConfig(Protocol):
+    """What :func:`request_client_ip` reads: :class:`EdgeSettings`, or an app's own settings
+    with the same two names (a plain ``str`` token too)."""
+
+    @property
+    def trusted_proxy_hops(self) -> int: ...
+
+    @property
+    def edge_token(self) -> SecretStr | str | None: ...
+
+
+def request_client_ip(request: Request, settings: EdgeConfig, *, edge_header: str) -> str:
+    """The caller's address for a per-IP window, from the request and the app's
+    :class:`EdgeSettings` (0.33) — the function every app wrote around :func:`client_ip` and
+    :func:`vouched_hops` (keksdose ``infrastructure/rate_limit.client_ip``, Kurvenschmiede and
+    Staunlabor ``security.caller_address``, kastlan ``auth_helpers.client_ip``)::
+
+        ip = request_client_ip(request, get_settings(), edge_header="x-staunlabor-edge")
+
+    The hops are trusted only for a request that carries the edge's token in ``edge_header``
+    (the app's own name, the one its Caddy sets); any other is counted from the one entry its
+    own front end appended, the caller. Then counted from the RIGHT of ``X-Forwarded-For``;
+    with no hops, or a header shorter than them, the TCP peer; without a peer,
+    :data:`UNKNOWN_CLIENT`.
+    """
+    token = settings.edge_token
+    hops = vouched_hops(
+        request.headers,
+        trusted_hops=settings.trusted_proxy_hops,
+        edge_header=edge_header,
+        edge_token=token.get_secret_value() if isinstance(token, SecretStr) else token,
+    )
+    return client_ip(request.headers, request.client.host if request.client else None, trusted_hops=hops)
+
+
+def caller_address(settings: EdgeConfig | Callable[[], EdgeConfig], *, edge_header: str) -> Callable[[Request], str]:
+    """:func:`request_client_ip` as the one-argument function the kit's routers take for the
+    caller's address — ``AuthDeps.client_address`` — and an app's own windows (0.33)::
+
+        caller = caller_address(get_settings, edge_header="x-staunlabor-edge")
+        deps = AuthDeps(..., client_address=caller)
+        charge(request.app.state.experiments_limiters.runs, caller(request), …)
+
+    ``settings`` is the app's settings, or a function answering them (``get_settings``), asked
+    at every request — so a test that changes the hops or the token is heard.
+    """
+
+    def address(request: Request) -> str:
+        current = settings() if callable(settings) else settings
+        return request_client_ip(request, current, edge_header=edge_header)
+
+    return address
 
 
 #: The contract's budgets (§3.5, §3.6): 20 uploads and 20 crash reports per user per hour.

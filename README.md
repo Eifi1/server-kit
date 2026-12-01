@@ -337,6 +337,26 @@ reverse_proxy {$BACKEND_URL} {
   requests past the budget answer 429. Then the same through the public address: the
   person's own window, not the edge's.
 
+**The two in one call: `request_client_ip(request, settings, *, edge_header)`** (0.33), on the
+app's settings, and `caller_address(settings, *, edge_header)`, the same as the one-argument
+function `AuthDeps.client_address` and an app's own windows take — the wrapper every app wrote
+(keksdose `rate_limit.client_ip`, Kurvenschmiede and Staunlabor `security.caller_address`,
+kastlan `auth_helpers.client_ip`). The settings are the **`EdgeSettings`** mixin:
+`trusted_proxy_hops` (0, the TCP peer; 0–10) and `edge_token` (a `SecretStr`, unset by
+default); an app's own settings with the same two names work too (`EdgeConfig`, a plain `str`
+token included). `settings` may be a function answering them (`get_settings`), asked at every
+request, so a test that changes them is heard:
+
+```python
+class Settings(BaseSettings, EdgeSettings):  # STAUNLABOR_TRUSTED_PROXY_HOPS, STAUNLABOR_EDGE_TOKEN
+    model_config = SettingsConfigDict(env_prefix="STAUNLABOR_")
+
+
+caller = caller_address(get_settings, edge_header="x-staunlabor-edge")  # the header the app's Caddy sets
+deps = AuthDeps(..., client_address=caller)
+charge(request.app.state.experiments_limiters.runs, caller(request), "Too many calculations from this address.")
+```
+
 ### `eifi1_server_kit.cors`
 
 `ExtraOriginCorsMiddleware(app, origins=, routes={path: ExtraOriginRoute(methods, headers)})`
@@ -1351,7 +1371,7 @@ gate = app.state.demo_gate  # DemoGate(settings), built in create_app
 @router.post("/auth/demo-session", status_code=201)
 async def demo_session(request: Request, body: DemoSessionRequest | None = None, session=Depends(db)) -> TokenResponse:
     admission = await gate.admit(
-        client_ip(request.headers, request.client.host if request.client else None, trusted_hops=HOPS),
+        request_client_ip(request, settings, edge_header="x-kastlan-edge"),  # limiter's, 0.33
         reap=lambda *, cutoff, limit: demo_service.reap(session, cutoff=cutoff, limit=limit),  # commits per user
         count_live=lambda *, cutoff: demo_service.count_live(session, cutoff=cutoff),
         is_ready=lambda: demo_service.is_ready(session),
@@ -2677,7 +2697,7 @@ deps = AuthDeps(
         bootstrap=parse_env_list(settings.registration_allowlist) or None,
     ),
     relying_party=RelyingParty(rp_id=settings.webauthn_rp_id, rp_name="<App>", origins=(site_origin,)),
-    client_address=caller_address,
+    client_address=caller_address(get_settings, edge_header="x-<app>-edge"),  # limiter's, 0.33
 )
 budget = [Depends(limit_account_request)]  # the app's own per-address budget, below
 app.include_router(auth_router(deps), prefix="/api/v1", dependencies=budget)

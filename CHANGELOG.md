@@ -32,6 +32,15 @@ entry in the Conventional Commit; this file is assembled from them at release.
   answer's 500; or keksdose's `db_session` / `DbSession` with an app-wide `commit_boundary`. The
   README's account-layer recipe uses it in place of its snippet.
 
+* **limiter (round A of the kit inventory A3): the caller's address in one call.**
+  `request_client_ip(request, settings, *, edge_header)` is `vouched_hops` and `client_ip` on a
+  request and the app's settings, and `caller_address(settings, *, edge_header)` the same as the
+  one-argument function `AuthDeps.client_address` takes, the settings (or `get_settings`) read
+  at every request — the wrapper keksdose, Kurvenschmiede, Staunlabor and kastlan each wrote.
+  `EdgeSettings` is the mixin for their two settings: `trusted_proxy_hops` (0) and `edge_token`
+  (a `SecretStr`); `EdgeConfig` types an app's own settings with the same names. The
+  docstring of `auth.router.peer_address` no longer tells an app to write it itself.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

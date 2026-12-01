@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import pytest
+from pydantic import SecretStr, ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from starlette import requests
 from starlette.datastructures import Headers
 
 from eifi1_server_kit.limiter import (
@@ -11,11 +16,14 @@ from eifi1_server_kit.limiter import (
     FEEDBACK_UPLOADS_PER_HOUR,
     FEEDBACK_VOTES_PER_HOUR,
     UNKNOWN_CLIENT,
+    EdgeSettings,
     FeedbackLimiters,
     SlidingWindowRateLimiter,
     ThrottledError,
+    caller_address,
     charge,
     client_ip,
+    request_client_ip,
     retry_after_header,
     vouched_hops,
 )
@@ -461,3 +469,77 @@ def test_hops_above_one_without_a_token_answer_one_and_warn_once(
 def test_vouched_hops_counts_proxies() -> None:
     with pytest.raises(ValueError, match="0 or more"):
         vouched_hops(Headers(), trusted_hops=-1, edge_header=EDGE, edge_token=TOKEN)
+
+
+# ── request_client_ip and EdgeSettings: the caller's address in one call (0.33) ──────
+
+
+class _AppSettings(BaseSettings, EdgeSettings):
+    model_config = SettingsConfigDict(env_prefix="DEMOAPP_")
+
+
+@dataclass
+class _OwnSettings:
+    """An app whose settings name the two fields themselves, the token a plain ``str``
+    (Staunlabor's and Kurvenschmiede's)."""
+
+    trusted_proxy_hops: int
+    edge_token: str
+
+
+def _request(xff: str | None, *edge_values: str, peer: str | None = "10.0.0.9") -> requests.Request:
+    raw = [] if xff is None else [(b"x-forwarded-for", xff.encode())]
+    raw += [(EDGE.encode(), value.encode("latin-1")) for value in edge_values]
+    scope = {"type": "http", "headers": raw, "client": None if peer is None else (peer, 4711)}
+    return requests.Request(scope)
+
+
+def test_the_edge_settings_read_the_app_s_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _AppSettings()
+    assert (settings.trusted_proxy_hops, settings.edge_token) == (0, None)
+    monkeypatch.setenv("DEMOAPP_TRUSTED_PROXY_HOPS", "3")
+    monkeypatch.setenv("DEMOAPP_EDGE_TOKEN", TOKEN)
+    settings = _AppSettings()
+    assert settings.trusted_proxy_hops == 3
+    assert isinstance(settings.edge_token, SecretStr) and settings.edge_token.get_secret_value() == TOKEN
+    assert TOKEN not in repr(settings)
+    monkeypatch.setenv("DEMOAPP_TRUSTED_PROXY_HOPS", "-1")
+    with pytest.raises(ValidationError):
+        _AppSettings()
+
+
+def test_a_request_through_the_edge_is_keyed_on_the_address_the_edge_saw() -> None:
+    settings = EdgeSettings(trusted_proxy_hops=3, edge_token=SecretStr(TOKEN))
+    request = _request("203.0.113.66, 198.51.100.4, 10.1.0.1, 10.2.0.1", TOKEN)
+    assert request_client_ip(request, settings, edge_header=EDGE) == "198.51.100.4"
+
+
+def test_a_direct_request_is_keyed_on_its_caller() -> None:
+    """Without the token only the entry the caller's own front end appended counts."""
+    settings = EdgeSettings(trusted_proxy_hops=3, edge_token=SecretStr(TOKEN))
+    assert request_client_ip(_request("10.9.0.1, 10.9.0.2, 192.0.2.50"), settings, edge_header=EDGE) == "192.0.2.50"
+
+
+def test_without_proxies_the_peer_answers_and_without_a_peer_nobody() -> None:
+    settings = EdgeSettings()
+    assert request_client_ip(_request("203.0.113.7"), settings, edge_header=EDGE) == "10.0.0.9"
+    assert request_client_ip(_request(None, peer=None), settings, edge_header=EDGE) == UNKNOWN_CLIENT
+
+
+def test_an_app_s_own_settings_with_a_plain_token_read_the_same() -> None:
+    settings = _OwnSettings(trusted_proxy_hops=2, edge_token=TOKEN)
+    assert request_client_ip(_request("203.0.113.7, 10.1.0.1", TOKEN), settings, edge_header=EDGE) == "203.0.113.7"
+
+
+def test_caller_address_asks_the_settings_at_every_request() -> None:
+    """``AuthDeps.client_address``'s shape: one argument, the settings read per call, so a
+    test that changes them is heard."""
+    current = EdgeSettings()
+    caller = caller_address(lambda: current, edge_header=EDGE)
+    request = _request("203.0.113.7", TOKEN)
+    assert caller(request) == "10.0.0.9"
+    current = EdgeSettings(trusted_proxy_hops=1)
+    assert caller(request) == "203.0.113.7"
+
+    fixed = caller_address(EdgeSettings(trusted_proxy_hops=1), edge_header=EDGE)
+    assert fixed(request) == "203.0.113.7"
