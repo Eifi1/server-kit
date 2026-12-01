@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.33.1] (2026-12-01)
+
 ### Fixed
 
 * **dependency_check: an alert counts only the copies inside its vulnerable range.** 0.33.0 held
