@@ -110,6 +110,15 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `{status, version}`, `version_router(version=, changelog=)` for keksdose's `GET /version`
   with `include_changelog`. The `/health` all four apps answer and keksdose's `/version`, once.
 
+* **request_log (round A of the kit inventory A10): one line per API request, nothing of the
+  visitor.** `RequestLogMiddleware` (pure ASGI, layer 1): the route's template (never the path as
+  sent; `unmatched` without a route), the method, the status, the severity, the time, the CPU
+  share (`CpuShares`), a cold start, a budget's 429 and the app's `flags`; on request the query
+  (`redact_query`) and a write's JSON body as the route read it (`redact_body`, `<not logged>`
+  under `unlogged_bodies`). `json_lines` (Staunlabor's JSON on standard output, the default) and
+  `log_lines(logger)` (keksdose's and kastlan's logging). `route_template(scope)` reads the
+  template on FastAPI 0.15x's included routers too; `errors`' crash line uses it.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

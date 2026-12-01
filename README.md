@@ -54,7 +54,7 @@ writes a second time in TypeScript against `server-kit-api.json`.
 
 | Layer | What | Status |
 |---|---|---|
-| **1 — contracts as code** | pure functions, Pydantic models, small classes, one Starlette middleware. **No** database models, migrations, sessions, repositories or routes | **0.1.0** |
+| **1 — contracts as code** | pure functions, Pydantic models, small classes, Starlette middlewares (CORS; the request log, 0.33). **No** database models, migrations, sessions, repositories or routes | **0.1.0** |
 | **2 — services behind ports** | the feedback service written once against a repository / storage / clock port each app implements (`feedback.ports`, `feedback.service`), and the router factory `feedback_router(FeedbackDeps(…))` (`feedback.router`, the `fastapi` extra). The app's hooks: its own demo guard factory and admin guard as route dependencies, `foreign_row` (403 or 404), the actor on the ports (`get(id, *, viewer)`, `apply(row, changes, *, actor)`), its schema subclasses and `to_response`. The kit never commits. The translation review the same way: the reviewer view carrying the app's grant (`TranslationReviewer`), the store port (`TranslationReviewStore[RowT]`: `verdicts`, `put`, `clear`, `by_reviewer`), `TranslationReviewService` and `translation_review_router(TranslationReviewDeps(…))` (`translation_review.router`); no route guards: the grant decides, and a demo's is empty. Public feedback grows the feedback service: four more ports (`FeedbackReplyStore`, `FeedbackCommentStore`, `FeedbackVoteStore`, `PeopleLookup`) beside the repository, which implements `PublicFeedbackRepository` too; the app's predicate `public_viewer` on the viewer; one write per store, the report last | **0.9.0**; translation review **0.10.0**; public feedback **0.11.0** |
 
 Layer 1 never imports an app's `User`: the rules take plain values (`is_admin`,
@@ -2472,6 +2472,45 @@ from eifi1_server_kit.version.router import health_router, version_router
 app.include_router(health_router(version=__version__), prefix="/api/v1")
 app.include_router(version_router(version=__version__, changelog=ROOT / "CHANGELOG.md"), prefix="/api/v1")
 ```
+
+### `eifi1_server_kit.request_log`
+
+One line per API request, with nothing of the visitor in it (0.33): Staunlabor's JSON line for
+Cloud Logging's log-based metrics, keksdose's redacted query and body, kastlan's access line.
+Layer 1, a pure ASGI middleware — not Starlette's `BaseHTTPMiddleware`, which runs the app in a
+task of its own (kastlan's MissingGreenlet) and reads a body twice.
+
+```python
+app.add_middleware(RequestLogMiddleware, root="/api")  # Staunlabor: JSON on standard output
+app.add_middleware(  # keksdose: its logger, the query and (opt-in) a write's body, redacted
+    RequestLogMiddleware,
+    write=log_lines(logging.getLogger("keksdose.request")),
+    query=True,
+    body=settings.request_log_body,
+    free_text_keys=FREE_TEXT_QUERY_KEYS | {"payee", "memo"},
+    unlogged_bodies={"/api/v1/shopping-lists/compare", "/api/v1/articles/search"},
+)
+```
+
+| Field | What |
+|---|---|
+| `route` | The matched route's TEMPLATE (`/api/v1/feedback/{feedback_id}`, also for an included router on FastAPI 0.15x: `route_template(scope)`), never the path as sent — a path can carry an id, a place or a token; `unmatched` (`UNMATCHED`) for a request no route matched |
+| `method`, `status` | `OTHER` for a method no route can have; 500 when the app raised before it answered |
+| `severity`, `message` | ERROR for a 5xx, WARNING for a 429, else INFO; `"GET /api/v1/x/{id} 200 12 ms"` |
+| `duration_ms`, `cpu_ms` | The time in the app, and its share of the process's CPU (`CpuShares`: each stretch divided among the requests in flight, so the shares add up to what the instance used) |
+| `event`, `cold`, `budget_refused` | `api_request` (`EVENT`), the first request this middleware saw (a fresh instance), a 429 the app answered itself |
+| `flags` | `{"cached": ("x-app-cache", "hit")}`: true when the answer carries that header and value (Staunlabor's kept answers) |
+| `query` (`query=True`) | `redact_query`: the value of every key in `SECRET_KEYS` (passwords, codes, tokens, `auth`, a typed `query`) or shaped like one (ending in `token`, starting with `wrapped`, holding `password` or `secret`), and of every `free_text_keys` (`FREE_TEXT_QUERY_KEYS`: `q`, `search`), is `***`; the rest as it came |
+| `body` (`body=True`) | A POST's, PUT's or PATCH's JSON body up to 1 MB, as the route read it (a tee on `receive`: nothing read for the log alone), `redact_body`-ed on parsed JSON and cut at 1,000 characters; otherwise `<N bytes, not JSON>` or `<N bytes, not read>`; `<not logged>` under `unlogged_bodies` (a prefix, slashes squeezed, any case) |
+
+`root` is the prefix covered (`"/api"`; `None` for every request). `write` takes each line:
+`json_lines(stream=None)` (the default: one JSON object per line on standard output, which Cloud
+Run parses into `jsonPayload`; a broken stream costs the answer nothing) or `log_lines(logger)`
+(the message, then the query and body, at the line's severity; the whole line as the record's
+`request_log`). **No address, no header, no identifier**, deliberately, keksdose's `client=`
+included: the privacy policy names what the log holds, and the per-address budget's key is the
+limiter's. The error handlers (`errors`, `unhandled_errors=True`) name a crash's route by the same
+template.
 
 ## Installing it in an app
 

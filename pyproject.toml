@@ -7,7 +7,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Marcel Eifert" }]
 requires-python = ">=3.14"
-# Layer 1 is pure functions, Pydantic models and one Starlette middleware — no FastAPI,
+# Layer 1 is pure functions, Pydantic models and Starlette middlewares — no FastAPI,
 # no SQLAlchemy, no Pillow. Every app already has these two through FastAPI; the floors
 # are the apps' own floors, and there are deliberately NO ceilings: keksdose holds
 # FastAPI below 0.137 (its http.route metric label), and a ceiling here could only ever

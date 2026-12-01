@@ -92,7 +92,6 @@ from pydantic_core import PydanticSerializationError
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
-from starlette.types import Scope
 
 from eifi1_server_kit.auth.errors import AuthError
 from eifi1_server_kit.billing.errors import BillingError, PlanLimitError
@@ -103,6 +102,7 @@ from eifi1_server_kit.jobs import JobsTokenError
 from eifi1_server_kit.legal import LegalNoticeError
 from eifi1_server_kit.limiter import ThrottledError
 from eifi1_server_kit.notifications.errors import NotificationError
+from eifi1_server_kit.request_log import route_template
 from eifi1_server_kit.settings import PatchNullError
 from eifi1_server_kit.teams.errors import TeamError
 from eifi1_server_kit.tours.errors import TourProgressError
@@ -209,26 +209,6 @@ async def validation_error_response(_request: Request, exc: Exception) -> Respon
     return JSONResponse({"detail": detail}, status_code=422)
 
 
-def _route_template(scope: Scope) -> str:
-    """The matched route's path template, as the app serves it; ``"(no route)"`` before routing.
-
-    FastAPI 0.15x serves an included router's route as the router's own (``scope["route"]`` is
-    ``/items/{item_id}`` without the ``/api/v1`` it was included at) and keeps the inclusion's
-    effective route beside it, whose template has the prefix; a route on the app (``mount``'s,
-    or any FastAPI that copies included routes) has it already.
-    """
-    fastapi_scope = scope.get("fastapi")
-    if isinstance(fastapi_scope, dict):
-        effective = fastapi_scope.get("effective_route_context")
-        template = getattr(getattr(effective, "starlette_route", None), "path_format", None) or getattr(
-            effective, "path_format", None
-        )
-        if isinstance(template, str):
-            return template
-    template = getattr(scope.get("route"), "path_format", None)
-    return template if isinstance(template, str) else "(no route)"
-
-
 def server_error_handler(*, expose_detail: bool = False, error_logger: logging.Logger | None = None) -> _Handler:
     """The handler :func:`install_contract_error_handlers` registers for a crash with
     ``unhandled_errors=True`` (0.33), for an app that registers it itself::
@@ -247,7 +227,11 @@ def server_error_handler(*, expose_detail: bool = False, error_logger: logging.L
     async def server_error_response(request: Request, exc: Exception) -> Response:
         error_id = uuid4().hex[:8]
         log.error(
-            "[%s] unhandled error on %s %s", error_id, request.method, _route_template(request.scope), exc_info=exc
+            "[%s] unhandled error on %s %s",
+            error_id,
+            request.method,
+            route_template(request.scope) or "(no route)",
+            exc_info=exc,
         )
         detail = f"{SERVER_ERROR_DETAIL} {type(exc).__name__}: {exc}" if expose_detail else SERVER_ERROR_DETAIL
         return JSONResponse({"detail": detail, "error_id": error_id}, status_code=500)

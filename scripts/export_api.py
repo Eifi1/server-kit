@@ -165,6 +165,8 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # The running version, its changelog and the health check; its two routes behind `fastapi`.
     ("eifi1_server_kit.version", None, None),
     ("eifi1_server_kit.version.router", None, None),
+    # One line per API request, nothing of the visitor (layer 1, a pure ASGI middleware).
+    ("eifi1_server_kit.request_log", None, None),
 )
 
 Json = dict[str, Any]

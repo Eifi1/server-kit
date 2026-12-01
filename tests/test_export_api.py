@@ -123,6 +123,7 @@ PLUMBING = (
     "eifi1_server_kit.database.schema",
     "eifi1_server_kit.version",
     "eifi1_server_kit.version.router",
+    "eifi1_server_kit.request_log",
 )
 
 

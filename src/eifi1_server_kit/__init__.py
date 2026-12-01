@@ -1,10 +1,13 @@
 """eifi1-server-kit — the backend sibling of ``@eifi1/ui-kit``.
 
-Layer 1: the cross-app contracts as code. Pure functions, Pydantic models and one
-Starlette middleware; no database models, no migrations, no sessions, no repositories,
+Layer 1: the cross-app contracts as code. Pure functions, Pydantic models and
+Starlette middlewares; no database models, no migrations, no sessions, no repositories,
 no routes — those stay in each app. Layer 2 (0.9.0, feedback first): services written
 once against ports each app implements, with a router factory; still no database
-models, sessions or commits. Import from the submodules:
+models, sessions or commits — those come with the extras: the ``sql`` extra's tables and
+stores (0.29), and since 0.33 the plumbing every app wrote for itself (the database's unit of
+work, the routes built once, the request log, the health and version routes). Import from the
+submodules:
 
 * :mod:`eifi1_server_kit.auth` — sign-in, sign-up and the account (addresses, the gate,
   names, one-time tokens, session claims, limits, schemas, coded refusals);
@@ -68,6 +71,9 @@ models, sessions or commits. Import from the submodules:
   (``database.dependencies``), a job's one connection (the ``sql`` extra);
 * :mod:`eifi1_server_kit.version` — the running version, its changelog parsed, and the
   health check (0.33); ``version.router``'s ``GET /health`` and ``GET /version``;
+* :mod:`eifi1_server_kit.request_log` — one line per API request with nothing of the visitor
+  (0.33): the route's template, the status, the time and the CPU share; the query and a write's
+  body redacted, on request;
 * :mod:`eifi1_server_kit.dependency_audit` — the dependency audit for every backend's gate (0.21):
   ``python -m eifi1_server_kit.dependency_audit``, high and critical block, as the ui-kit's npm audit.
 
