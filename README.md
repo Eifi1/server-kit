@@ -29,9 +29,11 @@ from the `server-kit-api.json` each release carries ([Developing](#developing)).
   Twelve optional extras: `images` (`pillow>=11`) for `uploads.ensure_decodable_image` only,
   `mail` (`httpx>=0.28`) for `mail.ResendClient` only, `billing` (`httpx>=0.28`) for
   `billing.PaddleClient` only, `fastapi` (`fastapi>=0.115`, `python-multipart>=0.0.18`)
-  for the routers and `app_routes` only, `sync` (`sqlalchemy>=2.0`) for `sync.mixin` only, `gcs`
+  for the routers, `app_routes` and `database.dependencies` only, `sync` (`sqlalchemy>=2.0`) for `sync.mixin` only, `gcs`
   (`google-cloud-storage>=3.0`) for `objects.GcsObjectStore` only, `s3` (`minio>=7.2.20`) for
-  `objects.S3ObjectStore` only (0.26), `sql` (`sqlalchemy[asyncio]>=2.0`) for `auth.sql` and
+  `objects.S3ObjectStore` only (0.26), `sql` (`sqlalchemy[asyncio]>=2.0`) for `auth.sql` (and the
+  tables beside it) and, since 0.33, `database` (the engine, the unit of work, the schema check and
+  the PostgreSQL test plugin), and
   `passkeys` (`webauthn>=2.0`) for `auth.passkeys`' ceremonies (0.29), and `jwt`
   (`pyjwt>=2.10`) for `auth.jwt_signer` and `bcrypt` (`bcrypt>=4.0`) for
   `auth.bcrypt_hasher` only (0.30), and `seal` (`cryptography>=42`) for `auth.seal.SecretBox`
