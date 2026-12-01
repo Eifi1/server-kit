@@ -82,7 +82,6 @@ try:
         UniqueConstraint,
         and_,
         delete,
-        event,
         false,
         func,
         or_,
@@ -95,8 +94,7 @@ try:
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
     from sqlalchemy.engine import Dialect
     from sqlalchemy.ext.asyncio import AsyncSession
-    from sqlalchemy.orm import Mapped, Session, SessionTransaction, class_mapper, declared_attr, mapped_column
-    from sqlalchemy.util import await_only
+    from sqlalchemy.orm import Mapped, class_mapper, declared_attr, mapped_column
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.auth.sql needs SQLAlchemy: install the kit with its sql extra, eifi1-server-kit[sql]."
@@ -115,6 +113,7 @@ from eifi1_server_kit.auth.ports import (
 from eifi1_server_kit.auth.schemas import MAX_NAME_LENGTH, MAX_ZONE_LENGTH
 from eifi1_server_kit.auth.tokens import OneTimeTokenKind
 from eifi1_server_kit.clock import utc_now
+from eifi1_server_kit.database.after_commit import owe
 from eifi1_server_kit.translation_review.scope import LIKE_ESCAPE
 from eifi1_server_kit.user_admin.ports import RosterCounts
 from eifi1_server_kit.user_admin.roster import UserListQuery
@@ -1067,39 +1066,29 @@ class SqlAdminActionLog[ActionT: AdminActionColumns]:
 
 # ── After the commit ────────────────────────────────────────────────────────
 
-#: Where the queued work waits: the sync session's ``info``, so every
-#: :class:`SqlAfterCommit` on one session shares one queue and one pair of listeners.
-_QUEUE = "eifi1_server_kit.auth.after_commit"
 
-
-def _run_committed(sync: Session) -> None:
-    if sync.in_nested_transaction():
-        # A savepoint released: the outer transaction can still roll back.
-        return
-    for work in sync.info.pop(_QUEUE, []):
+async def _run_each(works: list[Callable[[], Awaitable[None]]]) -> None:
+    """The work queued in one transaction, after its commit, each on its own."""
+    for work in works:
         try:
-            await_only(work())
+            await work()
         except Exception:
             # The commit has landed: a mail or a purge must not turn it into a failure.
             logger.exception("Work queued for after the commit failed")
-
-
-def _drop_uncommitted(sync: Session, transaction: SessionTransaction) -> None:
-    if transaction.parent is None:
-        # The outermost transaction ended. After a commit the queue is already empty;
-        # after a rollback, or a close, its work would tell of nothing that happened.
-        sync.info.pop(_QUEUE, None)
 
 
 class SqlAfterCommit:
     """:class:`~eifi1_server_kit.auth.ports.AfterCommit` on an ``AsyncSession``
     (Kurvenschmiede's ``send_after_commit``, keksdose's object purge).
 
-    The work waits on the session's ``info``, and an ``after_commit`` listener runs it from
-    inside the commit's greenlet, so every writer that commits (the request's unit of work,
-    a kit router under it, :meth:`commit_now`) runs it with no step of its own to forget. A
-    rollback, or a session closed uncommitted, drops it; a savepoint's release is no commit
-    and runs nothing. Each item runs on its own: one that raises is logged and the rest run.
+    The work is owed on the session (:func:`eifi1_server_kit.database.owe`, 0.33), so every
+    writer that commits (the request's unit of work, a kit router under it, :meth:`commit_now`)
+    runs it from inside the commit's greenlet, with no step of its own to forget. A rollback,
+    a failed commit or a session closed uncommitted drops it; so does the rollback of a
+    savepoint it was queued in (0.33: before, it ran at the outer commit all the same, for a
+    write that did not happen), while work queued before that savepoint still runs. A
+    savepoint's release is no commit and runs nothing. Each item runs on its own: one that
+    raises is logged and the rest run.
 
     The work runs after the commit, when the session must not be used for SQL: a mail is
     rendered whole before it is queued, a purge knows its keys."""
@@ -1108,17 +1097,7 @@ class SqlAfterCommit:
         self._session = session
 
     def later(self, work: Callable[[], Awaitable[None]]) -> None:
-        sync = self._session.sync_session
-        if not sync.in_transaction():
-            # Queued before any SQL ran: without a transaction a rollback would end nothing,
-            # and the work would wait for the NEXT commit. Beginning one connects nothing.
-            sync.begin()
-        sync.info.setdefault(_QUEUE, []).append(work)
-        # Module functions, not closures, so `event.contains` knows them and a session that
-        # queues several items holds one pair of listeners.
-        if not event.contains(sync, "after_commit", _run_committed):
-            event.listen(sync, "after_commit", _run_committed)
-            event.listen(sync, "after_transaction_end", _drop_uncommitted)
+        owe(self._session, _run_each, work)
 
     async def commit_now(self) -> None:
         await self._session.commit()

@@ -8,7 +8,7 @@ from __future__ import annotations
 import importlib
 import logging
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
 
@@ -616,6 +616,27 @@ async def test_a_savepoint_released_is_no_commit(session: AsyncSession) -> None:
     assert ran == []
     await session.commit()
     assert ran == ["ran"]
+
+
+async def test_work_queued_in_a_savepoint_that_rolled_back_never_runs(session: AsyncSession) -> None:
+    """0.33: the savepoint's writes did not happen, so neither does their mail; what was
+    queued before it, and after, still goes with the commit."""
+    ran: list[str] = []
+
+    def work(name: str) -> Callable[[], Awaitable[None]]:
+        async def run() -> None:
+            ran.append(name)
+
+        return run
+
+    await session.connection()
+    SqlAfterCommit(session).later(work("before"))
+    failed = await session.begin_nested()
+    SqlAfterCommit(session).later(work("in the failed savepoint"))
+    await failed.rollback()
+    SqlAfterCommit(session).later(work("after"))
+    await session.commit()
+    assert ran == ["before", "after"]
 
 
 async def test_work_that_fails_is_logged_and_the_rest_runs(

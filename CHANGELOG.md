@@ -10,6 +10,15 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Fixed
+
+* **auth (round A of the kit inventory A6): `SqlAfterCommit` drops the work queued inside a
+  savepoint that rolled back.** It ran that work at the outer commit all the same — a mail for a
+  write that did not happen (Kurvenschmiede's inventory found its `_drop_uncommitted` dropped
+  only at the outer transaction's end). It now queues through `database.owe`: work queued before
+  and after the savepoint still goes with the commit, each item on its own, a failing one logged
+  as before.
+
 ### Added
 
 * **app_routes (keksdose's cold-start lift, round A of the kit inventory A1): the routes built
