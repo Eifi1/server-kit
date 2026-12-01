@@ -64,6 +64,8 @@ from eifi1_server_kit.user_admin.service import AdminPolicy, UserAdminHooks, Use
 
 try:
     from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.user_admin.router needs FastAPI: install the kit with its fastapi extra, "
@@ -240,7 +242,7 @@ def _roster_filters(model: type[BaseModel] | None) -> Callable[..., Any]:
 
 def user_admin_router(deps: UserAdminDeps, *, prefix: str = "/admin", tags: Sequence[str] = ("admin",)) -> APIRouter:
     """The admin's routes (§12.1), every one behind the guard, on
-    ``APIRouter(prefix=prefix, tags=tags)``:
+    ``DeferredRouter(prefix=prefix, tags=tags)``:
 
     * ``GET /users`` — the roster (``UserListResponse[row_model]``; its ``summary`` typed as
       ``summary_model`` and its query widened by ``roster_query_model``, where the app has
@@ -263,7 +265,7 @@ def user_admin_router(deps: UserAdminDeps, *, prefix: str = "/admin", tags: Sequ
     deps.policy.check(auth.policy)
     Service = Annotated[UserAdminService[Any], Depends(_service(deps))]  # noqa: N806
     Admin = Annotated[Any, Depends(current_user(auth))]  # noqa: N806
-    router = APIRouter(
+    router = DeferredRouter(
         prefix=prefix,
         tags=list(tags),
         dependencies=[Depends(account_request_window(auth)), Depends(deps.guard or admin_guard(auth))],

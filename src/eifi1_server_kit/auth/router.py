@@ -125,6 +125,8 @@ try:
     from fastapi import APIRouter, Depends, Request, Response, status
     from fastapi.encoders import jsonable_encoder
     from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.auth.router needs FastAPI: install the kit with its fastapi extra, eifi1-server-kit[fastapi]."
@@ -495,7 +497,7 @@ def _device(request: Request) -> str | None:
 
 
 def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = ("auth",)) -> APIRouter:
-    """The account routes (§12.1), on ``APIRouter(prefix=prefix, tags=tags)``: sign-up and
+    """The account routes (§12.1), on ``DeferredRouter(prefix=prefix, tags=tags)``: sign-up and
     sign-in with its forced change, the refresh, the sessions, ``/me`` and its settings
     (password, address, deletion, export), the mailed links (verification, reset,
     invitations), with ``deps.passkeys`` the passkey routes, and with ``deps.two_factor`` the
@@ -510,7 +512,7 @@ def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = 
     Accounts = Annotated[AccountService[Any, Any, Any], Depends(built.service)]  # noqa: N806
     Signed = Annotated[SignedIn[Any], Depends(built.signed_in)]  # noqa: N806
     User = Annotated[Any, Depends(built.current_user)]  # noqa: N806
-    router = APIRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(account_request_window(deps))])
+    router = DeferredRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(account_request_window(deps))])
 
     async def session_answer(accounts: AccountService[Any, Any, Any], issued: IssuedSession[Any]) -> BaseModel:
         me = await accounts.me(issued.user, me_model)
@@ -880,7 +882,7 @@ def invitations_admin_router(
     issued_model = deps.invitation_issued_model
     create_model = built.invitation_create_model
     show_link = deps.mail_backend == MAIL_BACKEND_CONSOLE
-    router = APIRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(account_request_window(deps))])
+    router = DeferredRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(account_request_window(deps))])
 
     def issued(fields: Mapping[str, Any]) -> BaseModel:
         return issued_model.model_validate({**fields, "mail_backend": deps.mail_backend})

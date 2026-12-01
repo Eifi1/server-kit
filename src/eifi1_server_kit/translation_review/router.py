@@ -52,6 +52,8 @@ from eifi1_server_kit.translation_review.service import TranslationReviewService
 
 try:
     from fastapi import APIRouter, Depends
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.translation_review.router needs FastAPI: install the kit with its fastapi extra, "
@@ -79,13 +81,13 @@ class TranslationReviewDeps[RowT: TranslationReviewRow]:
 def translation_review_router[RowT: TranslationReviewRow](
     deps: TranslationReviewDeps[RowT], *, prefix: str = "/translations", tags: Sequence[str] = ("translations",)
 ) -> APIRouter:
-    """H1's three routes (§6.3), on ``APIRouter(prefix=prefix, tags=tags)``, in this order:
+    """H1's three routes (§6.3), on ``DeferredRouter(prefix=prefix, tags=tags)``, in this order:
     ``GET /reviews``, ``PUT /reviews``, ``POST /reviews/clear``."""
 
     def service(store: TranslationReviewStore[RowT]) -> TranslationReviewService[RowT]:
         return TranslationReviewService(store, locale_codes=deps.locale_codes, now=deps.now)
 
-    router = APIRouter(prefix=prefix, tags=list(tags))
+    router = DeferredRouter(prefix=prefix, tags=list(tags))
 
     @router.get("/reviews", response_model=TranslationReviewsResponse)
     async def list_translation_reviews(

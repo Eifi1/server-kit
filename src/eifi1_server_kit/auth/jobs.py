@@ -46,6 +46,8 @@ from eifi1_server_kit.user_admin.service import ErasureRun
 
 try:
     from fastapi import APIRouter, Depends
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.auth.jobs needs FastAPI: install the kit with its fastapi extra, eifi1-server-kit[fastapi]."
@@ -152,7 +154,7 @@ def account_jobs_router(
     deps: AccountJobsDeps, *, prefix: str = "/ops/accounts", tags: Sequence[str] = ("ops",)
 ) -> APIRouter:
     """The scheduler's routes for the account layer's daily jobs (module docstring)."""
-    router = APIRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(require_jobs_token(deps.token))])
+    router = DeferredRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(require_jobs_token(deps.token))])
     erase_due = deps.erase_due
     sweep_uploads = deps.sweep_uploads
 

@@ -2361,7 +2361,7 @@ def create_app() -> FastAPI:
     app = FastAPI(dependencies=[Depends(commit_boundary, scope="function")])
     with shared_dependency_analysis():
         mount(app, budgets.router, prefix="/api/v1")
-        mount(app, feedback_router(feedback_deps), prefix="/api/v1")  # a kit router: included as ever
+        mount(app, feedback_router(feedback_deps), prefix="/api/v1")  # a kit router: built once too
     return app
 ```
 
@@ -2369,6 +2369,23 @@ Hold it with a test that builds the app both ways — `mount` under the block, a
 `include_router` without it — and compares every route and `app.openapi()` (keksdose's
 `tests/unit/test_app_routes.py`, the kit's `tests/test_app_routes.py`), so a FastAPI upgrade that
 changes what an inclusion merges fails there rather than in a schema.
+
+**The kit's own routers are deferred too** (0.34). Every router factory — `auth_router`,
+`invitations_admin_router`, `account_jobs_router`, `user_admin_router`, `teams_router`,
+`teams_admin_router`, `feedback_router`, `translation_review_router`, `inbox_router`,
+`notifications_jobs_router`, `tour_progress_router`, `health_router`, `version_router` and
+`dev_switch_router` — makes a `DeferredRouter` (still annotated `-> APIRouter`, which it is). An
+app opts in where it assembles its routes: `mount(app, feedback_router(deps), prefix="/api/v1")`
+builds each of the router's routes once, on the app, as for its own routers above. Nothing changes
+for an app that does not: included the ordinary way — `app.include_router(...)`, or into the
+app's own router first — a kit router is built on that inclusion and is the router it was, route
+for route and in the schema (`tests/test_app_routes_kit_routers.py` builds every factory's app
+each way and compares it with the plain router's). Two things keep a kit router on the ordinary path, correct and only not faster:
+`include_router`'s own `dependencies=` or `tags=`, which `mount` does not take (Staunlabor's
+budget), and anything that reads the router's `routes` before it is mounted (keksdose's
+`account_router` marks the auth routes' endpoints that way). A route FastAPI refuses to build (an
+app model it cannot serve) is refused at the inclusion or the mount, no longer at the factory's
+call.
 
 ### `eifi1_server_kit.database`
 

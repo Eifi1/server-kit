@@ -87,6 +87,8 @@ from eifi1_server_kit.limiter import FeedbackLimiters
 
 try:
     from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.feedback.router needs FastAPI: install the kit with its fastapi extra, "
@@ -184,7 +186,7 @@ def _default_response(model: type[FeedbackResponse]) -> Callable[[Any, str | Non
 def feedback_router[RowT: FeedbackRow](
     deps: FeedbackDeps[RowT], *, prefix: str = "/feedback", tags: Sequence[str] = ("feedback",)
 ) -> APIRouter:
-    """The contract's seven routes (§3.3), on ``APIRouter(prefix=prefix, tags=tags)``, in
+    """The contract's seven routes (§3.3), on ``DeferredRouter(prefix=prefix, tags=tags)``, in
     this order: ``POST /attachments``, ``GET /attachments/{key}``, ``POST ""``,
     ``POST /crash``, ``GET /my``, ``GET ""``, then public feedback's routes (§9.9: the
     eight with ``public_viewer``, ``POST /{feedback_id}/replies`` and
@@ -244,7 +246,7 @@ def feedback_router[RowT: FeedbackRow](
             actor, [row for row, _ in pairs], to_response=to_response, reply_model=deps.reply_response_model
         )
 
-    router = APIRouter(prefix=prefix, tags=list(tags))
+    router = DeferredRouter(prefix=prefix, tags=list(tags))
 
     @router.post(
         "/attachments",
