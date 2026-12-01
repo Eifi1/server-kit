@@ -61,6 +61,9 @@ models, sessions or commits. Import from the submodules:
 * :mod:`eifi1_server_kit.errors` — every kit refusal answered at its contract status;
 * :mod:`eifi1_server_kit.dependency_audit` — the dependency audit for every backend's gate (0.21):
   ``python -m eifi1_server_kit.dependency_audit``, high and critical block, as the ui-kit's npm audit.
+* :mod:`eifi1_server_kit.app_routes` — the routes built once (0.33, keksdose's cold start): a
+  router that records its routes, ``mount`` building each once on the app, and the shared
+  dependencies analysed once (the ``fastapi`` extra).
 
 The contracts are ``docs/feedback-harmonization.md``, ``docs/auth-harmonization.md``,
 ``docs/user-admin-harmonization.md``, ``docs/settings-harmonization.md``,

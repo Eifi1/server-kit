@@ -29,7 +29,7 @@ from the `server-kit-api.json` each release carries ([Developing](#developing)).
   Twelve optional extras: `images` (`pillow>=11`) for `uploads.ensure_decodable_image` only,
   `mail` (`httpx>=0.28`) for `mail.ResendClient` only, `billing` (`httpx>=0.28`) for
   `billing.PaddleClient` only, `fastapi` (`fastapi>=0.115`, `python-multipart>=0.0.18`)
-  for the routers only, `sync` (`sqlalchemy>=2.0`) for `sync.mixin` only, `gcs`
+  for the routers and `app_routes` only, `sync` (`sqlalchemy>=2.0`) for `sync.mixin` only, `gcs`
   (`google-cloud-storage>=3.0`) for `objects.GcsObjectStore` only, `s3` (`minio>=7.2.20`) for
   `objects.S3ObjectStore` only (0.26), `sql` (`sqlalchemy[asyncio]>=2.0`) for `auth.sql` and
   `passkeys` (`webauthn>=2.0`) for `auth.passkeys`' ceremonies (0.29), and `jwt`
@@ -2233,6 +2233,42 @@ return SyncResponse(
     page_cursor=cursor,
 )
 ```
+
+### `eifi1_server_kit.app_routes`
+
+The routes built once (0.33, keksdose's `infrastructure/app_routes.py`): the largest share of an
+app's cold start, halved. The **`fastapi` extra**. Every FastAPI router builds each route twice —
+once when its decorator runs, once more when the router is included under the app's prefix and
+dependencies (at once in keksdose's FastAPI 0.136, on the first request or `openapi()` in the
+kit's 0.157) — and analyses the dependencies every route shares (the session, the user) afresh
+for each. keksdose's import went from 4.3–5.7 s to 2.8–2.9 s with both, its OpenAPI byte for
+byte the same.
+
+| Name | What |
+|---|---|
+| `DeferredRouter` | An `APIRouter` whose decorators record their routes; anything that reads `routes` (a test that includes it into an app of its own, `include_router`) builds them then, so it works wherever a plain one does. `.deferred`: nothing has read them yet |
+| `mount(app, router, *, prefix="")` | `app.include_router(router, prefix=prefix)`, building a deferred router's routes once, on the app, from exactly what including it would have passed on (the router's tags, dependencies, responses, callbacks, response class, operation-id function and content-type rule, then the app's own); a plain or built router is included the ordinary way |
+| `shared_dependency_analysis()` | A block in which each sub-dependency met again under the same terms (the callable, its name, its scopes, the route path's parameter names) is analysed once; outside it FastAPI's own analysis is back, so a test's `dependency_overrides` are never kept |
+| `GET_DEPENDANT_PARAMETERS` | The private `get_dependant`'s parameters the cache forwards: a FastAPI whose function takes others is built uncached (correct, slower), and the kit's test fails so the upgrade is looked at |
+
+```python
+from eifi1_server_kit.app_routes import DeferredRouter, mount, shared_dependency_analysis
+
+router = DeferredRouter(prefix="/budgets", tags=["budgets"])  # in each of the app's router modules
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(dependencies=[Depends(commit_boundary, scope="function")])
+    with shared_dependency_analysis():
+        mount(app, budgets.router, prefix="/api/v1")
+        mount(app, feedback_router(feedback_deps), prefix="/api/v1")  # a kit router: included as ever
+    return app
+```
+
+Hold it with a test that builds the app both ways — `mount` under the block, and
+`include_router` without it — and compares every route and `app.openapi()` (keksdose's
+`tests/unit/test_app_routes.py`, the kit's `tests/test_app_routes.py`), so a FastAPI upgrade that
+changes what an inclusion merges fails there rather than in a schema.
 
 ## Installing it in an app
 

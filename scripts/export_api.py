@@ -150,6 +150,9 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.sync", "docs/local-first-harmonization.md", "§1.5, §1.6, §2.4"),
     # Every backend's gate (0.21): the dependency audit, a command rather than a contract.
     ("eifi1_server_kit.dependency_audit", None, None),
+    # The apps' own plumbing, lifted from their copies (0.33, round A of the kit inventory):
+    # no ui-kit contract describes it. The routes built once (the `fastapi` extra).
+    ("eifi1_server_kit.app_routes", None, None),
 )
 
 Json = dict[str, Any]

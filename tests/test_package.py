@@ -28,6 +28,7 @@ def test_the_package_is_typed() -> None:
 
 def test_every_exported_name_exists() -> None:
     for module_name in (
+        "eifi1_server_kit.app_routes",
         "eifi1_server_kit.auth",
         "eifi1_server_kit.auth.bcrypt_hasher",
         "eifi1_server_kit.auth.jwt_signer",

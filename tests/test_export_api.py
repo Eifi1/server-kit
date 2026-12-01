@@ -114,6 +114,11 @@ def test_the_export_has_format_version_1s_shape(data: dict[str, Any]) -> None:
     assert json.loads(json.dumps(data)) == data
 
 
+#: The apps' plumbing (0.33, round A of the kit inventory): lifted from their copies, no ui-kit
+#: contract behind it, so exported without one, in the exporter's order.
+PLUMBING = ("eifi1_server_kit.app_routes",)
+
+
 def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any]) -> None:
     public = {
         f"eifi1_server_kit.{info.name}"
@@ -157,11 +162,12 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
     names = [module["name"] for module in data["modules"]]
     assert len(names) == len(set(names)) and set(names) == public, "a new module joins MODULES in the exporter"
     contracts = {module["name"]: module.get("contract") for module in data["modules"]}
-    # Every module implements a ui-kit contract but the dependency audit, a command (0.21).
-    assert [name for name, contract in contracts.items() if contract is None] == ["eifi1_server_kit.dependency_audit"]
-    assert "contract" not in next(
-        module for module in data["modules"] if module["name"] == "eifi1_server_kit.dependency_audit"
-    )
+    # Every module implements a ui-kit contract but the dependency audit, a command (0.21), and
+    # the apps' plumbing lifted in 0.33 (round A of the kit inventory), which none describes.
+    without = [name for name, contract in contracts.items() if contract is None]
+    assert without == ["eifi1_server_kit.dependency_audit", *PLUMBING]
+    for name in without:
+        assert "contract" not in next(module for module in data["modules"] if module["name"] == name)
     assert contracts["eifi1_server_kit.settings"] == {"doc": "docs/settings-harmonization.md", "section": "§6"}
     assert contracts["eifi1_server_kit.demo"] == {"doc": "docs/landing-demo-harmonization.md", "section": "§6"}
     assert contracts["eifi1_server_kit.billing"] == {"doc": "docs/billing-harmonization.md", "section": "§10, §14"}

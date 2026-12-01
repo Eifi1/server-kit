@@ -10,6 +10,16 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Added
+
+* **app_routes (keksdose's cold-start lift, round A of the kit inventory A1): the routes built
+  once.** `DeferredRouter` records its decorators' routes, `mount(app, router, prefix=)` builds
+  each once on the app from exactly what an inclusion would have passed on, and
+  `shared_dependency_analysis()` analyses each shared sub-dependency once while the app is
+  assembled. A plain router goes through `mount` as through `include_router`. keksdose's import
+  went from 4.3–5.7 s to 2.8–2.9 s with an identical OpenAPI; the kit's test compares a mounted
+  app with an included one route for route and in the schema. The `fastapi` extra.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto
