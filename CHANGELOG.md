@@ -102,6 +102,14 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `dev_router.py` as one; the writes stay the app's. `eifi1_server_kit.dev_switch` is a package
   now, its imports unchanged.
 
+* **version (round A of the kit inventory A9): the running version, its changelog and the health
+  check.** `parse_changelog`, `load_changelog`, `released_at` and the wire shapes
+  `ChangelogVersion`, `ChangelogSection`, `VersionResponse`, `HealthResponse` (keksdose's
+  `changelog_service.py` and schemas, a bullet's continuation lines now joined to it); and
+  `version.router` (the `fastapi` extra): `health_router(version=)` for `GET /health`
+  `{status, version}`, `version_router(version=, changelog=)` for keksdose's `GET /version`
+  with `include_changelog`. The `/health` all four apps answer and keksdose's `/version`, once.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

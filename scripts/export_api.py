@@ -162,6 +162,9 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.database.dependencies", None, None),
     # The schema-drift check at boot, advisory or refusing (Alembic, the app's, read lazily).
     ("eifi1_server_kit.database.schema", None, None),
+    # The running version, its changelog and the health check; its two routes behind `fastapi`.
+    ("eifi1_server_kit.version", None, None),
+    ("eifi1_server_kit.version.router", None, None),
 )
 
 Json = dict[str, Any]

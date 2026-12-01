@@ -2453,6 +2453,26 @@ its routes and dependencies on `DbSession`. A command (the migrations, the seed,
 calls `await database.ensure_reachable(hint="Run once: bash scripts/setup-postgres.sh")` before
 any work.
 
+### `eifi1_server_kit.version`
+
+The running version, its changelog and the health check (0.33): keksdose's `/health` and
+`/version` with its changelog parser, and the `/health` Kurvenschmiede, Staunlabor and kastlan
+each answer. The parser and the shapes are layer 1; the routes are `version.router` (the
+**`fastapi` extra**).
+
+| Area | Names |
+|---|---|
+| The changelog | `parse_changelog(text)` → `list[ChangelogVersion]`, newest first: a `##` heading with a version opens a release (`## [0.32.0] (2026-11-15)`, the release tool's linked form, `## 0.4.1 - 2026-01-01`; `Unreleased` is none), `###` a section, a `-` or `*` bullet an item, an indented line continues it; bullets before any `###` go in "Notes". `load_changelog(path)` (`[]` without the file), `released_at(version, changelog)` (the version's day, else the newest release's) |
+| The shapes | `ChangelogVersion(version, date, sections)`, `ChangelogSection(title, items)` — the raw bullets, which the ui-kit's `ReleaseNotes` reads as they come — `VersionResponse(version, released_at, changelog)`, `HealthResponse(status="ok", version)` |
+| The routes (`version.router`) | `health_router(*, version, path="/health", tags=("health",))`; `version_router(*, version, changelog, path="/version", tags=("version",))`: `GET /version?include_changelog=true`, the changelog read once at the first request that asks, `include_changelog=false` an empty list in the same shape (keksdose's shell needed 20 bytes, not 62,700) |
+
+```python
+from eifi1_server_kit.version.router import health_router, version_router
+
+app.include_router(health_router(version=__version__), prefix="/api/v1")
+app.include_router(version_router(version=__version__, changelog=ROOT / "CHANGELOG.md"), prefix="/api/v1")
+```
+
 ## Installing it in an app
 
 Apps depend on a **published** version — the wheel attached to a tagged GitHub Release, whose hash `uv.lock` pins —

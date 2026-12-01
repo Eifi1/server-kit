@@ -121,6 +121,8 @@ PLUMBING = (
     "eifi1_server_kit.database",
     "eifi1_server_kit.database.dependencies",
     "eifi1_server_kit.database.schema",
+    "eifi1_server_kit.version",
+    "eifi1_server_kit.version.router",
 )
 
 
@@ -169,6 +171,8 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.teams.sql",
         "eifi1_server_kit.tours.router",
         "eifi1_server_kit.translation_review.router",
+        # The health and version routes (0.33), behind the `fastapi` extra.
+        "eifi1_server_kit.version.router",
     }
     names = [module["name"] for module in data["modules"]]
     assert len(names) == len(set(names)) and set(names) == public, "a new module joins MODULES in the exporter"

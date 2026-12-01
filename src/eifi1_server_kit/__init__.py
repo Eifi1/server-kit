@@ -66,6 +66,8 @@ models, sessions or commits. Import from the submodules:
 * :mod:`eifi1_server_kit.database` — the app's database (0.33): its settings with the shared
   pool's cap, the engine, a session per request committed function-scoped
   (``database.dependencies``), a job's one connection (the ``sql`` extra);
+* :mod:`eifi1_server_kit.version` — the running version, its changelog parsed, and the
+  health check (0.33); ``version.router``'s ``GET /health`` and ``GET /version``;
 * :mod:`eifi1_server_kit.dependency_audit` — the dependency audit for every backend's gate (0.21):
   ``python -m eifi1_server_kit.dependency_audit``, high and critical block, as the ui-kit's npm audit.
 

@@ -78,6 +78,8 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.translation_review.testing",
         "eifi1_server_kit.uploads",
         "eifi1_server_kit.user_admin",
+        "eifi1_server_kit.version",
+        "eifi1_server_kit.version.router",
     ):
         module = importlib.import_module(module_name)
         exported = module.__all__
@@ -100,9 +102,10 @@ def test_feedback_layer_2_loads_no_web_framework() -> None:
 
 def test_the_database_loads_no_web_framework() -> None:
     """The engine, the sessions and the unit of work run without FastAPI (0.33): a job or a
-    command-line tool opens a ``Database`` with the ``sql`` extra alone. A fresh interpreter."""
+    command-line tool opens a ``Database`` with the ``sql`` extra alone; the changelog parser
+    needs nothing but Pydantic. A fresh interpreter."""
     probe = (
-        "import sys, eifi1_server_kit.database;"
+        "import sys, eifi1_server_kit.database, eifi1_server_kit.version;"
         "print(sorted({name.split('.')[0] for name in sys.modules} & {'fastapi', 'httpx'}))"
     )
     loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout
