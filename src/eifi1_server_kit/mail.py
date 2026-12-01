@@ -47,6 +47,13 @@ here; kastlan built its own on the same shape.
   through the app's own send, awaited inline (never an after-commit hook), and answered
   as :class:`MailTestResult`; :data:`MAIL_TEST_LIMIT` for the app's limiter. No router:
   each app's route is a few lines over its own transport.
+* **The transport from the settings** (0.34, round B of the kit inventory):
+  :class:`MailSettings` for the app's settings to inherit (``email_backend``,
+  ``resend_api_key``, ``email_from``, ``email_reply_to``) and :class:`SettingsMailer`, the
+  one :class:`Mailer` built from them — Kurvenschmiede's ``mailer()``, keksdose's
+  ``send_email``, kastlan's ``account_mailer`` and Staunlabor's ``mailer_for`` as one: only
+  ``resend`` named sends, a missing key or sender fails each mail with one log line by its
+  kind, a demo address is skipped as sent, and a deployment may refuse the console.
 """
 
 from __future__ import annotations
@@ -56,13 +63,13 @@ import enum
 import logging
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import escape
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Final, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SecretStr
 
 from eifi1_server_kit.auth.limits import Budget
 
@@ -70,6 +77,7 @@ if TYPE_CHECKING:
     import httpx
 
 __all__ = [
+    "CONSOLE_REFUSED",
     "FALLBACK_LOCALES",
     "MAIL_TEST_KIND",
     "MAIL_TEST_LIMIT",
@@ -79,17 +87,24 @@ __all__ = [
     "AccountNoticeKind",
     "ConsoleMailer",
     "HtmlMailMessage",
+    "MailBackend",
+    "MailConfig",
     "MailMessage",
+    "MailSettings",
     "MailTestResult",
     "MailText",
     "MailUnsubscribe",
     "Mailer",
     "ResendClient",
+    "SettingsMailer",
+    "UnsentMailer",
     "list_unsubscribe_headers",
+    "mail_backend",
     "pick",
     "pick_entry",
     "render_mail",
     "render_message",
+    "reply_to_address",
     "support_address",
     "test_mail_message",
 ]
@@ -789,3 +804,204 @@ def _resend_error_name(response: httpx.Response) -> str:
         return ""
     name = body.get("name") if isinstance(body, dict) else None
     return name if isinstance(name, str) and _ERROR_NAME.fullmatch(name) else ""
+
+
+# --- the transport from the app's settings (0.34) -----------------------------------------
+
+#: The transports a setting can name: ``resend`` sends, ``console`` logs.
+MailBackend = Literal["console", "resend"]
+#: What :attr:`SettingsMailer.backend_name` says for the console where ``refuse_console`` is
+#: set (keksdose's ``reported_backend``, audit 2026-11-22 AC-1): not ``"console"``, so the
+#: account layer hands no minted link back (``AuthDeps.mail_backend``), and not ``"resend"``,
+#: which would be a lie.
+CONSOLE_REFUSED: Final = "console_refused"
+
+
+class MailSettings(BaseModel):
+    """The mail settings, for the app's settings to INHERIT, so each reads its own variables
+    (``KURVENSCHMIEDE_EMAIL_BACKEND``, ``KEKSDOSE_RESEND_API_KEY``) — the four names
+    keksdose, Kurvenschmiede and kastlan each declared::
+
+        class Settings(BaseSettings, MailSettings, JobsSettings):
+            model_config = SettingsConfigDict(env_prefix="KURVENSCHMIEDE_")
+            email_from: str = "Kurvenschmiede <noreply@kurvenschmiede.app>"
+
+    An app with other names (Staunlabor's ``mail_backend``, ``mail_from``,
+    ``contact_email``) hands :class:`SettingsMailer` a function building one from them.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    #: ``resend`` posts each mail to Resend; anything else is ``console``
+    #: (:func:`mail_backend`), so a typo cannot mint a third transport that sends nothing.
+    email_backend: str = "console"
+    #: Resend's API key, a secret: read only by the ``resend`` transport, which fails every
+    #: mail (logged by its kind) while it is unset or blank.
+    resend_api_key: SecretStr | None = None
+    #: The sender, on a domain verified with Resend: ``"Kurvenschmiede <noreply@…>"``.
+    email_from: str = ""
+    #: Where a reply goes; blank is ``support@`` on the sender's domain (:func:`support_address`).
+    email_reply_to: str = ""
+
+
+class MailConfig(Protocol):
+    """What :class:`SettingsMailer` reads: :class:`MailSettings`, or an app's own settings with
+    the same four names (a plain ``str`` key too)."""
+
+    @property
+    def email_backend(self) -> str: ...
+
+    @property
+    def resend_api_key(self) -> SecretStr | str | None: ...
+
+    @property
+    def email_from(self) -> str: ...
+
+    @property
+    def email_reply_to(self) -> str: ...
+
+
+def mail_backend(name: str | None) -> MailBackend:
+    """``"resend"`` only when Resend is named (any case, any blanks around it); ``"console"``
+    for everything else — the one place a setting becomes a transport, so the admin's page
+    never reports a third value (Kurvenschmiede's and keksdose's ``active_backend``)."""
+    return "resend" if (name or "").strip().lower() == "resend" else "console"
+
+
+def reply_to_address(settings: MailConfig) -> str | None:
+    """Where a reply goes: ``email_reply_to``, else ``support@`` on ``email_from``'s domain
+    (:func:`support_address`), else ``None`` — a sender with no domain sends no
+    ``Reply-To`` rather than failing the mail (Kurvenschmiede's ``reply_to``, kastlan's
+    ``reply_address``)."""
+    if chosen := settings.email_reply_to.strip():
+        return chosen
+    try:
+        return support_address(settings.email_from)
+    except ValueError:
+        return None
+
+
+def _secret(value: SecretStr | str | None) -> str:
+    text = value.get_secret_value() if isinstance(value, SecretStr) else value
+    return (text or "").strip()
+
+
+class UnsentMailer:
+    """A transport that sends nothing and says why, once per mail, by its kind — never by the
+    address, which is somebody's who asked for a link (Kurvenschmiede's ``_Unconfigured``,
+    keksdose's ``no_api_key`` and ``console_in_prod``). Every ``send`` answers ``False``, so a
+    caller that retries (a notice's outbox, the legal-change run) sends it once the settings
+    are right."""
+
+    def __init__(self, reason: str, *, log: logging.Logger = logger) -> None:
+        self.reason = reason
+        self._log = log
+
+    async def send(self, to: str, message: MailMessage, *, kind: str = "other") -> bool:
+        self._log.error("%s; the %s mail was not sent", self.reason, kind)
+        return False
+
+
+class SettingsMailer:
+    """The app's one :class:`Mailer`, chosen by its :class:`MailSettings` (0.34)::
+
+        mailer = SettingsMailer(get_settings, show_content=settings.is_development)
+        deps = AuthDeps(..., mailer=mailer, mail_backend=mailer.backend_name)
+
+    ``settings`` is the settings, or a function answering them (``get_settings``), read at
+    every send — so a test that changes the backend is heard — and the transport is built
+    once per configuration, not once per mail:
+
+    * ``resend`` — :class:`ResendClient` with ``email_from`` and :func:`reply_to_address`
+      (``client`` is handed on: a test's ``MockTransport``). No key or no sender: an
+      :class:`UnsentMailer` — every mail fails with one ERROR line naming its kind;
+    * anything else — :class:`ConsoleMailer` on ``log``, which logs only the kind unless
+      ``show_content`` (a laptop's: the link is what a developer reads). With
+      ``refuse_console`` (keksdose's production, where a console left on is a forgotten
+      setting, not a choice) an :class:`UnsentMailer` instead, and :attr:`backend_name` says
+      :data:`CONSOLE_REFUSED`.
+
+    **A demo address is skipped and answered as sent** (landing-demo §6.4, Kurvenschmiede's
+    ``send``): ``demo+…@demo.<domain>`` reaches nobody, and a reset asked for one answers as
+    every other does. ``demo_domain`` narrows it to the app's own; ``skip_demo=False`` turns
+    it off. Never raises, as every transport.
+    """
+
+    def __init__(
+        self,
+        settings: MailConfig | Callable[[], MailConfig],
+        *,
+        show_content: bool = False,
+        refuse_console: bool = False,
+        skip_demo: bool = True,
+        demo_domain: str | None = None,
+        log: logging.Logger = logger,
+        console_level: int = logging.WARNING,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._settings = settings
+        self._show = show_content
+        self._refuse_console = refuse_console
+        self._skip_demo = skip_demo
+        self._demo_domain = demo_domain
+        self._log = log
+        self._level = console_level
+        self._client = client
+        self._built: tuple[tuple[str, str, str, str | None], Mailer] | None = None
+
+    def _current(self) -> MailConfig:
+        settings = self._settings
+        return settings() if callable(settings) else settings
+
+    @property
+    def backend(self) -> MailBackend:
+        """The transport the settings name now: ``"resend"`` or ``"console"``."""
+        return mail_backend(self._current().email_backend)
+
+    @property
+    def backend_name(self) -> str:
+        """The transport as the account layer and the admin's page report it
+        (``AuthDeps.mail_backend``): :attr:`backend`, or :data:`CONSOLE_REFUSED` for a console
+        the mailer refuses — so no minted link is handed back where nothing is sent."""
+        backend = self.backend
+        return CONSOLE_REFUSED if backend == "console" and self._refuse_console else backend
+
+    @property
+    def reply_to(self) -> str | None:
+        """:func:`reply_to_address` of the settings now."""
+        return reply_to_address(self._current())
+
+    def transport(self) -> Mailer:
+        """The transport for the settings now, built once per configuration."""
+        settings = self._current()
+        backend = mail_backend(settings.email_backend)
+        key = (backend, _secret(settings.resend_api_key), settings.email_from.strip(), reply_to_address(settings))
+        if self._built is not None and self._built[0] == key:
+            return self._built[1]
+        made = self._build(*key)
+        self._built = (key, made)
+        return made
+
+    def _build(self, backend: str, api_key: str, sender: str, reply_to: str | None) -> Mailer:
+        if backend == "resend":
+            if not api_key:
+                return UnsentMailer("email_backend is resend but resend_api_key is empty", log=self._log)
+            if not sender:
+                return UnsentMailer("email_backend is resend but email_from is empty", log=self._log)
+            return ResendClient(api_key=api_key, from_address=sender, reply_to=reply_to, client=self._client)
+        if self._refuse_console:
+            return UnsentMailer("email_backend is console where mail must be sent (set it to resend)", log=self._log)
+        return ConsoleMailer(level=self._level, log=self._log, show_content=self._show)
+
+    async def send(self, to: str, message: MailMessage, *, kind: str = "other") -> bool:
+        """Send one mail through the transport the settings name; whether it went. Never raises."""
+        if self._skip_demo and _is_demo_address(to, self._demo_domain):
+            return True
+        return await self.transport().send(to, message, kind=kind)
+
+
+def _is_demo_address(email: str, domain: str | None) -> bool:
+    # ``demo`` imports this module's neighbours (``auth``); imported here, so ``mail`` stays a leaf.
+    from eifi1_server_kit.demo import is_demo_address
+
+    return is_demo_address(email, domain)

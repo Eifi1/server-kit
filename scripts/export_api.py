@@ -134,6 +134,9 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.feedback.sql", "docs/server-services-harmonization.md", "§2"),
     ("eifi1_server_kit.tours", "docs/tours-harmonization.md", "§10.2, §10.3"),
     ("eifi1_server_kit.tours.router", "docs/tours-harmonization.md", "§10.3"),
+    # The ready table and its store (0.34, round B), behind the `sql` extra: Kurvenschmiede's and
+    # kastlan's `tour_completions`, column for column.
+    ("eifi1_server_kit.tours.sql", "docs/tours-harmonization.md", "§10.2"),
     ("eifi1_server_kit.uploads", "docs/feedback-harmonization.md", "§3.5"),
     # The apps' stored files (0.26): what an app's storage port (§2.5) keeps its files in.
     ("eifi1_server_kit.objects", "docs/server-services-harmonization.md", "§2.5"),

@@ -178,6 +178,8 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.teams.router",
         "eifi1_server_kit.teams.sql",
         "eifi1_server_kit.tours.router",
+        # Round B (0.34): the layer-2 tables and routes the apps wrote three times.
+        "eifi1_server_kit.tours.sql",
         "eifi1_server_kit.translation_review.router",
         # The health and version routes (0.33), behind the `fastapi` extra.
         "eifi1_server_kit.version.router",

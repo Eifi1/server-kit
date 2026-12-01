@@ -12,6 +12,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Added
 
+* **mail (round B of the kit inventory): the transport from the app's settings.** `MailSettings`
+  (`email_backend`, `resend_api_key` as a `SecretStr`, `email_from`, `email_reply_to`) for the
+  app's settings to inherit, `MailConfig` for its own, and `SettingsMailer(settings, *,
+  show_content, refuse_console, skip_demo, demo_domain, log, console_level, client)`: `resend`
+  only when named (`mail_backend`), `ResendClient` with `reply_to_address(settings)`, an
+  `UnsentMailer` that fails every mail by its kind when the key or the sender is missing, the
+  console showing the content only where asked, refused where a deployment must send
+  (`backend_name` then `CONSOLE_REFUSED`), and a demo address skipped as sent — Kurvenschmiede's
+  `mailer()`, keksdose's `send_email`, kastlan's `account_mailer` and Staunlabor's `mailer_for`
+  as one.
+
 * **tours (round B of the kit inventory): the table and its store, the `sql` extra.**
   `tours.sql.TourCompletionColumns` is Kurvenschmiede's and kastlan's `tour_completions` to the
   column (`user_id` CASCADE, `tour_id` `VARCHAR(64)`, `completed_at` `timestamptz` NULL, primary key

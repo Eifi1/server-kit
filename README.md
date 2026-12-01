@@ -2012,6 +2012,39 @@ job sends again carries `idempotency_key` (`MailMessage(…, idempotency_key=…
 printable ASCII characters, no space), the send's request header to Resend, which
 `ConsoleMailer` ignores (`notifications`, "a failed send").
 
+**The transport from the settings** (0.34, round B of the kit inventory). Every app chose its
+transport from its settings in a function of its own — Kurvenschmiede's `mailer()` and
+`active_backend()`, keksdose's `send_email` and `reported_backend`, kastlan's `account_mailer`,
+Staunlabor's `mailer_for` — with the same rules. `MailSettings` is the four settings for the
+app's `Settings` to inherit (`email_backend`, `resend_api_key` a `SecretStr`, `email_from`,
+`email_reply_to`; `MailConfig` types an app's own settings with the same names, a plain `str`
+key too), and `SettingsMailer` the one `Mailer` over them:
+
+```python
+class Settings(BaseSettings, MailSettings, JobsSettings):
+    model_config = SettingsConfigDict(env_prefix="KURVENSCHMIEDE_")
+    email_from: str = "Kurvenschmiede <noreply@kurvenschmiede.app>"
+
+
+mailer = SettingsMailer(get_settings, show_content=get_settings().is_development)
+deps = AuthDeps(..., mailer=mailer, mail_backend=mailer.backend_name)
+```
+
+| Rule | What |
+|---|---|
+| The backend | `mail_backend(name)`: `"resend"` only when named (any case), anything else `"console"` — so a typo never mints a third transport the admin's page would report |
+| Resend | `ResendClient` with `email_from` and `reply_to_address(settings)` (`email_reply_to`, else `support@` on the sender's domain, else none); `client=` is handed on. No key or no sender: `UnsentMailer` — every mail `False`, one ERROR line naming its kind, never the address |
+| The console | `ConsoleMailer` on `log=` at `console_level=` (WARNING), the kind only unless `show_content` (a laptop's). `refuse_console=True` (keksdose's production, where a console is a forgotten setting) fails every mail instead, and `backend_name` says `CONSOLE_REFUSED` (`"console_refused"`), so the account layer hands no minted link back |
+| A demo | A `demo+…@demo.<domain>` address is skipped and answered `True` (landing-demo §6.4; `demo_domain=` narrows it to the app's, `skip_demo=False` turns it off) |
+| The settings | `settings` or a function answering them (`get_settings`), read at every send; the transport built once per configuration (`transport()`), so a test that changes the backend is heard |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `infrastructure/email.py`'s `active_backend`, `reply_to`, `_Unconfigured`, `_transport`, `mailer()` and `send`'s demo skip | `MailSettings` in `Settings` (its four fields go), `SettingsMailer(get_settings, show_content=…, log=logger)`; `send_after_commit` stays (on `SettingsMailer.send`) |
+| keksdose | `infrastructure/email.py`'s `active_backend`, `reported_backend`, `reply_to_address` and `send_email`'s backend choice | `SettingsMailer(get_settings, refuse_console=settings.metrics_environment == "prod")`, `backend_name` for `AuthDeps.mail_backend`; `KeksdoseMailer` keeps its metric around `transport()` |
+| kastlan (after its pause) | `account_mailer`'s resend and console branches, `reply_address` | `SettingsMailer`, its `SmtpMailer` chosen before it for `email_backend="smtp"` (the one SMTP app) |
+| Staunlabor | `accounts.mailer_for` | `SettingsMailer(lambda: MailSettings(email_backend=s.mail_backend, resend_api_key=s.resend_api_key, email_from=s.mail_from, email_reply_to=s.contact_email), show_content=not s.deployed)`, or its fields renamed to the kit's |
+
 ### `eifi1_server_kit.legal`
 
 A change to the terms or the privacy policy (0.22; legal contract decision 10, keksdose's
