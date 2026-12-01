@@ -125,7 +125,8 @@ async def unit_of_work(session: AsyncSession) -> AsyncIterator[AsyncSession]:
     still persists, and a failure halfway never leaves a half-written transaction. A writer may
     still commit inside the block (before handing work to a task that reads on its own
     session); the commit here then has nothing left to do. A commit that fails raises out of
-    the block, as the failure it is.
+    the block, as the failure it is. Work owed after the commit
+    (:func:`~eifi1_server_kit.database.owe`) goes out from that commit; a rollback drops it.
     """
     try:
         yield session

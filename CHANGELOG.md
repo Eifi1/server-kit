@@ -65,6 +65,16 @@ entry in the Conventional Commit; this file is assembled from them at release.
   "the seal key is not the JWT secret". `secret_problems` reads a `SecretStr` as its text. The
   checks stay the app's: the rules differ per app.
 
+* **database (round A of the kit inventory A6): work owed after the commit, across savepoints.**
+  `owe(session, send, *items)` hands the items owed to one `send` in one transaction to it as one
+  list once the outermost transaction commits; a rollback, a failed commit or a session closed
+  with its transaction open drops them, a savepoint's rollback only those owed inside it, and a
+  savepoint's release sends nothing yet. `owe_on_rollback` is the mirror (work done before the
+  commit that only the commit makes right). keksdose's `infrastructure/after_commit.py`, with
+  owing before any SQL beginning a transaction (as `SqlAfterCommit` does) and the outermost
+  transaction's end without a commit dropping what was owed; Kurvenschmiede's two copies lack
+  the savepoint rule. Re-exported by `eifi1_server_kit.database`, with `Send`.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

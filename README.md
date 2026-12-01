@@ -2337,6 +2337,7 @@ driver (asyncpg) and the migrations stay the app's.
 | One per app | `Database(settings, *, hide_parameters, **engine_options)` on `app.state.database`: `.engine`, `.sessions` (not expired on commit), `.unit_of_work()` (a session, committed on a clean end, rolled back on a raise), `.ensure_reachable(hint="")` → `DatabaseUnreachableError` naming the database without its password, what the driver said, and PostgreSQL's "password authentication failed" for a role that does not exist; `.dispose()` |
 | The unit of work | `unit_of_work(session)`: commit when the block ends cleanly, roll back when it raises; a writer's own commit inside it leaves nothing to do |
 | A job | `background_session(settings, *, hide_parameters)`: a short-lived engine with one connection, outside the app's pool, disposed at the end; the commit policy is the job's. `release_for_long_wait(session)`: COMMITS, and lets a job's one connection go before a long wait that needs no database (a model call) |
+| After the commit (`database.after_commit`) | `owe(session, send, *items)`: `send` gets the items owed to it in one transaction as ONE list once the OUTERMOST transaction commits; a rollback, a failed commit or a session closed open drops them, a savepoint's rollback only those owed inside it, a savepoint's release sends nothing yet. `owe_on_rollback(session, send, *items)`: the mirror, for work done before the commit that only the commit makes right (a file saved for a row of this transaction). `Send[T]`; a sender's failure is logged, never raised into the commit |
 | The request (`database.dependencies`) | `RequestSession` (`Annotated[AsyncSession, request_session]`), `request_session = Depends(request_unit_of_work, scope="function")`: the route's session, committed with it. Or keksdose's split: `db_session` / `DbSession` (the lifetime, request-scoped) and `commit_boundary`, function-scoped and app-wide. `database_of(request)`, `DATABASE_STATE` (`"database"`) |
 
 **The unit of work is function-scoped**, and that is why the kit ships it: a `yield`
@@ -2370,6 +2371,22 @@ def create_app() -> FastAPI:
 
 @router.post("/notes", status_code=201)
 async def add_note(body: NoteIn, session: RequestSession) -> NoteOut: ...  # committed before the 201
+```
+
+**Work owed after the commit** goes out from the unit of work's commit (keksdose's
+`after_commit`, which Kurvenschmiede's `send_after_commit` and `forget_after_commit` lack the
+savepoint rule of):
+
+```python
+async def purge(keys: list[str]) -> None:  # module-level: one batch per transaction
+    await purge_objects(store, keys, reason="delete_invoice")
+
+
+@router.delete("/invoices/{invoice_id}", status_code=204)
+async def delete_invoice(invoice_id: int, session: RequestSession) -> None:
+    invoice = await session.get(Invoice, invoice_id)
+    await session.delete(invoice)
+    owe(session, purge, invoice.file_key)  # after the route's commit, never on a rollback
 ```
 
 keksdose keeps its shape: `FastAPI(dependencies=[Depends(commit_boundary, scope="function")])`,

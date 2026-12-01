@@ -13,13 +13,16 @@ written once:
 * :func:`unit_of_work` — commit on a clean end, roll back on a raise;
 * :func:`background_session` and :func:`release_for_long_wait` — a job's one connection, and
   letting it go during a long wait;
-* :func:`create_database_engine` — the engine alone.
+* :func:`create_database_engine` — the engine alone;
+* :func:`owe` and :func:`owe_on_rollback` (``database.after_commit``) — work owed once the
+  transaction commits, or once it does not, correct across savepoints.
 
 The request's session as FastAPI dependencies, function-scoped, is
 :mod:`eifi1_server_kit.database.dependencies` (the ``fastapi`` extra too). The kit's stores
 flush and never commit: the commit is the unit of work's.
 """
 
+from eifi1_server_kit.database.after_commit import Send, owe, owe_on_rollback
 from eifi1_server_kit.database.engine import (
     Database,
     DatabaseSettings,
@@ -34,8 +37,11 @@ __all__ = [
     "Database",
     "DatabaseSettings",
     "DatabaseUnreachableError",
+    "Send",
     "background_session",
     "create_database_engine",
+    "owe",
+    "owe_on_rollback",
     "release_for_long_wait",
     "unit_of_work",
 ]
