@@ -10,6 +10,16 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Added
+
+* **tours (round B of the kit inventory): the table and its store, the `sql` extra.**
+  `tours.sql.TourCompletionColumns` is Kurvenschmiede's and kastlan's `tour_completions` to the
+  column (`user_id` CASCADE, `tour_id` `VARCHAR(64)`, `completed_at` `timestamptz` NULL, primary key
+  `(user_id, tour_id)` in that order), so either swaps its model with no migration;
+  `SqlTourProgressStore(session, model)` is the upsert both wrote (one `INSERT … ON CONFLICT DO
+  UPDATE`, one `DELETE`; flushes, never commits). `tours.testing.check_tour_progress_store` holds
+  any store to the port.
+
 ## [0.33.0] (2026-12-01)
 
 ### Fixed

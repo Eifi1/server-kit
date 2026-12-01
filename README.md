@@ -2252,7 +2252,8 @@ Tour progress on the account (0.15, tours contract §10): ui-kit's `useTourProgr
 and layer 2 in one package; the routes are `eifi1_server_kit.tours.router` (the `fastapi`
 extra), the fake `eifi1_server_kit.tours.testing`. The table (`tour_completions`: `user_id` FK
 ON DELETE CASCADE, `tour_id varchar(64)`, `completed_at timestamptz NULL`, primary key
-`(user_id, tour_id)`; no `company_id`) and its migration stay in the app.
+`(user_id, tour_id)`; no `company_id`) is the app's, its migration too; since 0.34 the `sql`
+extra has it as a mixin, with the store over it (`eifi1_server_kit.tours.sql`).
 
 | Area | Names |
 |---|---|
@@ -2261,7 +2262,8 @@ ON DELETE CASCADE, `tour_id varchar(64)`, `completed_at timestamptz NULL`, prima
 | Refusals | `TourProgressError` (422, `code`: `TOUR_PROGRESS_CONFLICT` `tour_progress_conflict` for an id in both lists, `TOUR_PROGRESS_FULL` `tour_progress_full`), `TourProgressErrorCode` — answered by `install_contract_error_handlers` |
 | Port and service | `TourProgressStore` (`completions(user_id)` → `{tour_id: completed_at \| None}`, `write(user_id, upserts, deletes)`: flushes, never commits; a naive column writes `value.replace(tzinfo=None)`); `TourProgressService(store, *, now=utc_now)`: `progress`, `update` (one write, last, only when something changed), `export` → `[{tour_id, completed_at}]` under `TOUR_PROGRESS_EXPORT_KEY` (`tour_progress`) in the account export |
 | Routes (`tours.router`) | `TourProgressDeps(store=, current_user_id=, guards=(), now=)`, `tour_progress_router(deps, *, prefix="/tours", tags=("tours",))`: `GET /tours/progress`, `PATCH /tours/progress`, both the whole record; the guards (the demo refusal, the limiter, CSRF) run first; the account is the session's own, no route takes a user id |
-| Testing (`tours.testing`) | `InMemoryTourProgressStore(rows=None)` (`rows[user_id][tour_id]`; `reads`, and `writes` as `(user_id, upserts, deletes)`, so a test sees a refusal wrote nothing) |
+| The table (`tours.sql`, 0.34) | `TourCompletionColumns` (Kurvenschmiede's and kastlan's `tour_completions` to the column: `user_id` FK to `__accounts_table__` ON DELETE CASCADE, `tour_id` `VARCHAR(64)`, `completed_at` `UtcDateTime` NULL, `PRIMARY KEY (user_id, tour_id)` in that order, from `table_args()`), `SqlTourProgressStore(session, model)` (one `INSERT … ON CONFLICT (user_id, tour_id) DO UPDATE` for the upserts, one `DELETE`; flushes, never commits), `TOUR_ID_WIDTH` |
+| Testing (`tours.testing`) | `InMemoryTourProgressStore(rows=None)` (`rows[user_id][tour_id]`; `reads`, and `writes` as `(user_id, upserts, deletes)`, so a test sees a refusal wrote nothing); `check_tour_progress_store(store, *, user_id, other_user_id)` (0.34), the port's contract suite for any store |
 
 ```python
 from eifi1_server_kit.tours.router import TourProgressDeps, tour_progress_router
@@ -2274,6 +2276,27 @@ app.include_router(
 )
 install_contract_error_handlers(app)
 ```
+
+**The table from the kit** (0.34, round B of the kit inventory). Kurvenschmiede and kastlan
+wrote the same three column lines and the same upsert:
+
+```python
+from eifi1_server_kit.tours.sql import SqlTourProgressStore, TourCompletionColumns
+
+
+class TourCompletion(TourCompletionColumns, Base):
+    __tablename__ = "tour_completions"
+
+
+async def tour_progress_store(session: RequestSession) -> SqlTourProgressStore[TourCompletion]:
+    return SqlTourProgressStore(session, TourCompletion)
+```
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `domain/models/tour.py`'s columns, `domain/services/tour_service.SqlTourProgressStore` | the model above (no migration: Alembic finds nothing to change), `SqlTourProgressStore`; `export` stays `TourProgressService(...).export` |
+| kastlan (after its pause) | `domain/models/tour.py`'s columns, `adapters/persistence/tour_progress_store.py` (its `commit=True` too: the route's unit of work commits) | the same |
+| keksdose | — (its tours stay on the device; no table) | `TourCompletionColumns` the day it keeps them on the account |
 
 The export's `completed_at` is spelled as the routes answer it, `2026-10-18T07:00:00Z`
 (0.16.0; 0.15.0 wrote `isoformat()`'s `+00:00`). **A dead-code check** (vulture, as in
