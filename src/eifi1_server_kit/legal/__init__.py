@@ -14,9 +14,8 @@ in-app notice, and this module serves the list it reads and sends the mail.
   app's own tests, never a person's notice.
 * **The in-app list** is ``GET /api/v1/legal/changes`` (:data:`LEGAL_CHANGES_PATH`): a list
   of :class:`LegalChangeAnnouncement`, ``{page, effective, href}``, the shape ui-kit's
-  notice reads, from :func:`current_announcements`. No router: the route is three lines
-  over the app's own tuple of changes, as the admin's test mail route is over its
-  transport (``mail``).
+  notice reads, from :func:`current_announcements`. Since 0.34 the route is
+  ``eifi1_server_kit.legal.router.legal_router`` (three apps wrote the same three lines).
 * **The mail** (:func:`legal_change_message`): the kit's words in the seven languages of
   the test mail, naming the page and the date, linking the new text, and saying that one
   may object (by replying) or delete the account before that date and export until then.
@@ -28,6 +27,16 @@ in-app notice, and this module serves the list it reads and sends the mail.
   rest a few a second, records each send through the app's callback as it goes, and
   answers sent, skipped or failed per account. A send is refused once the 30 days can no
   longer be kept (:class:`LegalNoticeError`, 409): the app then moves the date.
+
+**Layer 2** (0.34, round B of the kit inventory: keksdose, Kurvenschmiede and kastlan each wrote
+the same ``legal_change_mails`` table, its recipients, its record and the send around
+:func:`send_legal_change_mails`): :class:`~eifi1_server_kit.legal.service.LegalChanges`, the
+app's record with its mailer, answering the in-app list, the admin's standing of each change,
+one batch of a change (the admin's send) and the daily send of every change that is due;
+:class:`~eifi1_server_kit.legal.service.LegalChangeMailStore`, its port. The table and the store
+over it are ``eifi1_server_kit.legal.sql`` (the ``sql`` extra), the routes
+``eifi1_server_kit.legal.router`` (the ``fastapi`` extra), the fake and the port's contract suite
+``eifi1_server_kit.legal.testing``; none is re-exported here.
 """
 
 from __future__ import annotations

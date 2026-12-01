@@ -39,6 +39,7 @@ from eifi1_server_kit.feedback import (
 )
 from eifi1_server_kit.jobs import JobError, JobsTokenError
 from eifi1_server_kit.legal import LegalNoticeError
+from eifi1_server_kit.legal.service import LegalChangeError
 from eifi1_server_kit.limiter import ThrottledError
 from eifi1_server_kit.notifications import NotificationError
 from eifi1_server_kit.settings import PatchNullError
@@ -211,6 +212,7 @@ def test_the_registered_classes_are_every_kit_refusal_with_a_status() -> None:
         NotificationError,
         TourProgressError,
         LegalNoticeError,
+        LegalChangeError,
         ThrottledError,
         TeamError,
     }

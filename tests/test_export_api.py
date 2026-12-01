@@ -182,6 +182,9 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.tours.sql",
         "eifi1_server_kit.jobs.router",
         "eifi1_server_kit.feedback.loop",
+        "eifi1_server_kit.legal.service",
+        "eifi1_server_kit.legal.sql",
+        "eifi1_server_kit.legal.router",
         "eifi1_server_kit.translation_review.router",
         # The health and version routes (0.33), behind the `fastapi` extra.
         "eifi1_server_kit.version.router",

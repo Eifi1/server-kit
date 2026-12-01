@@ -12,6 +12,20 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Added
 
+* **legal (round B of the kit inventory): the record of who was mailed, the admin's send and the
+  daily send.** `legal` is a package now (its 0.22 names unchanged). `legal.service`:
+  `LegalChanges(changes, *, mailer, app_name, app_base_url, today, …)` — `announcements()`,
+  `standing(store)` (the admin's card: each change not yet in effect, `send_state`, its progress),
+  `send(store, key)` (one batch; `LegalChangeSendResult` with why it `stopped`) and
+  `send_due(store)` (the daily job's: one batch of every change open today) — over the port
+  `LegalChangeMailStore`; `LegalChangeError` (`legal_change_unknown` 404, `legal_change_sending`
+  409), answered by `install_contract_error_handlers`. `legal.sql`: `LegalChangeMailColumns`
+  (Kurvenschmiede's `legal_change_mails` to the column) and `SqlLegalChangeMails` (recipients,
+  the record committed as it goes, the progress in one statement). `legal.router`:
+  `legal_router` (`GET /legal/changes`) and `legal_admin_router` (`GET /admin/legal-changes`,
+  `POST /admin/legal-changes/send`). `legal.testing`: the fake and the contract suite. The table,
+  the service and the routes keksdose, Kurvenschmiede and kastlan each wrote.
+
 * **feedback (round B of the kit inventory): the feedback loop as a command.** `feedback.loop`:
   `FeedbackLoopDeps` (the app's session, its `FeedbackService` without alerts, whom it acts as,
   its attachment storage, its mail guard) and `run_feedback_loop(deps)` — the queue

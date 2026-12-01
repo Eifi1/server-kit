@@ -2232,6 +2232,63 @@ async def mail_legal_change(session: Session = Depends(get_session)) -> dict[str
     return {"sent": run.sent, "skipped": run.skipped, "failed": run.failed, "complete": run.complete}
 ```
 
+### `eifi1_server_kit.legal` — layer 2: the record, the admin's send, the daily send
+
+keksdose, Kurvenschmiede and kastlan each wrote the same `legal_change_mails` table, the same
+recipients and the same record around `send_legal_change_mails`, and the same three-line
+`GET /legal/changes` (0.34, round B of the kit inventory). `legal.service` (no FastAPI, no
+SQLAlchemy), `legal.sql` (the `sql` extra), `legal.router` (the `fastapi` extra) and
+`legal.testing`:
+
+```python
+from eifi1_server_kit.legal.router import LegalAdminDeps, legal_admin_router, legal_router
+from eifi1_server_kit.legal.service import LegalChanges
+from eifi1_server_kit.legal.sql import LegalChangeMailColumns, SqlLegalChangeMails
+
+
+class LegalChangeMail(LegalChangeMailColumns, Base):
+    __tablename__ = "legal_change_mails"
+
+
+LEGAL = LegalChanges(
+    lambda: LEGAL_CHANGES,  # read at every call, so a test's own record is heard
+    mailer=mailer,  # SettingsMailer: its Reply-To reaches a person, as the mail asks for objections by reply
+    app_name="Kurvenschmiede",
+    app_base_url=lambda: get_settings().app_base_url,
+    today=zurich_today,  # the app's own day; keksdose's through its dev clock
+)
+
+
+async def legal_store(session: RequestSession) -> SqlLegalChangeMails[LegalChangeMail]:
+    return SqlLegalChangeMails(session, LegalChangeMail, accounts=User)
+
+
+mount(app, legal_router(LEGAL), prefix="/api/v1")
+mount(app, legal_admin_router(LegalAdminDeps(legal=LEGAL, store=legal_store, guards=(admin,))), prefix="/api/v1")
+
+
+async def legal_change_mails() -> JobResult:  # the daily job, in the app's JobRegistry
+    async with database.unit_of_work() as session:
+        due = await LEGAL.send_due(SqlLegalChangeMails(session, LegalChangeMail, accounts=User))
+    return JobResult(done=sum(run.sent for run in due), complete=all(run.complete for run in due))
+```
+
+| Part | What |
+|---|---|
+| The table (`legal.sql`) | `LegalChangeMailColumns`: `change_key` `VARCHAR(40)` and `user_id` (FK to `__accounts_table__`, ON DELETE CASCADE, indexed), `PRIMARY KEY (change_key, user_id)`, `sent_at` `UtcDateTime` (`server_default=now()` too, for a raw insert). Kurvenschmiede's table to the column (Alembic finds nothing to change); keksdose's key is `VARCHAR(32)` and kastlan's `user_id` has no index: each overrides the one attribute or lets its next migration align it |
+| The store (`legal.sql`) | `SqlLegalChangeMails(session, model, *, accounts)`: `recipients()` — `owed()`'s accounts by id: active, `email != ""`, and where the model has the columns never `is_demo`, no `deletion_requested_at` (a subclass narrows `owed()` for a system account); `sent_ids(key)`; `record_sent(key, user_id)` — `INSERT … ON CONFLICT DO NOTHING`, then **commit** (the send's rule: a run that dies keeps what it sent); `progress(key)` → `LegalChangeProgress(recipients, mailed)` in one statement (keksdose's) |
+| The port (`legal.service`) | `LegalChangeMailStore`: those four; `LEGAL_CHANGE_KEY_WIDTH` (40) |
+| The service (`legal.service`) | `LegalChanges(changes, *, mailer, app_name, app_base_url, today, limit=200, pause=0.5, sleep)`: `changes`/`app_base_url` values or functions; `announcements()`; `find(key)`; `await standing(store)` → `LegalChangeStanding` per change not yet in effect (its day included), soonest first, terms before privacy, with `send` (`send_state`: `open`, `not_yet`, `too_late`) and the progress; `await send(store, key)` → one batch, `LegalChangeSendResult {key, sent, skipped, failed, complete, stopped, recipients, mailed}` — `stopped` `done`, `partial` (a scattered failure), `batch` (call again), `failures` (in a row: calling at once fails the same); `await send_due(store)` → one batch of every change open today, a change outside its window or being sent passed over, `[]` on a day nothing is due |
+| Refusals | `LegalChangeError` (`legal_change_unknown` 404, `legal_change_sending` 409 for a second batch of a change beside the first in one process), in `CONTRACT_ERRORS`; the notice's own refusal stays `LegalNoticeError` (409) |
+| Routes (`legal.router`) | `legal_router(legal, *, tags=("legal",))`: `GET /legal/changes`, public. `legal_admin_router(LegalAdminDeps(legal=, store=, guards=), *, prefix="/admin/legal-changes", tags=("admin",))`: `GET ""` → `[LegalChangeStanding]`, `POST /send {key}` (`LegalChangeSendRequest`, 1–40 characters) → `LegalChangeSendResult`; refuses to be built without a guard |
+| Testing (`legal.testing`) | `InMemoryLegalChangeMails(accounts, *, rows)` (`rows` a set of `(key, user_id)`, `commits` counted), `check_legal_change_mail_store(store, *, owed, not_owed=())`, the port's contract suite |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `domain/models/legal_change.py`'s columns; `legal_change_service`'s `today`, `announcements`, `recipients`, `mailed`, `_record`, `ChangeRun`, `send_due`; `legal_router.py`; `ops_router`'s `/legal-changes` and `LegalChangesRun` | `LegalChangeMailColumns`, `LegalChanges`, `legal_router(LEGAL)`, the job above in its registry (Cloud Scheduler's URL becomes `/api/v1/ops/jobs/legal-changes`); `LEGAL_CHANGES` stays its record |
+| keksdose | `models/legal_change_mail.py`'s columns (its `change_key` `String(32)` override, or a migration to 40); `legal_change_service`'s `send_state`, `recipients`, `sent_ids`, `record_sent`, `Progress`, `progress`, `send_batch`; `legal_router.py`; `admin_router`'s two legal-change routes, `_SENDING_LEGAL_CHANGES`, `schemas/legal.py` | `LegalChanges(..., today=legal_today, mailer=KeksdoseMailer())`, `legal_router`, `legal_admin_router` behind `require_role(ADMIN)` — the card reads the same fields (`key`, `send`, `recipients`, `mailed`, `stopped`). The admin's log line naming who sent goes (the kit logs the counts) |
+| kastlan (after its pause) | `domain/models/legal_change.py`'s columns (an index on `user_id` in its next migration), `legal_changes.py` but `LEGAL_CHANGES`, `legal_router.py` | the same, its `legal-change-mails` job calling `send_due` on its bypassing session |
+
 ### `eifi1_server_kit.notifications`
 
 The server half of the notifications round (notifications contract §4.1). Layer 1 like the

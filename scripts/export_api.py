@@ -124,6 +124,11 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # A change to the terms or the privacy policy, announced by mail and in the app (0.22):
     # decision 10 of §2, the decisions.
     ("eifi1_server_kit.legal", "docs/legal-harmonization.md", "§2"),
+    # Its layer 2 (0.34, round B): the record of who was mailed, the admin's send and the daily
+    # send; the table and its store behind `sql`, the routes behind `fastapi`.
+    ("eifi1_server_kit.legal.service", "docs/legal-harmonization.md", "§2"),
+    ("eifi1_server_kit.legal.sql", "docs/legal-harmonization.md", "§2"),
+    ("eifi1_server_kit.legal.router", "docs/legal-harmonization.md", "§2"),
     ("eifi1_server_kit.notifications", "docs/notifications-harmonization.md", "§3, §4.1, §9, §10"),
     # The inbox's routes and the queue's jobs route (0.16), behind the `fastapi` extra; the
     # inbox's port, the queue and its service come with `eifi1_server_kit.notifications`.
