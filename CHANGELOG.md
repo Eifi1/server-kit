@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.33.0] (2026-12-01)
+
 ### Fixed
 
 * **auth (round A of the kit inventory A6): `SqlAfterCommit` drops the work queued inside a
