@@ -18,8 +18,9 @@ written once:
   transaction commits, or once it does not, correct across savepoints.
 
 The request's session as FastAPI dependencies, function-scoped, is
-:mod:`eifi1_server_kit.database.dependencies` (the ``fastapi`` extra too). The kit's stores
-flush and never commit: the commit is the unit of work's.
+:mod:`eifi1_server_kit.database.dependencies` (the ``fastapi`` extra too); the schema-drift
+check at boot, advisory or refusing, :mod:`eifi1_server_kit.database.schema` (the app's Alembic,
+read lazily). The kit's stores flush and never commit: the commit is the unit of work's.
 """
 
 from eifi1_server_kit.database.after_commit import Send, owe, owe_on_rollback

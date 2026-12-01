@@ -116,7 +116,12 @@ def test_the_export_has_format_version_1s_shape(data: dict[str, Any]) -> None:
 
 #: The apps' plumbing (0.33, round A of the kit inventory): lifted from their copies, no ui-kit
 #: contract behind it, so exported without one, in the exporter's order.
-PLUMBING = ("eifi1_server_kit.app_routes", "eifi1_server_kit.database", "eifi1_server_kit.database.dependencies")
+PLUMBING = (
+    "eifi1_server_kit.app_routes",
+    "eifi1_server_kit.database",
+    "eifi1_server_kit.database.dependencies",
+    "eifi1_server_kit.database.schema",
+)
 
 
 def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any]) -> None:
@@ -150,6 +155,8 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.user_admin.service",
         # The request's session as FastAPI dependencies (0.33), beside the database's `sql` half.
         "eifi1_server_kit.database.dependencies",
+        # The schema-drift check at boot (0.33), reading the app's Alembic lazily.
+        "eifi1_server_kit.database.schema",
         "eifi1_server_kit.feedback.router",
         # The feedback's and the verdicts' ready tables and stores (0.31), behind the `sql` extra.
         "eifi1_server_kit.feedback.sql",

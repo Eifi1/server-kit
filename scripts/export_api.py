@@ -157,6 +157,8 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # session as function-scoped FastAPI dependencies (with the `fastapi` extra).
     ("eifi1_server_kit.database", None, None),
     ("eifi1_server_kit.database.dependencies", None, None),
+    # The schema-drift check at boot, advisory or refusing (Alembic, the app's, read lazily).
+    ("eifi1_server_kit.database.schema", None, None),
 )
 
 Json = dict[str, Any]

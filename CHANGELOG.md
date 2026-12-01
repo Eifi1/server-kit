@@ -84,6 +84,16 @@ entry in the Conventional Commit; this file is assembled from them at release.
   transaction's end without a commit dropping what was owed; Kurvenschmiede's two copies lack
   the savepoint rule. Re-exported by `eifi1_server_kit.database`, with `Send`.
 
+* **database.schema (round A of the kit inventory A7): the schema-drift check at boot.**
+  `check_schema(engine, migrations, *, refuse=False, timeout=5.0, hint=, log=)` compares
+  `alembic_version` with the head of the migrations directory: advisory (keksdose's
+  `schema_check.py`: one ERROR line, never a refusal) or `refuse=True` (Kurvenschmiede's
+  `schema.verify`: `SchemaOutOfDateError`). Behind (with the pending revisions) and ahead (a
+  database migrated by other code, which upgrading cannot fix) are told apart; not knowing — no
+  `alembic_version`, no database, no files, out of time — stays quiet. `read_schema_state`,
+  `SchemaState`, `describe_drift` and `stamp_head` (Kurvenschmiede's, for a database `create_all`
+  built). Alembic stays the app's, imported only when the files are read, in a thread.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto
