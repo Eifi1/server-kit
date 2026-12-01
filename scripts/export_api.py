@@ -170,9 +170,10 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # The PostgreSQL pytest plugin for an app's tests: a database per worker, the safe drop, the
     # guard against the developer's database, models equal migrations.
     ("eifi1_server_kit.database.testing", None, None),
-    # The repository tooling every app copied (0.33): the Dependabot check before a push — a
-    # command, as the dependency audit.
+    # The repository tooling every app copied (0.33): the Dependabot check before a push, and the
+    # local PostgreSQL's one-time setup — commands, as the dependency audit.
     ("eifi1_server_kit.dependency_check", None, None),
+    ("eifi1_server_kit.database.local_setup", None, None),
 )
 
 Json = dict[str, Any]

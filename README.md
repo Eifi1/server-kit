@@ -2452,8 +2452,8 @@ await check_schema(database.engine, MIGRATIONS, refuse=True, hint="npm run dev:m
 
 keksdose keeps its shape: `FastAPI(dependencies=[Depends(commit_boundary, scope="function")])`,
 its routes and dependencies on `DbSession`. A command (the migrations, the seed, a feedback CLI)
-calls `await database.ensure_reachable(hint="Run once: bash scripts/setup-postgres.sh")` before
-any work.
+calls `await database.ensure_reachable(hint="Run once: npm run db:setup")` before any work —
+the app's `db:setup` being the kit's [local setup](#eifi1_server_kitdatabaselocal_setup).
 
 ### `eifi1_server_kit.database.testing`
 
@@ -2527,6 +2527,50 @@ def test_no_revision_imports_the_app() -> None:
 
 The kit's own suite loads it too (`tests/conftest.py`): `tests/test_sql_on_postgresql.py` runs on
 `postgres_database` when `EIFI1_TEST_POSTGRES_URL` is set.
+
+### `eifi1_server_kit.database.local_setup`
+
+The local PostgreSQL an app develops and tests on, set up once (0.33): the app's role, its
+development database and its tests' maintenance database — Kurvenschmiede's, Staunlabor's and
+kastlan's `scripts/setup-postgres.sh` and keksdose's `scripts/setup-test-pg.sh` as one command
+(Marcel, 2026-12-01: the apps' Python and Postgres tooling lives in the kit). Python, not a shell
+script in the wheel: it runs where the app's backend runs and is tested like the rest; `psql`
+still does the talking, because `sudo -u postgres` (peer authentication) is a login no Python
+driver can make. The module is standard library; its package imports SQLAlchemy, which every
+app on PostgreSQL has. From the app's uv project, with a superuser at hand:
+
+```sh
+uv run python -m eifi1_server_kit.database.local_setup --app kurvenschmiede
+PG_SUPERUSER_DSN="postgresql://postgres:postgres@127.0.0.1:5432/postgres" uv run python -m eifi1_server_kit.database.local_setup --app kurvenschmiede
+```
+
+| Part | What |
+|---|---|
+| The role | `--role` (default the app's name): `LOGIN NOSUPERUSER NOBYPASSRLS CREATEDB` (`ROLE_ATTRIBUTES`) — what [`database.testing`](#eifi1_server_kitdatabasetesting) needs (`CREATEDB` for a database per worker and run; before a drop it ends only its own sessions, which takes no further right) and nothing a test could hide behind: row-level security holds for it as in production |
+| The databases | `--database`, repeatable (default `<app>` and `<app>_test`, the maintenance database the plugin's `postgres_maintenance_url` names, which stays empty): created owned by the role, or made the role's when another role owns them |
+| The password | `<APP>_DB_PASSWORD` (`KURVENSCHMIEDE_DB_PASSWORD`), else `<app>_dev` — a laptop's. A role that exists keeps its password unless the variable is set, so a re-run never resets one the developer chose. The URLs (`postgresql+asyncpg://…`, on `PG_SUPERUSER_DSN`'s server when it names one) are printed at the end |
+| The superuser | `sudo -u postgres psql`, or `PG_SUPERUSER_DSN`. Without a terminal for sudo's prompt (an agent, a CI shell) it stops before the first statement and prints the other ways, the statements to paste included |
+| Exit | `0` done; `1` psql failed (every step before the failing one stands, a re-run is safe) or no way to a superuser; `2` a bad flag, or a password with a backslash or a control character |
+
+One psql script on its standard input (`psql_script`; the password in no process list), every
+step idempotent: `\if` on `pg_roles` and `pg_database`, then CREATE or ALTER. `plan`,
+`paste_statements`, `psql_command` and `urls` are the other pieces.
+
+**Moving an app onto it** — the kit does not edit the apps; each does this in its next round:
+
+| App | Deletes | `package.json`'s `db:setup` instead |
+|---|---|---|
+| Kurvenschmiede | `scripts/setup-postgres.sh` | `uv run --directory backend python -m eifi1_server_kit.database.local_setup --app kurvenschmiede` |
+| Staunlabor | `scripts/setup-postgres.sh` | `uv run --directory backend python -m eifi1_server_kit.database.local_setup --app staunlabor` |
+| kastlan | `scripts/setup-postgres.sh` | `uv run python -m eifi1_server_kit.database.local_setup --app kastlan --database kastlan --database kastlan_test --database kastlan_rls_test` (the RLS suite's own database, while that suite rebuilds its schema) |
+| keksdose | `scripts/setup-test-pg.sh`, once its Postgres suites run on `database.testing`: until then its `reset_public_schema` fixture drops and re-creates `public` in the one test database, which needs the schema's ownership that script gives and the plugin does not | a new `db:setup`: `KEKSDOSE_DB_PASSWORD=keksdose_test uv run --directory backend python -m eifi1_server_kit.database.local_setup --app keksdose --role keksdose_test --database keksdose_test` — its test role of its own and the maintenance database; the development database is left alone, as now |
+
+What changes against the copies: kastlan's re-run keeps `CREATEDB` (its `ALTER ROLE` left it
+out); Kurvenschmiede's and Staunlabor's role is `NOBYPASSRLS` explicitly (the default for a new
+role, now also set on an old one); an existing role keeps its password (three copies reset it to
+the default); an existing database another role owns becomes the app role's (keksdose's repair,
+now everyone's). keksdose's `ALTER ROLE keksdose_test SET synchronous_commit = off` is not carried
+over — a speed setting, not a right the plugin needs; an app that wants it runs it once.
 
 ### `eifi1_server_kit.version`
 

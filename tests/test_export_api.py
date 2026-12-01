@@ -126,6 +126,7 @@ PLUMBING = (
     "eifi1_server_kit.request_log",
     "eifi1_server_kit.database.testing",
     "eifi1_server_kit.dependency_check",
+    "eifi1_server_kit.database.local_setup",
 )
 
 
@@ -164,6 +165,8 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.database.schema",
         # The PostgreSQL pytest plugin (0.33) for an app's tests.
         "eifi1_server_kit.database.testing",
+        # The local PostgreSQL's one-time setup (0.33), a command run with `python -m`.
+        "eifi1_server_kit.database.local_setup",
         # The dev switch's two routes (0.33), behind the `fastapi` extra.
         "eifi1_server_kit.dev_switch.router",
         "eifi1_server_kit.feedback.router",

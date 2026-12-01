@@ -148,6 +148,18 @@ entry in the Conventional Commit; this file is assembled from them at release.
   keksdose, Kurvenschmiede, Staunlabor, kastlan and this repository, whose own is deleted (its
   hook runs the module); the README says what each app deletes and what its hook runs instead.
 
+* **database.local_setup (the apps' repository tooling): the local PostgreSQL, set up once.**
+  `python -m eifi1_server_kit.database.local_setup --app <app> [--role NAME] [--database NAME]…`:
+  the role `LOGIN NOSUPERUSER NOBYPASSRLS CREATEDB`, what `database.testing` needs, and the
+  development and maintenance databases (`<app>`, `<app>_test`) created owned by it or made its
+  own — one idempotent psql script on standard input, through `sudo -u postgres` or
+  `PG_SUPERUSER_DSN`. The password is `<APP>_DB_PASSWORD`, else `<app>_dev`; an existing role keeps
+  its own unless the variable is set. Without a terminal for sudo it stops before the first
+  statement and prints the statements to paste. It replaces Kurvenschmiede's, Staunlabor's and
+  kastlan's `scripts/setup-postgres.sh` and keksdose's `scripts/setup-test-pg.sh` (the README
+  says what each app's `db:setup` runs instead); `database.testing`'s message for an unreachable
+  database names it.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

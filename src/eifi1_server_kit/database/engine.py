@@ -171,7 +171,7 @@ class Database:
         (Kurvenschmiede's): for a command — the migrations, the seed, a feedback CLI — before
         it does any work, because the driver's own answer is twenty frames of asyncpg::
 
-            await database.ensure_reachable(hint="Run once: bash scripts/setup-postgres.sh")
+            await database.ensure_reachable(hint="Run once: npm run db:setup")
 
         :class:`DatabaseUnreachableError` names the database without its password, quotes what
         the driver said, and says what PostgreSQL does not: it answers a role that does not

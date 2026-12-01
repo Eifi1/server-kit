@@ -44,6 +44,7 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.cors",
         "eifi1_server_kit.database",
         "eifi1_server_kit.database.dependencies",
+        "eifi1_server_kit.database.local_setup",
         "eifi1_server_kit.database.schema",
         "eifi1_server_kit.database.testing",
         "eifi1_server_kit.demo",

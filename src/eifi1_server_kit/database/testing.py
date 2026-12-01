@@ -131,7 +131,7 @@ _NO_DATABASE = (
     "Could not reach the test database at {where}\n"
     "  {kind}: {error}\n\n"
     "These tests run on PostgreSQL: point the maintenance URL at a throwaway database whose role\n"
-    "has CREATEDB (the app's scripts/setup-postgres.sh makes one)."
+    "has CREATEDB (`python -m eifi1_server_kit.database.local_setup --app <app>` makes one)."
 )
 
 
