@@ -41,6 +41,19 @@ entry in the Conventional Commit; this file is assembled from them at release.
   (a `SecretStr`); `EdgeConfig` types an app's own settings with the same names. The
   docstring of `auth.router.peer_address` no longer tells an app to write it itself.
 
+* **errors (round A of the kit inventory A4): the app's own errors, by option on
+  `install_contract_error_handlers`.** `unhandled_errors=True`: a crash answers `500
+  {"detail": SERVER_ERROR_DETAIL, "error_id": "<8 hex>"}` and is logged at ERROR under that id
+  with the method and the route's template (never the path as sent); `expose_error_detail=True`
+  adds the exception's type and message, `error_logger=` is the app's logger.
+  `value_errors=True`: any other uncaught `ValueError` answers `400 {"detail": str(exc)}`. With
+  either, `SERVER_DATA_ERRORS` (pydantic's `ValidationError` raised in a route's body,
+  `PydanticSerializationError`) answer as a crash, never as the caller's 400. All off by
+  default; an app's own handler for one of these classes, registered before the call, is kept.
+  `server_error_handler(expose_detail=, error_logger=)` and `value_error_response` are the
+  handlers, for an app that registers them itself — Kurvenschmiede's, Staunlabor's and
+  keksdose's copies as one.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

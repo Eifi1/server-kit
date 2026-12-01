@@ -399,6 +399,36 @@ it first in the redacted shape above (`json_invalid`), so one push route answers
 shapes, and neither echoes the body. `documented_body(model)` (0.18) as the route's
 `openapi_extra` puts the untyped body's schema back in OpenAPI.
 
+**The app's own errors, by option** (0.33): the three handlers every app registered beside the
+kit's (Kurvenschmiede's `_unhandled_to_500`, `_invalid_server_data_to_500` and
+`_value_error_to_400`, Staunlabor's `_unhandled`, keksdose's `_schema_failure_is_a_crash`). All
+off by default, so an app calling it as before answers as before:
+
+```python
+install_contract_error_handlers(
+    app,
+    unhandled_errors=True,  # a crash: 500 {"detail": SERVER_ERROR_DETAIL, "error_id": "3f9c0a1b"}
+    value_errors=True,  # any other uncaught ValueError: 400 {"detail": str(exc)}
+    expose_error_detail=settings.show_error_detail,  # the type and message in the 500: a laptop's choice
+    error_logger=logging.getLogger("kurvenschmiede"),  # the line's logger; the kit's own otherwise
+)
+```
+
+- **A crash** answers JSON a client can read (Starlette's own 500 is the bare text "Internal
+  Server Error") with an 8-hex `error_id`, and the traceback is logged at ERROR as `[<error_id>]
+  unhandled error on <METHOD> <route template>` — the template (`/api/v1/feedback/{feedback_id}`,
+  also for an included router on FastAPI 0.15x), never the path as sent, which may carry a token.
+  `server_error_handler(expose_detail=, error_logger=)` is the handler, for an app that
+  registers it itself; `SERVER_ERROR_DETAIL` its sentence.
+- **A `ValueError`** nobody caught is the domain's "this combination cannot be"
+  (`value_error_response`); the kit's refusals, `ValueError`s too, keep their own status.
+- **With either, the server's own data refused by its own models is a crash, never a 400**
+  (`SERVER_DATA_ERRORS`: pydantic's `ValidationError` raised in a route's body, and
+  `PydanticSerializationError`): the caller's input never gets there — FastAPI refuses it as a
+  422 first — so a 400 would blame the caller and log nothing.
+- An app's own handler for `Exception` (or `500`), `ValueError` or a server-data error,
+  registered before the call, is kept.
+
 ### `eifi1_server_kit.translation_review`
 
 The wire shapes (`TranslationReviewsResponse`, `TranslationReviewBatch`,
