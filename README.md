@@ -1310,7 +1310,8 @@ and their columns stay in the app.
 |---|---|
 | The PATCH rule | `apply_patch(obj, update, *, not_nullable, defaults=None, skip=())` → the fields written (`obj=None` when every field is skipped); `PatchNullError` (422, `code: "not_nullable"`, `fields`), `PATCH_NULL_CODE` |
 | The language | `canonical_locale(tag, offered)`, `parse_accept_language(header, offered)`, `profile_update_model(offered, name="ProfileUpdate")` |
-| The app's secrets at start (0.21) | `secret_problems(value, *, name="The secret", min_length=32, placeholders=())` → sentences for the startup log, `[]` for none: not set (`None`, empty, whitespace), a placeholder (`PLACEHOLDER_SECRET`, keksdose's `change[-_]?me` searched anywhere without case, or one of the app's own `placeholders`), too short (`MIN_SECRET_LENGTH` 32, surrounding whitespace not counted); `name` begins each, the value is never in one. Fatal in production or a warning is the app's call |
+| The app's secrets at start (0.21) | `secret_problems(value, *, name="The secret", min_length=32, placeholders=())` → sentences for the startup log, `[]` for none: not set (`None`, empty, whitespace), a placeholder (`PLACEHOLDER_SECRET`, keksdose's `change[-_]?me` searched anywhere without case, or one of the app's own `placeholders`), too short (`MIN_SECRET_LENGTH` 32, surrounding whitespace not counted); `name` begins each, the value is never in one. A `SecretStr` is read as its text (0.33). `distinct_secrets_problems({name: value, …})` (0.33): each pair that is the same secret (kastlan's "the seal key is the JWT secret") |
+| The startup gate (0.33) | `check_startup(problems, *, deployed, log=None)`: a deployment with any problem raises `StartupRefusedError` (a `RuntimeError`, `.problems`, "Refusing to start a deployment: …; ….") naming them all; a laptop logs each as "… Development only." and boots. `is_deployed(app_base_url, *, environ=None)`: run by Cloud Run (`CLOUD_RUN_VARIABLES`: `K_SERVICE`, `CLOUD_RUN_JOB`) or served from an origin that is not `origin_is_local` — both fail towards "deployed"; an app's explicit signal (Kurvenschmiede's `DEPLOYMENT`) is ORed in. Which checks run stays the app's |
 
 **One rule for every settings body** (§6.1), whatever its verb — keksdose's push writes
 stay PUT. An omitted field keeps its value; an explicit `null` clears a nullable field;
@@ -2363,7 +2364,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(lifespan=lifespan)
-    app.state.database = Database(settings, hide_parameters=settings.deployed)  # True on a deployment
+    app.state.database = Database(settings, hide_parameters=is_deployed(settings.app_base_url))
     ...
 
 
@@ -2782,20 +2783,17 @@ warn:
 
 ```python
 def check_deployment(settings: Settings) -> None:
-    deployed = bool(settings.cloud_run_service) or not origin_is_local(settings.app_base_url)
+    deployed = is_deployed(settings.app_base_url)  # Cloud Run, or a public origin
     problems = secret_problems(settings.jwt_secret, name="<APP>_JWT_SECRET")
     if not rp_id_fits(settings.webauthn_rp_id, settings.app_base_url):
         problems.append("<APP>_WEBAUTHN_RP_ID is neither the site's host nor a suffix of it")
     if deployed and not parse_env_list(settings.registration_allowlist):
         problems.append("<APP>_REGISTRATION_ALLOWLIST is empty: whoever signs up first is the admin")
-    if problems and deployed:
-        raise RuntimeError("Refusing to start a deployment: " + "; ".join(problems))
-    for problem in problems:
-        logger.warning("%s. Development only.", problem)
+    check_startup(problems, deployed=deployed)  # refuses a deployment, warns on a laptop
 ```
 
-`secret_problems` is `eifi1_server_kit.settings`', `origin_is_local` the dev switch module's
-(0.30), `rp_id_fits` `auth.passkeys`' (0.30). `RelyingParty` itself only warns about an
+`secret_problems`, `is_deployed` and `check_startup` are `eifi1_server_kit.settings`' (the
+last two since 0.33), `rp_id_fits` `auth.passkeys`' (0.30). `RelyingParty` itself only warns about an
 origin that does not fit (0.30), and builds all the same: the browser refuses the ceremony
 anyway. So on a laptop whose page does not fit (the dev server opened over the LAN) an app
 does better to ask `rp_id_fits` first and pass neither `passkeys` nor `relying_party`: the

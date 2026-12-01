@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.routing import Route
@@ -19,8 +20,12 @@ from eifi1_server_kit.settings import (
     PATCH_NULL_CODE,
     PLACEHOLDER_SECRET,
     PatchNullError,
+    StartupRefusedError,
     apply_patch,
     canonical_locale,
+    check_startup,
+    distinct_secrets_problems,
+    is_deployed,
     parse_accept_language,
     profile_update_model,
     secret_problems,
@@ -401,3 +406,88 @@ def test_a_short_placeholder_says_both() -> None:
 def test_the_pattern_is_searched_without_case() -> None:
     assert PLACEHOLDER_SECRET.search("x-ChAnGe_Me-y")
     assert not PLACEHOLDER_SECRET.search("change-it-me")
+
+
+# ── the startup gate (0.33, round A of the kit inventory A5) ──────────────────────────────
+
+
+def test_a_secret_str_is_checked_as_its_text() -> None:
+    assert secret_problems(SecretStr(STRONG)) == []
+    assert secret_problems(SecretStr(""), name="X_JOBS_TOKEN") == ["X_JOBS_TOKEN is not set"]
+    assert secret_problems(SecretStr("change-me"), name="X") == [
+        "X is a placeholder, public in the repository",
+        "X is too short (9 characters; at least 32)",
+    ]
+
+
+def test_two_jobs_on_one_key_are_a_problem_named_without_the_key() -> None:
+    """kastlan's: the seal key is not the JWT secret."""
+    problems = distinct_secrets_problems(
+        {
+            "KASTLAN_JWT_SECRET": STRONG,
+            "KASTLAN_TOTP_SEAL_KEY": SecretStr(STRONG + "  "),
+            "KASTLAN_JOBS_TOKEN": None,
+            "KASTLAN_EDGE_TOKEN": "",
+            "KASTLAN_OTHER": STRONG[::-1],
+        }
+    )
+    assert problems == ["KASTLAN_TOTP_SEAL_KEY is the same as KASTLAN_JWT_SECRET; each must be its own"]
+    assert STRONG not in problems[0]
+    assert distinct_secrets_problems({"A": STRONG, "B": STRONG[::-1]}) == []
+
+
+@pytest.mark.parametrize(
+    ("url", "environ", "deployed"),
+    [
+        ("http://localhost:5173", {}, False),
+        ("http://192.168.1.20:5173", {}, False),  # a phone on the desk, over the LAN
+        ("http://kastlan.test", {}, False),
+        ("https://staunlabor.app", {}, True),
+        ("", {}, True),  # unreadable: the doubt is a deployment
+        ("http://localhost:5173", {"K_SERVICE": "staunlabor-backend"}, True),
+        ("http://localhost:5173", {"CLOUD_RUN_JOB": "migrate"}, True),
+        ("http://localhost:5173", {"K_SERVICE": ""}, False),
+    ],
+)
+def test_a_deployment_is_a_public_origin_or_cloud_run(url: str, environ: dict[str, str], deployed: bool) -> None:
+    assert is_deployed(url, environ=environ) is deployed
+
+
+def test_the_process_s_own_environment_is_asked_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.delenv("CLOUD_RUN_JOB", raising=False)
+    assert is_deployed("http://localhost:5173") is False
+    monkeypatch.setenv("K_SERVICE", "app")
+    assert is_deployed("http://localhost:5173") is True
+
+
+def test_a_deployment_with_problems_is_refused_with_every_one_of_them() -> None:
+    problems = ["X_JWT_SECRET is not set", "X_REGISTRATION_ALLOWLIST is empty"]
+    with pytest.raises(StartupRefusedError) as refused:
+        check_startup(problems, deployed=True)
+    assert refused.value.problems == tuple(problems)
+    assert str(refused.value) == (
+        "Refusing to start a deployment: X_JWT_SECRET is not set; X_REGISTRATION_ALLOWLIST is empty."
+    )
+    assert isinstance(refused.value, RuntimeError)  # as the apps raised by hand
+
+
+def test_a_laptop_with_problems_boots_and_says_each(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="eifi1_server_kit.settings"):
+        check_startup(["X_JWT_SECRET is not set", "X_TOTP_KEYS is not set"], deployed=False)
+    assert [r.getMessage() for r in caplog.records if r.name == "eifi1_server_kit.settings"] == [
+        "X_JWT_SECRET is not set. Development only.",
+        "X_TOTP_KEYS is not set. Development only.",
+    ]
+    caplog.clear()
+    own = logging.getLogger("demoapp")
+    with caplog.at_level(logging.WARNING, logger="demoapp"):
+        check_startup(["X_JWT_SECRET is not set"], deployed=False, log=own)
+    assert [r.name for r in caplog.records] == ["demoapp"]
+
+
+def test_no_problem_is_no_word_and_no_refusal(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        check_startup([], deployed=True)
+        check_startup([], deployed=False)
+    assert caplog.records == []

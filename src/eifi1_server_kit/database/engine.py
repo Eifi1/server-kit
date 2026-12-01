@@ -140,9 +140,10 @@ class Database:
     """The engine and its session factory, one per app — built in ``create_app``, kept on
     ``app.state.database``, disposed when the app stops (Staunlabor's)::
 
-        app.state.database = Database(settings, hide_parameters=settings.deployed)  # True on a deployment
+        app.state.database = Database(settings, hide_parameters=is_deployed(settings.app_base_url))
 
-    Building it connects nothing: the first connection opens when a route first asks for a
+    (``is_deployed`` is :func:`eifi1_server_kit.settings.is_deployed`.) Building it connects
+    nothing: the first connection opens when a route first asks for a
     session, so routes that never ask answer with no database at all, or with one that is
     down. Sessions are not expired on commit: a route's answer reads the rows it wrote, and
     the commit comes before the answer is sent (:data:`~eifi1_server_kit.database.dependencies.request_session`).

@@ -54,6 +54,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
   handlers, for an app that registers them itself — Kurvenschmiede's, Staunlabor's and
   keksdose's copies as one.
 
+* **settings (round A of the kit inventory A5): the startup gate.** `check_startup(problems, *,
+  deployed, log=None)` refuses a deployment with any problem (`StartupRefusedError`, a
+  `RuntimeError` naming them all) and only warns on a laptop ("… Development only."): the three
+  steps Kurvenschmiede's `verify_deployment`, Staunlabor's `check_deployment`, kastlan's
+  `validate_security` and keksdose's lifespan each wrote around `secret_problems`.
+  `is_deployed(app_base_url, *, environ=None)` is Staunlabor's rule (Cloud Run's `K_SERVICE` or
+  `CLOUD_RUN_JOB`, or an origin that is not `origin_is_local`; both fail towards "deployed"),
+  `CLOUD_RUN_VARIABLES` its two names, and `distinct_secrets_problems({name: value})` kastlan's
+  "the seal key is not the JWT secret". `secret_problems` reads a `SecretStr` as its text. The
+  checks stay the app's: the rules differ per app.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto
