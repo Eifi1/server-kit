@@ -1451,8 +1451,8 @@ The dev switch (top-bar contract §2.7, §6.1–§6.3; §6 wins), 0.14: in local
 only, a signed-in user sets their OWN role and plan with `POST /dev/switch {role?, plan?}`
 (the kit's `DevSwitchers`), and the server enforces them. **The route lets a user make
 themselves ADMIN**, so it must be impossible to switch on in a deployment by accident.
-Layer 1: the gate, the startup check, the body and its validator; the route is a recipe,
-like billing's, and the writes are the app's.
+Layer 1: the gate, the startup check, the body and its validator; the two routes are
+`dev_switch.router` (0.33, the `fastapi` extra), and the writes are the app's.
 
 | Area | Names |
 |---|---|
@@ -1532,6 +1532,51 @@ async def dev_switch_state(user=Depends(get_current_user)) -> DevSwitchAnswer:
 - Keep the route out of the OpenAPI schema (`include_in_schema=False`); KS's demo walk
   classifies it `not_in_the_demo` and tests that a production settings object doesn't
   mount it.
+
+**The routes, ready** (0.33, `eifi1_server_kit.dev_switch.router`, round A of the kit
+inventory: keksdose's, Kurvenschmiede's and kastlan's `adapters/api/dev_router.py` as one).
+`dev_switch_router(DevSwitchDeps(gate=, switcher=, roles=, plans=(), clock=False, guards=(),
+answer_model=DevSwitchAnswer), *, tags=("dev",))` is the GET probe and the POST above, out of
+the schema; the gate runs first (a 404 to anybody, signed in or not), then the app's `guards`
+(its demo refusal), then `switcher` — the app's dependency answering a `DevSwitcher` for the
+signed-in caller on the request's session, whose `current()` is the probe's answer and whose
+`switch(request)` gets the body already through `validate_dev_switch`. `answer_model` is the
+POST's answer where it is not a `DevSwitchAnswer` (kastlan re-mints the session):
+
+```python
+class Switcher:  # DevSwitcher: the app's writes, on the caller's own row
+    def __init__(self, session: AsyncSession, user: User) -> None:
+        self.session, self.user = session, user
+
+    async def current(self) -> DevSwitchAnswer:
+        return DevSwitchAnswer(role=self.user.role.value, plan=self.user.plan)
+
+    async def switch(self, request: DevSwitchRequest) -> DevSwitchAnswer:
+        if request.role is not None:
+            self.user.role = UserRole(request.role)
+        if request.plan is not None:
+            await set_plan(self.session, self.user, request.plan, comped_until=None)
+        return await self.current()
+
+
+async def switcher(user: AppUser, session: RequestSession) -> Switcher:
+    return Switcher(session, user)
+
+
+if dev_switch_on(settings):
+    app.include_router(
+        dev_switch_router(
+            DevSwitchDeps(
+                gate=lambda: dev_switch_on(get_settings()),
+                switcher=switcher,
+                roles=[role.value for role in UserRole],
+                plans=list(PLANS),
+                guards=(refuse_demo_dev_switch,),
+            )
+        ),
+        prefix="/api/v1",
+    )
+```
 
 ### `eifi1_server_kit.billing`
 

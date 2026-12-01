@@ -113,6 +113,9 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.settings", "docs/settings-harmonization.md", "§6"),
     ("eifi1_server_kit.demo", "docs/landing-demo-harmonization.md", "§6"),
     ("eifi1_server_kit.dev_switch", "docs/top-bar-harmonization.md", "§2.7, §6.1, §6.2, §6.3"),
+    # Its two routes (0.33), behind the `fastapi` extra: the gate first, the app's writes behind
+    # a `DevSwitcher`.
+    ("eifi1_server_kit.dev_switch.router", "docs/top-bar-harmonization.md", "§2.7, §6.1, §6.2, §6.3"),
     ("eifi1_server_kit.billing", "docs/billing-harmonization.md", "§10, §14"),
     ("eifi1_server_kit.jobs", "docs/billing-harmonization.md", "§14.7"),
     ("eifi1_server_kit.mail", "docs/auth-harmonization.md", "§8"),

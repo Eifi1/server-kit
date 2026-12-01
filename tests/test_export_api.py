@@ -157,6 +157,8 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.database.dependencies",
         # The schema-drift check at boot (0.33), reading the app's Alembic lazily.
         "eifi1_server_kit.database.schema",
+        # The dev switch's two routes (0.33), behind the `fastapi` extra.
+        "eifi1_server_kit.dev_switch.router",
         "eifi1_server_kit.feedback.router",
         # The feedback's and the verdicts' ready tables and stores (0.31), behind the `sql` extra.
         "eifi1_server_kit.feedback.sql",

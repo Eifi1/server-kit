@@ -94,6 +94,14 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `SchemaState`, `describe_drift` and `stamp_head` (Kurvenschmiede's, for a database `create_all`
   built). Alembic stays the app's, imported only when the files are read, in a thread.
 
+* **dev_switch.router (round A of the kit inventory A8): the dev switch's two routes.**
+  `dev_switch_router(DevSwitchDeps(gate=, switcher=, roles=, plans=, clock=, guards=,
+  answer_model=))`: `GET` and `POST /dev/switch`, out of the schema, the gate first (a 404 to
+  anybody), then the app's guards, then its `DevSwitcher` (`current()`, `switch(request)` with
+  the body through `validate_dev_switch`). keksdose's, Kurvenschmiede's and kastlan's
+  `dev_router.py` as one; the writes stay the app's. `eifi1_server_kit.dev_switch` is a package
+  now, its imports unchanged.
+
 ## [0.32.0] (2026-11-15)
 
 server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto

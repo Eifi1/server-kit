@@ -17,7 +17,8 @@ models, sessions or commits. Import from the submodules:
   model R's read-only guard, the throwaway user and its one lifetime;
 * :mod:`eifi1_server_kit.dev_switch` — the dev switch (local development only): its
   off-by-default flag, the gate that also needs the app's proof of a local run, the
-  startup check against production, the body and its validator, and the route's recipe;
+  startup check against production, the body and its validator, and its two routes
+  (``dev_switch.router``, 0.33, the ``fastapi`` extra);
 * :mod:`eifi1_server_kit.billing` — billing: its settings, the plan catalogue and limits,
   good standing and the read-only gate, the provider's webhooks (signatures, normalised
   events, a pure dispatcher), the wire shapes;
