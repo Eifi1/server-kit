@@ -10,6 +10,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Fixed
+
+* **dependency_check: an alert counts only the copies inside its vulnerable range.** 0.33.0 held
+  every copy of the package in the lockfile to the first patched version, so keksdose's alert 76
+  (minimatch `>= 11.0.0, <= 11.0.6`, every 11.x copy at 11.0.10) stayed "open" over minimatch 3.1.5
+  and 5.1.9 for eslint — outside the range — and blocked every push until the default branch's lock
+  changed, which only a push could do. `fixed_here` now reads the alert's `vulnerable_version_range`
+  (GitHub's comma-separated comparators, one syntax for npm and pip; `in_vulnerable_range`); a range
+  it cannot read falls back to the first patched version, and an unreadable lockfile stays unfixed
+  as before. Inherited from keksdose's `check-dependencies.py`; found by keksdose's adoption.
+
 ## [0.33.0] (2026-12-01)
 
 ### Fixed
