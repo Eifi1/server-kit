@@ -19,8 +19,8 @@ does not fix. **Exit 2**: the configuration cannot be read, or a bad flag — ne
    ``npm audit``) need no GitHub. GitHub files an alert against the default branch's lockfiles,
    so it stays open until the fix is merged, and it blocked the very push carrying the fix
    (keksdose, 2026-10-23: 52 alerts, every one fixed on the branch). An alert passes when the
-   lockfile nearest its manifest in this checkout (:data:`LOCKFILES`) holds every copy of the
-   package at or past the first patched version, or no longer holds it (:func:`fixed_here`,
+   lockfile nearest its manifest in this checkout (:data:`LOCKFILES`) holds no copy of the
+   package inside the alert's vulnerable range, or no longer holds it (:func:`fixed_here`,
    kastlan's and keksdose's rule); a lockfile that cannot be read never counts as fixed.
 2. **The updates**: ``npm outdated`` in each npm project — with ``--workspaces
    --include-workspace-root`` where its ``package.json`` names workspaces — and ``uv pip list
@@ -137,6 +137,27 @@ def version_key(text: str) -> tuple[int, ...]:
     while parts and parts[-1] == 0:
         parts.pop()
     return tuple(parts)
+
+
+_COMPARATOR = re.compile(r"\s*(>=|<=|>|<|=)\s*(\S+)\s*")
+
+
+def in_vulnerable_range(version: str, vulnerable: str) -> bool | None:
+    """Does ``version`` lie in an alert's ``vulnerable_version_range``? GitHub writes it as
+    comma-separated comparators (``>= 11.0.0, <= 11.0.6``, ``< 4.17.21``, ``= 2.0.0``), one
+    syntax for npm and pip; every one must hold. ``None`` when the range cannot be read."""
+    clauses = [_COMPARATOR.fullmatch(clause) for clause in vulnerable.split(",")]
+    if not clauses or any(clause is None for clause in clauses):
+        return None
+    have = version_key(version)
+    holds = {
+        ">=": lambda bound: have >= bound,
+        "<=": lambda bound: have <= bound,
+        ">": lambda bound: have > bound,
+        "<": lambda bound: have < bound,
+        "=": lambda bound: have == bound,
+    }
+    return all(holds[clause[1]](version_key(clause[2])) for clause in clauses if clause is not None)
 
 
 def _major(text: str) -> int:
@@ -258,19 +279,35 @@ def lock_versions(top: Path, manifest: str, ecosystem: str, name: str) -> list[s
 
 
 def fixed_here(alert: Mapping[str, Any], top: Path) -> bool:
-    """Does this checkout already fix the alert? Every copy of the package in the lockfile nearest
-    the alert's manifest is at or past the first patched version, or the package is gone from it.
-    Without a patched version, a lockfile or a readable one: no."""
+    """Does this checkout already fix the alert? No copy of the package in the lockfile nearest
+    the alert's manifest lies in the alert's vulnerable range, or the package is gone from it.
+
+    Only the copies INSIDE the range count (0.33.1, keksdose's alert 76): minimatch
+    ``>= 11.0.0, <= 11.0.6`` with every 11.x copy at 11.0.10 is fixed, though the lock also
+    holds minimatch 3.1.5 and 5.1.9 for eslint — 0.33.0 held every copy to the first patched
+    version and blocked every push until the default branch's lock changed, which only a push
+    could do. An alert without a range it can read falls back to that rule: every copy at or
+    past the first patched version. Without either, a lockfile or a readable one: no."""
     dependency = alert.get("dependency") or {}
     package = dependency.get("package") or {}
-    patched = ((alert.get("security_vulnerability") or {}).get("first_patched_version") or {}).get("identifier")
-    facts = [package.get("ecosystem"), package.get("name"), dependency.get("manifest_path"), patched]
+    vulnerability = alert.get("security_vulnerability") or {}
+    patched = (vulnerability.get("first_patched_version") or {}).get("identifier")
+    vulnerable = vulnerability.get("vulnerable_version_range")
+    facts = [package.get("ecosystem"), package.get("name"), dependency.get("manifest_path")]
     strings = [fact for fact in facts if isinstance(fact, str) and fact]
     if len(strings) != len(facts):
         return False
-    ecosystem, name, manifest, fix = strings
+    ecosystem, name, manifest = strings
     versions = lock_versions(top, manifest, ecosystem, name)
-    return versions is not None and all(version_key(version) >= version_key(fix) for version in versions)
+    if versions is None:
+        return False
+    if isinstance(vulnerable, str) and vulnerable.strip():
+        inside = [in_vulnerable_range(version, vulnerable) for version in versions]
+        if None not in inside:
+            return not any(inside)
+    if isinstance(patched, str) and patched:
+        return all(version_key(version) >= version_key(patched) for version in versions)
+    return False
 
 
 def _alert_line(alert: Mapping[str, Any]) -> str:

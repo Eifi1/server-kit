@@ -258,6 +258,76 @@ def test_an_alert_is_fixed_here_when_every_copy_is_at_or_past_the_fix(tmp_path: 
     assert not kit_check.fixed_here(ALERT, tmp_path), "one copy below the fix: still open"
 
 
+def _ranged(vulnerable: str, patched: str | None = "11.0.7") -> dict[str, Any]:
+    alert = _alert("npm", "minimatch", "package-lock.json", patched)
+    return {
+        **alert,
+        "security_vulnerability": {**alert["security_vulnerability"], "vulnerable_version_range": vulnerable},
+    }
+
+
+def test_only_the_copies_inside_the_vulnerable_range_count(tmp_path: Path) -> None:
+    """keksdose's alert 76 (0.33.1): minimatch ``>= 11.0.0, <= 11.0.6``, every 11.x copy at
+    11.0.10, and 3.1.5 and 5.1.9 for eslint — outside the range, so fixed. 0.33.0 held every
+    copy to 11.0.7 and blocked every push."""
+    _npm_lock(
+        tmp_path / "package-lock.json",
+        {
+            "node_modules/minimatch": {"version": "3.1.5"},
+            "node_modules/glob/node_modules/minimatch": {"version": "11.0.10"},
+            "node_modules/eslint/node_modules/minimatch": {"version": "5.1.9"},
+        },
+    )
+    assert kit_check.fixed_here(_ranged(">= 11.0.0, <= 11.0.6"), tmp_path)
+    assert kit_check.fixed_here(_ranged(">= 11.0.3, <= 11.0.7", patched="11.0.8"), tmp_path), "alert 75"
+    _npm_lock(
+        tmp_path / "package-lock.json",
+        {
+            "node_modules/minimatch": {"version": "3.1.5"},
+            "node_modules/glob/node_modules/minimatch": {"version": "11.0.6"},
+        },
+    )
+    assert not kit_check.fixed_here(_ranged(">= 11.0.0, <= 11.0.6"), tmp_path), "one copy inside: still open"
+
+
+def test_a_range_without_a_fix_published_is_fixed_when_no_copy_is_in_it(tmp_path: Path) -> None:
+    _npm_lock(tmp_path / "package-lock.json", {"node_modules/minimatch": {"version": "2.0.0"}})
+    assert kit_check.fixed_here(_ranged("> 2.0.0", patched=None), tmp_path)
+    assert not kit_check.fixed_here(_ranged("= 2.0.0", patched=None), tmp_path)
+
+
+def test_a_range_it_cannot_read_falls_back_to_the_first_patched_version(tmp_path: Path) -> None:
+    _npm_lock(
+        tmp_path / "package-lock.json",
+        {
+            "node_modules/minimatch": {"version": "3.1.5"},
+            "node_modules/a/node_modules/minimatch": {"version": "11.0.10"},
+        },
+    )
+    for unreadable in ("~11.0.0", ">= 11.0.0,", "between 11 and 12"):
+        assert not kit_check.fixed_here(_ranged(unreadable), tmp_path), f"{unreadable!r}: 3.1.5 is below 11.0.7"
+    assert not kit_check.fixed_here(_ranged("~11.0.0", patched=None), tmp_path), "neither: never fixed"
+
+
+@pytest.mark.parametrize(
+    ("version", "vulnerable", "inside"),
+    [
+        ("11.0.6", ">= 11.0.0, <= 11.0.6", True),
+        ("11.0.7", ">= 11.0.0, <= 11.0.6", False),
+        ("10.2.1", ">= 11.0.0, <= 11.0.6", False),
+        ("4.17.20", "< 4.17.21", True),
+        ("4.17.21", "< 4.17.21", False),
+        ("2.0", "= 2.0.0", True),
+        ("3.0.1", "> 3.0.0", True),
+        ("1.2.3", ">=1.0,<1.5", True),
+        ("1.2.3", "", None),
+        ("1.2.3", "^1.0.0", None),
+    ],
+)
+def test_the_vulnerable_range_reads_githubs_comparators(version: str, vulnerable: str, inside: bool | None) -> None:
+    assert kit_check.in_vulnerable_range(version, vulnerable) is inside
+
+
 def test_an_alert_whose_package_is_gone_from_the_lockfile_is_fixed_here(tmp_path: Path) -> None:
     _uv_lock(tmp_path / "backend" / "uv.lock", [("starlette", "0.47.2")])
     assert kit_check.fixed_here(_alert("pip", "python-jose", "backend/uv.lock", "3.4.0"), tmp_path)
