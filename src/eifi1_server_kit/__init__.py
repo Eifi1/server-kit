@@ -79,6 +79,8 @@ submodules:
 * :mod:`eifi1_server_kit.request_log` — one line per API request with nothing of the visitor
   (0.33): the route's template, the status, the time and the CPU share; the query and a write's
   body redacted, on request;
+* :mod:`eifi1_server_kit.metrics` — OpenTelemetry metrics pushed over OTLP (0.34): requests by
+  route template, jobs, the database, and the hooks for an app's own (the ``otel`` extra);
 * :mod:`eifi1_server_kit.dependency_audit` — the dependency audit for every backend's gate (0.21):
   ``python -m eifi1_server_kit.dependency_audit``, high and critical block, as the ui-kit's npm audit.
 

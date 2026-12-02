@@ -127,6 +127,7 @@ PLUMBING = (
     "eifi1_server_kit.database.testing",
     "eifi1_server_kit.dependency_check",
     "eifi1_server_kit.database.local_setup",
+    "eifi1_server_kit.metrics",
 )
 
 

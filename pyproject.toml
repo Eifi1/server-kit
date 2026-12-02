@@ -76,6 +76,10 @@ bcrypt = ["bcrypt>=4.0.0"]
 # seals or opens; the errors, the AAD and the two-factor routes need nothing. keksdose's floor,
 # no ceiling.
 seal = ["cryptography>=42"]
+# `metrics` (0.34, round C of the kit inventory): OpenTelemetry metrics pushed over OTLP/HTTP,
+# as keksdose exports them. Only that module imports the SDK, and it names this extra when it
+# is missing; the exporter is imported once an endpoint is set. keksdose's floors, no ceiling.
+otel = ["opentelemetry-sdk>=1.30.0", "opentelemetry-exporter-otlp-proto-http>=1.30.0"]
 
 [project.urls]
 Contract = "https://github.com/Eifi1/ui-kit/blob/main/docs/feedback-harmonization.md"
@@ -115,6 +119,10 @@ dev = [
     # stub client: no network, no bucket.
     "minio>=7.2.20",
     "mypy>=1.18.0",
+    # The `otel` extra, so `metrics` is tested against the SDK's own in-memory reader (no
+    # exporter thread, no network) and builds its OTLP exporter without sending anything.
+    "opentelemetry-exporter-otlp-proto-http>=1.30.0",
+    "opentelemetry-sdk>=1.30.0",
     # The `images` extra, so `ensure_decodable_image` is tested against real pictures.
     "pillow>=11.0.0",
     # Every app reads its settings through pydantic-settings, so the tests read
