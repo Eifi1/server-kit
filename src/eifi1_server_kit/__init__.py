@@ -74,6 +74,10 @@ submodules:
 * :mod:`eifi1_server_kit.request_log` — one line per API request with nothing of the visitor
   (0.33): the route's template, the status, the time and the CPU share; the query and a write's
   body redacted, on request;
+* :mod:`eifi1_server_kit.assistant` — the help assistant (0.34): the help corpus and its search,
+  the model port with a corpus-only adapter, named data tools, the price book, the service over
+  the app's conversations and usage ledger, its routes as ``assistant.router.assistant_router``
+  (the ``fastapi`` extra) and Gemini as ``assistant.gemini`` (the ``gemini`` extra);
 * :mod:`eifi1_server_kit.dependency_audit` — the dependency audit for every backend's gate (0.21):
   ``python -m eifi1_server_kit.dependency_audit``, high and critical block, as the ui-kit's npm audit.
 
