@@ -10,6 +10,29 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Added
+
+* **billing layer 2 (Marcel, 2026-12-01; round C of the kit inventory): the routes, the tables and
+  the notice job the three apps each wrote.** Opt-in; layer 1 is unchanged.
+  `billing.ports` (`BillingPayer`, `SubscriptionStore`, `BillingEventStore`,
+  `BillingNoticeStore`, `NoticeRow`, `NoticePayer`, `BillingHooks`, `PlanTarget`,
+  `NewSubscription`) and `billing.service` (`BillingService`, `PlanGrant`, `PlanState`,
+  `send_billing_notices` → `NoticeRun`, `billing_writes`, `BUYER_PREFIX`) need neither FastAPI
+  nor SQLAlchemy. `billing.router` (the `fastapi` extra): `billing_router(BillingDeps(…))` with
+  the seven `/billing` routes and, with `in_app_cancel`, kastlan's `POST /billing/cancel` and
+  `POST /billing/resume`; `billing_webhook_router` (`POST /webhooks/{provider}`, one
+  transaction); `billing_admin_router` (`GET /admin/plans`, and with `plan_target` the plan
+  change). Each a `DeferredRouter`, with the apps' paths, shapes, codes and endpoint names; one
+  order of refusals (the demo, the app's payer, the switch before the body, then the
+  service's); a payer without a row is 503 `billing_not_configured`; the overview's currency is
+  the subscription's first. `billing.sql` (the `sql` extra): `SubscriptionColumns`,
+  `UserPayerColumn`, `BuyerColumn`, `BillingEventColumns` as column mixins whose tables the app
+  names (keksdose's columns: Alembic finds no change; Kurvenschmiede widens three words), and
+  `SqlSubscriptionStore`, `SqlBillingEventStore`, `SqlBillingNoticeStore` (the claim is
+  `FOR UPDATE SKIP LOCKED`). `billing.testing` gains in-memory stores and the three ports'
+  contract suites; `billing` gains kastlan's two shapes, `PayerPlanOut` (`current`) and
+  `BillingStatusWithStanding`. The README says per app what it deletes and calls instead.
+
 ## [0.33.1] (2026-12-01)
 
 ### Fixed

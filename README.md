@@ -1589,7 +1589,9 @@ above it, and §14.16 over the rest of §14). All three apps charge through a Me
 Record — Paddle (decision 16), one account for the three apps — in CHF and EUR, with
 Paddle's checkout and a hosted portal only. A lapsed payer is read-only, never locked.
 Layer 1: the subscription row and `billing_events`, the routes, the gate's allow-list, the
-notice job's query, mail and trigger, and the provider seam stay in the app. The kit sends
+notice job's query, mail and trigger, and the provider seam stay in the app — unless it
+adopts layer 2 (0.34, the next section), which ships the routes, the tables and the job's
+loop. The kit sends
 one request each for checkout, portal, cancel and undoing a cancel, through
 `billing.PaddleClient`, only with the **`billing` extra** (httpx, imported lazily: `import
 eifi1_server_kit.billing` never needs it). **Lemon Squeezy is gone** since 0.8 (deprecated
@@ -1895,6 +1897,143 @@ life including the scheduled cancellation; `post_signed(url, raw, headers)` post
 localhost only; `FakeBillingProvider` records the port's calls (and fails on demand), and
 `PaddleApiFake` is Paddle's API as an `httpx.MockTransport` answering Paddle's documented
 examples.
+
+### `eifi1_server_kit.billing` — layer 2: the routes, the tables and the notice job
+
+The three apps' billing layer 2, lifted (0.34, Marcel 2026-12-01, round C of the kit
+inventory): the same seven `/billing` routes in keksdose, Kurvenschmiede and kastlan, over
+different table names, plus kastlan's in-app cancel and resume, the webhook, the operator's
+plans and the trial and grant end notices' job. **Opt-in**: layer 1 is unchanged, and an app
+that mounts none of these routers keeps its own. `billing.ports` and `billing.service` need
+no FastAPI or SQLAlchemy; the routes are `billing.router` (the `fastapi` extra), the tables
+`billing.sql` (the `sql` extra), the in-memory stores and the ports' contract suites
+`billing.testing`.
+
+**Mounting it** (keksdose's shape; every name is the app's own dependency):
+
+```python
+from eifi1_server_kit.app_routes import mount
+from eifi1_server_kit.billing.ports import BillingHooks, BillingPayer
+from eifi1_server_kit.billing.router import BillingDeps, billing_admin_router, billing_router, billing_webhook_router
+from eifi1_server_kit.billing.sql import SqlBillingEventStore, SqlSubscriptionStore
+
+
+async def billing_payer(user: User = Depends(get_current_user)) -> BillingPayer:
+    # whoever is no payer is refused here, with the app's own answer (a reviewer's 404)
+    return BillingPayer(payer_id=user.id, user_id=user.id, email=user.email, locale=user.locale, account=user)
+
+
+async def billing_hooks(session: AsyncSession = Depends(db_session)) -> BillingHooks:
+    return BillingHooks(usage=lambda payer_id: billing_service.usage(session, payer_id))
+
+
+async def subscriptions(session: AsyncSession = Depends(db_session)) -> SqlSubscriptionStore[Subscription]:
+    return SqlSubscriptionStore(session, Subscription)
+
+
+async def billing_events(session: AsyncSession = Depends(db_session)) -> SqlBillingEventStore[BillingEvent]:
+    return SqlBillingEventStore(session, BillingEvent)  # the same session: one transaction
+
+
+deps = BillingDeps(
+    settings=get_settings,
+    viewer=get_current_user,  # GET /billing/status: everyone signed in
+    payer=billing_payer,
+    subscriptions=subscriptions,
+    events=billing_events,
+    client=lambda: billing_client(),  # the module-level seam, looked up per call (§14.8)
+    catalogue=PLANS,
+    sold=SOLD,
+    hooks=billing_hooks,
+    demo_guard=not_in_the_demo,
+    admin=require_role(UserRole.ADMIN),
+    plan_target=plan_target,  # (user_id) -> PlanTarget(payer_id, email, answer={"user_id": …})
+)
+mount(app, billing_router(deps), prefix="/api/v1")
+mount(app, billing_webhook_router(deps), prefix="/api/v1")
+mount(app, billing_admin_router(deps), prefix="/api/v1")
+install_contract_error_handlers(app)
+```
+
+| Route | Answer | Codes | Who |
+|---|---|---|---|
+| `GET /billing/status` | `BillingStatus` `{billing_enabled}`; with `deps.standing`, `BillingStatusWithStanding` `{billing_enabled, standing}` (`BillingStanding`, `null` while off, for a demo, without a row) | — | `viewer` (signed in), billing on or off, a demo too |
+| `GET /billing/overview` | `BillingOverview` | 503 `billing_not_configured` (no row, or a plan the catalogue lost) | `payer` |
+| `GET /billing/plans` | `list[PlanOut]`, the plans on sale (`sold`); with `mark_current_plan`, `list[PayerPlanOut]` (`current`) | — | `payer` |
+| `POST /billing/checkout {plan, interval, currency}` | `CheckoutAnswer` `{url}` | 422 `billing_plan_not_sold`, 503, 409 `billing_already_subscribed`, 503 (price id), 502 | `payer` |
+| `POST /billing/plan/preview {plan, interval}` | `PlanSwitchPreview` | 503, 409 `billing_not_subscribed`, 422, 409 `billing_plan_unchanged`, 503, 502 | `payer` |
+| `POST /billing/plan {plan, interval}` | `PlanSwitchPreview` | as the preview | `payer` |
+| `POST /billing/portal {target?}` | `CheckoutAnswer` | 503, 403 `billing_portal_buyer_only`, 409 `billing_not_at_provider`, 502 | `payer` |
+| `POST /billing/cancel`, `POST /billing/resume` (`in_app_cancel`) | 204 | 503, 409 `billing_not_at_provider`, 502 | `payer` |
+| `POST /webhooks/{provider}` | 200 / 400 / 503 / 500, no body | 404 `billing_disabled` (off, or another provider) | the provider's signature |
+| `GET /admin/plans` | `list[AdminPlan]` | — | `admin`, whatever the switch |
+| `POST /admin/users/{user_id}/plan {plan, comped_until?, acknowledged}` (`plan_path`) | `PlanChangeResponse` or `plan_change_model` | 409 `confirmation_required`, 422 `billing_plan_not_sold` | `admin`; `plan_target` |
+
+Every `/billing` route but the status refuses in one order: the app's `demo_guard("billing")`
+(403 `demo_refused`), its `payer` dependency (its own refusals), the switch (404
+`billing_disabled`, before the body — kastlan's sweep sends none), the body (422), then the
+service's codes in the order above. **A payer without a row is 503 `billing_not_configured`**
+(kastlan's rule: every payer gets its row where it is created, §12.12). The overview's
+currency is the subscription's, else the `currency` hook's, else `default_currency` (CHF).
+The webhook records and applies in one transaction (`BillingEventStore.commit`, `rollback`)
+and logs the case, never the body. The endpoints keep the apps' names (`billing_status` …
+`billing_webhook`, `list_plans`, `change_plan`), so the operation ids stay.
+
+**What differed, and what the kit answers**:
+
+| Where | keksdose | Kurvenschmiede | kastlan | The kit |
+|---|---|---|---|---|
+| Who | the user (not a demo) | `MEMBER`/`ADMIN` (a reviewer: 404) | a company admin (else 403) | the app's `payer` dependency |
+| No row | overview 404, checkout goes on, switch 409, portal 409 | 404 everywhere | 503 everywhere | 503 `billing_not_configured` |
+| The switch vs the demo | demo 403 first | demo 403 first | 404 first | demo 403 first, then the payer, then 404 |
+| The switch vs the body | 422 first | 422 first | 404 first | 404 first |
+| `GET /billing/plans` | the `SOLD` plans | every plan, any signed-in user | every plan with `current` | `sold`; `mark_current_plan` |
+| Currency | CHF | by locale | CHF | the subscription's, then the hook, then CHF |
+| Checkout locale | `language_of` | the user's | none | `BillingPayer.locale` (the client maps it) |
+| The status | `{billing_enabled}` | `{billing_enabled}` | `+ standing` | `standing` opt-in |
+| Cancel, resume | — | — | 204 | `in_app_cancel` |
+| Webhook: bad signature | coded 400 | 400, logged | coded 400 | 400, logged, no body |
+| Webhook: another provider | coded 404 | 404 without a code | coded 404 | coded 404 |
+| Webhook: a reference with no row | the subscription id | the subscription id | none | the subscription id |
+| Plan change: unknown plan | 422 (text) | a `ValueError` | 422 | 422 `billing_plan_not_sold` |
+
+**The tables** (`billing.sql`) are column mixins, since the names are each app's:
+`SubscriptionColumns` (keksdose's columns: `plan_code String(32)`, `status`, `source` and
+`provider String(20)`, the dates `timestamptz`, the provider's ids `String(200)` with the
+customer and the subscription indexed, `billing_notice_sent String(64)`, `created_at`,
+`updated_at`), `UserPayerColumn` (`user_id`, unique, `CASCADE` to `__accounts_table__`),
+`BuyerColumn` (kastlan's `provider_payer_user_id`), `BillingEventColumns` (unique
+`(provider, event_id)` as `uq_<table>_provider_event`). The stores: `SqlSubscriptionStore(session,
+model, payer="user_id")` (kastlan `payer="company_id"`), `SqlBillingEventStore(session, model)`
+(a raced duplicate rolls the session back and is `DuplicateEventError`), and
+`SqlBillingNoticeStore(session, model)` (the claim is `SELECT … FOR UPDATE SKIP LOCKED`).
+
+**The service** (`billing.service`) is the same flow without FastAPI, for an app's CLI or its
+own route: `BillingService(settings=, subscriptions=, client=, catalogue=, sold=, hooks=,
+payer_prefix="user", record_buyer=False, default_currency=CHF)` with `status()`,
+`standing(payer)`, `overview(payer)`, `plans()`, `payer_plans(payer)`, `checkout`,
+`preview_switch`, `switch`, `portal`, `cancel`, `resume`, `receive(event, events)` and
+`grant_plan(payer_id, plan, *, comped_until)` → `PlanGrant` (`before`, `after` as `PlanState`,
+`kept_beta`, `usage`, `.changed`, `.detail()` — the audit's `{from, to, comped_until, counts,
+kept_beta}`); `billing_writes(prefix, *, in_app_cancel=False)` for the read-only gate's
+allow-list.
+
+**The notice job**: `send_billing_notices(store, payer_of, send, *, settings, now=None)` →
+`NoticeRun(owed, sent)` — nothing while off; each row asked `billing_notice_due` first, then
+`payer_of(row)` (the app's: `NoticePayer(payer, deactivated, deletion_requested)` or `None`);
+per owed notice the claim, the app's `send(owed)` (its words, the day in the reader's zone),
+the marker only when it went out, and a commit per row:
+
+```python
+run = await send_billing_notices(
+    SqlBillingNoticeStore(session, Subscription), payer_of, send_notice, settings=get_settings()
+)
+```
+
+**Tests**: `billing.testing` adds `MemorySubscriptionStore` (`.put(payer_id, **columns)`),
+`MemoryBillingEventStore`, `MemoryNoticeStore` (`.held`), and the contract suites
+`check_subscription_store`, `check_billing_event_store`, `check_notice_store`, which an app
+runs against its own stores on its test database.
 
 ### `eifi1_server_kit.jobs`
 
@@ -3221,6 +3360,62 @@ recipe is the account layer's:
 What stays the app's: sealing a column (override it with your own type), a tenant's row
 filter, and the mails a reply or a comment sends (the stores fire the ports' notices; the app's
 `FeedbackAlerts` words and sends them).
+
+## Adopting billing layer 2
+
+The billing routes, the webhook, the operator's plans, the tables and the notice job's loop
+become the kit's (0.34; the previous section). Each app keeps its catalogue, its seam
+(`billing_client()` / `provider_client()`), its gate and choke points, its row creation
+(`new_row`, `create_row`, the trial's start), its usage counts, its notice words and its
+deletion's cancellation. Then, per app:
+
+- **keksdose**: deletes `adapters/api/billing_router.py` (both routers; `gcp_billing_router`
+  is another thing), `billing_service`'s `overview`, `EventTable`, `payer_row_for`,
+  `apply_event`, `receive_webhook` and `_payer_id`, `admin_router`'s `set_user_plan` and
+  `list_plans`, `admin_user_actions_service.set_plan`, and `billing_notice_service.send_due`'s
+  loop. It calls instead the three routers on `BillingDeps(sold=SOLD,
+  default_currency=CURRENCY, demo_guard=not_in_the_demo, …)` (the example above), a
+  `plan_target` that answers its 404 and the demo's 409 and `answer={"user_id": …}` with
+  `plan_change_model=AdminSetPlanResponse`, a `plan_changed` hook that writes its richer
+  audit when `grant.changed` (from `grant.before` and `grant.after`), and
+  `send_billing_notices(SqlBillingNoticeStore(session, Subscription), payer_of, send,
+  settings=…)` with its `notice_mail`. Models: `Subscription(SubscriptionColumns,
+  UserPayerColumn, Base)` and `BillingEvent(BillingEventColumns, Base)` — Alembic finds
+  nothing to change. On the wire: the row-less answers (overview 404, switch 409, portal
+  409, a checkout going on) become 503 `billing_not_configured`, a path no payer takes (every
+  account but a demo has its row); the plan change's unknown plan is the coded 422
+  `billing_plan_not_sold`; its operation id is `change_plan` (was `set_user_plan`); the
+  webhook's 400 has no body and is logged.
+- **Kurvenschmiede**: deletes `adapters/api/billing_router.py`, `billing_service`'s
+  `overview`, `currency_of` (→ the `currency` hook), `checkout_custom_data_for`,
+  `EventTable`, `payer_row_for`, `apply_event` and `change_plan` (→ `grant_plan`, with its
+  `audit_service.record(…, detail=grant.detail())` in `plan_changed`), `admin_router`'s
+  `change_plan` and `list_plans`, and `billing_notice_service.send_due`'s loop (the claim
+  comes with the store). Its `payer` dependency answers a `MEMBER` or `ADMIN` person and
+  refuses a reviewer with its 404 "No subscription for this account"; `client=lambda:
+  billing_service.provider_client()` keeps the tests' seam. Models: one migration widens
+  `subscriptions.status`, `.source`, `.provider` and `billing_events.provider` from
+  `VARCHAR(16)` to `VARCHAR(20)` (the kit's test pins exactly these four). On the wire: the
+  overview gets its `response_model` (the generated types gain `BillingOverview`, the body
+  is the same); `GET /billing/plans` is the payer's (a reviewer's 404); the overview's
+  currency is the subscription's once it pays (an EUR subscriber reading `de-CH` sees EUR,
+  §12.18); the webhook's 404 for off or another provider carries its code.
+- **kastlan** (paused on 0.25; at its unpause): deletes `billing_router.py`,
+  `billing_webhook_router.py`, `BillingService`'s `overview`, `standing`, `checkout`, the
+  switch, `portal`, `cancel`, `resume` and `set_plan`, `EventTable`, `find_payer_row`,
+  `apply_event`, `KastlanBillingStatus` and `KastlanPlanOut` (→ `BillingStatusWithStanding`,
+  `PayerPlanOut`), and `send_billing_notices`' loop. `BillingDeps(viewer=require_staff,
+  payer=<the company admin>, standing=<staff, None for a demo, manages_billing for an admin>,
+  payer_prefix="company", record_buyer=True, in_app_cancel=True, mark_current_plan=True,
+  webhook_subscriptions=<the store on its system session>, events=<likewise>)`, the hooks'
+  `usage` (`EntitlementService.usage`) and `buyer_name` (its active-member lookup), and
+  `billing_admin_router(deps, prefix="/platform")` with `plan_path="/companies/{company_id}/plan"`
+  and a target without an address. Models: a migration to the mixins (its dates are naive,
+  its status and source enum types, its ids `String(100)`, its names its own); the stores
+  write aware instants. On the wire: a demo with billing off is 403 `demo_refused` (was
+  404); the two shapes' component names change; a checkout sends the admin's language to a
+  hosted checkout; a row on a plan the catalogue lost is 503 (was the default plan); an event
+  whose company has no row falls back to the subscription id.
 
 ## Developing
 
