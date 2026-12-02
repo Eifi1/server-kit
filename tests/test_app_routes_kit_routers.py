@@ -28,6 +28,7 @@ import pytest
 from fastapi import APIRouter, FastAPI
 
 import eifi1_server_kit
+import eifi1_server_kit.assistant.router as assistant_module
 import eifi1_server_kit.auth.jobs as auth_jobs_module
 import eifi1_server_kit.auth.router as auth_router_module
 import eifi1_server_kit.billing.router as billing_module
@@ -59,6 +60,8 @@ from eifi1_server_kit.notifications.testing import InMemoryInboxStore, InMemoryN
 from eifi1_server_kit.tours.router import TourProgressDeps
 from eifi1_server_kit.user_admin import DeletionMode
 from eifi1_server_kit.user_admin.service import ErasureRun
+from tests.assistant.test_router import KEKSDOSE_WIRE, deps_for
+from tests.assistant.test_router import World as AssistantWorld
 from tests.auth._world import POLICY, World
 from tests.billing.test_layer2_router import World as BillingWorld
 from tests.demo.test_router import DemoResponse, FakeDemoAccounts
@@ -212,6 +215,15 @@ def _billing(make: Callable[..., APIRouter]) -> Callable[[], APIRouter]:
     return lambda: make(deps)
 
 
+def _assistant() -> Callable[[], APIRouter]:
+    """keksdose's shape, every option on: guards on every route, the billing gate on the ask, the
+    app's toolkit and status fields, its narrowed wire models."""
+    world = AssistantWorld()
+    world.wire = KEKSDOSE_WIRE
+    deps = deps_for(world)
+    return lambda: assistant_module.assistant_router(deps)
+
+
 #: Each factory: the module whose ``DeferredRouter`` it makes, and what makes its router
 #: (deps built once, so every router a test makes stands on the same callables and models).
 FACTORIES: dict[str, tuple[ModuleType, Callable[[], Callable[[], APIRouter]]]] = {
@@ -247,6 +259,8 @@ FACTORIES: dict[str, tuple[ModuleType, Callable[[], Callable[[], APIRouter]]]] =
     "billing.router.billing_router": (billing_module, lambda: _billing(billing_module.billing_router)),
     "billing.router.billing_webhook_router": (billing_module, lambda: _billing(billing_module.billing_webhook_router)),
     "billing.router.billing_admin_router": (billing_module, lambda: _billing(billing_module.billing_admin_router)),
+    # 0.34: the help assistant.
+    "assistant.router.assistant_router": (assistant_module, _assistant),
 }
 
 

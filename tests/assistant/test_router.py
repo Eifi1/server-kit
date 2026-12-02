@@ -109,6 +109,40 @@ class KeksdoseStatus(AssistantStatus):
     data_opt_in: bool = False
 
 
+# keksdose's wire: its UUID ids narrowed in every model that carries one, and its status fields.
+class MessageOut(AssistantMessageOut):
+    id: uuid.UUID
+
+
+class ThreadRow(AssistantThreadRow):
+    id: uuid.UUID
+
+
+class ThreadDetail(AssistantThreadDetail):
+    id: uuid.UUID
+    messages: list[MessageOut]
+
+
+class ThreadsResponse(AssistantThreadsResponse):
+    threads: list[ThreadRow]
+
+
+class AskResponse(AssistantAskResponse):
+    thread: ThreadRow
+    question: MessageOut
+    answer: MessageOut
+
+
+KEKSDOSE_WIRE = AssistantWire(
+    message=MessageOut,
+    thread=ThreadRow,
+    detail=ThreadDetail,
+    threads=ThreadsResponse,
+    ask=AskResponse,
+    status=KeksdoseStatus,
+)
+
+
 def app_for(world: World, **options: Any) -> FastAPI:
     app = FastAPI()
     mount(app, assistant_router(deps_for(world, **options)), prefix="/api/v1")
@@ -263,28 +297,8 @@ async def test_the_defaults_grant_no_tools_and_add_no_fields(client: Sign) -> No
 
 
 async def test_an_app_narrows_the_ids_in_its_schema() -> None:
-    class MessageOut(AssistantMessageOut):
-        id: uuid.UUID
-
-    class ThreadRow(AssistantThreadRow):
-        id: uuid.UUID
-
-    class ThreadDetail(AssistantThreadDetail):
-        id: uuid.UUID
-        messages: list[MessageOut]
-
-    class ThreadsResponse(AssistantThreadsResponse):
-        threads: list[ThreadRow]
-
-    class AskResponse(AssistantAskResponse):
-        thread: ThreadRow
-        question: MessageOut
-        answer: MessageOut
-
     world = World()
-    world.wire = AssistantWire(
-        message=MessageOut, thread=ThreadRow, detail=ThreadDetail, threads=ThreadsResponse, ask=AskResponse
-    )
+    world.wire = KEKSDOSE_WIRE
     schema = app_for(world).openapi()["components"]["schemas"]
     assert schema["MessageOut"]["properties"]["id"] == {"type": "string", "format": "uuid", "title": "Id"}
     assert schema["AskResponse"]["properties"]["answer"] == {"$ref": "#/components/schemas/MessageOut"}
