@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.34.1] (2026-12-02)
+
 ### Fixed
 
 * **legal.sql (Kurvenschmiede): `LegalChangeMailColumns.sent_at` puts no default into the
