@@ -174,6 +174,9 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # local PostgreSQL's one-time setup — commands, as the dependency audit.
     ("eifi1_server_kit.dependency_check", None, None),
     ("eifi1_server_kit.database.local_setup", None, None),
+    # OpenTelemetry metrics pushed over OTLP (0.34, round C): keksdose's generic instruments and
+    # the hooks for an app's own, behind the `otel` extra.
+    ("eifi1_server_kit.metrics", None, None),
 )
 
 Json = dict[str, Any]

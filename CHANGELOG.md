@@ -10,6 +10,25 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Added
+
+* **metrics (round C of the kit inventory): OpenTelemetry metrics pushed over OTLP/HTTP, the
+  `otel` extra.** keksdose's `infrastructure/metrics.py`, its generic part. `MetricsSettings`
+  (keksdose's eight `metrics_*` settings, the headers a `SecretStr`, percent-decoded by
+  `parse_otlp_headers`), `setup_metrics(settings, namespace=…)` (off by default and without an
+  exporter; a test's `reader`; not OpenTelemetry's global provider, so FastAPI 0.15x's own HTTP
+  metrics stay off instead of counting every request twice), `flush_metrics`, `shutdown_metrics`,
+  `one_shot_metrics` (a Cloud Run Job: `<namespace>-jobs`, a stable instance id, the last export on
+  the way out). `MetricsMiddleware` (pure ASGI: duration by method and route template — the request
+  log's `route_template` — requests by status, in flight, exceptions; `OTHER`, `unmatched`, 499 for
+  a client gone first), `track_job` (runs, duration, last success; a `TrackedJob` for the app's
+  receipt), `register_scheduler` and `instrument_engine` (query duration by operation, pool
+  connections; free while off, timed once metrics go live). The hooks for an app's own: `Counter`,
+  `UpDownCounter`, `Histogram`, `Gauge`, `SnapshotGauges` — declared at import, no-ops while off,
+  never raising. `capture_metrics` for an app's tests: an in-memory reader, no thread, no network.
+* **request_log: `method_label`**, the method as a label (`OTHER` for one no route can have),
+  shared by the request log and the metrics.
+
 ## [0.33.1] (2026-12-01)
 
 ### Fixed
