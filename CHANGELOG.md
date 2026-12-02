@@ -12,6 +12,16 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Changed
 
+* **database.schema (Kurvenschmiede): a refusing `check_schema` waits as long as the database
+  takes, and says when there is none to reach.** `timeout` defaults to unbounded with
+  `refuse=True` (5 s advisory, as before): a cold database that answers slowly is the very case a
+  refusing check is for, and 5 s let such a boot go on and serve it stale. A database it cannot
+  reach is still not knowing — the boot goes on (Marcel: the app works on without its database) —
+  but is said at WARNING when refusing, by the error's class only (its text may carry the URL);
+  before, it was skipped without a word. Kurvenschmiede's own probe in front of the check goes.
+
+### Changed
+
 * **app_routes: the kit's own routers are `DeferredRouter`s, so an app that mounts them builds
   each of their routes once.** `auth_router`, `invitations_admin_router`, `account_jobs_router`,
   `user_admin_router`, `teams_router`, `teams_admin_router`, `feedback_router`,

@@ -207,6 +207,45 @@ async def test_a_check_out_of_time_is_not_knowing(
     ]
 
 
+async def test_refusing_waits_as_long_as_it_takes_advisory_five_seconds(
+    engine: AsyncEngine, migrations: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kurvenschmiede (0.34): a cold database that answers slowly is the very case a refusing
+    check is for, and 5 s let such a boot go on and serve it stale."""
+    seen: list[float | None] = []
+    real = asyncio.wait_for
+
+    async def spy(awaitable: object, timeout: float | None) -> object:
+        seen.append(timeout)
+        return await real(awaitable, timeout=timeout)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(asyncio, "wait_for", spy)
+    await check_schema(engine, migrations, refuse=True)
+    await check_schema(engine, migrations)
+    await check_schema(engine, migrations, refuse=True, timeout=2.5)
+    assert seen == [None, 5.0, 2.5]
+
+
+async def test_no_database_to_reach_is_said_when_refusing_and_the_boot_goes_on(
+    migrations: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Marcel's rule: the app works on without its database; Kurvenschmiede (0.34) wants to
+    read that it did. The error's class only — its text may carry the URL."""
+    nowhere = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'no-such-dir' / 'app.db'}")
+    try:
+        with caplog.at_level(logging.DEBUG, logger="eifi1_server_kit.database"):
+            assert await check_schema(nowhere, migrations, refuse=True) is None
+            assert await check_schema(nowhere, migrations) is None
+    finally:
+        await nowhere.dispose()
+    said = [(r.levelno, r.getMessage()) for r in caplog.records if "unreachable" in r.getMessage()]
+    assert said == [
+        (logging.WARNING, "schema check skipped: the database is unreachable (OperationalError)"),
+        (logging.DEBUG, "schema check skipped: the database is unreachable (OperationalError)"),
+    ]
+    assert "no-such-dir" not in caplog.text
+
+
 async def test_a_broken_migration_tree_is_not_this_check_s_to_report(
     engine: AsyncEngine, migrations: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

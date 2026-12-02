@@ -39,7 +39,7 @@ import logging
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -200,7 +200,7 @@ async def check_schema(
     migrations: Path | str,
     *,
     refuse: bool = False,
-    timeout: float | None = 5.0,
+    timeout: float | Literal["default"] | None = "default",
     hint: str = MIGRATE_HINT,
     downgrade_hint: str | None = None,
     log: logging.Logger | None = None,
@@ -224,20 +224,39 @@ async def check_schema(
       behind the code, and the one (``{head}`` in it this build's head) for one ahead of it.
     * **Bounded** by ``timeout`` seconds, connection included (``None``: unbounded). Out of time
       is not knowing: quiet when advisory, a WARNING when refusing, which then lets the boot go
-      on — a check that guesses is worse than none.
+      on — a check that guesses is worse than none. The default is 5 s when advisory and
+      unbounded when refusing (0.34, Kurvenschmiede): a cold database that answers slowly is
+      the very case a refusing check exists for, and 5 s let such a boot serve it stale.
+    * **No database to reach** is not knowing either: the boot goes on (Marcel: an app works on
+      without its database), said at WARNING when refusing, by the error's class only — its
+      text may carry the URL (0.34; before, it was skipped without a word).
     """
     out = log or logger
+    seconds = (None if refuse else 5.0) if timeout == "default" else timeout
+
+    async def read() -> SchemaState | Literal["unreachable"] | None:
+        try:
+            async with engine.connect():
+                pass
+        except Exception as error:
+            (out.warning if refuse else out.debug)(
+                "schema check skipped: the database is unreachable (%s)", type(error).__name__
+            )
+            return "unreachable"
+        return await read_schema_state(engine, migrations)
+
     try:
-        state = await asyncio.wait_for(read_schema_state(engine, migrations), timeout=timeout)
+        found = await asyncio.wait_for(read(), timeout=seconds)
     except TimeoutError:
-        (out.warning if refuse else out.debug)("schema check skipped: it took longer than %s s", timeout)
+        (out.warning if refuse else out.debug)("schema check skipped: it took longer than %s s", seconds)
         return None
     except Exception:
         # A broken migration tree, or alembic not installed: not this check's to report.
         out.debug("schema check skipped", exc_info=True)
         return None
-    if state is None:
+    if found is None or found == "unreachable":
         return None
+    state = found
     drift = describe_drift(
         state.heads, state.applied, state.pending, state.unknown, hint=hint, downgrade_hint=downgrade_hint
     )
