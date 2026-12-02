@@ -33,6 +33,19 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Added
 
+* **database: `owe_before_commit(session, step, *items)`, the step that asks the database last.**
+  Kurvenschmiede's object store must ask, after the transaction's last write and before its
+  commit, which of the keys it let go a row still names (its earlier ask: "a before-commit step
+  on `SqlAfterCommit`"). Its own `before_commit` listener asked at a SAVEPOINT's release too —
+  SQLAlchemy fires the event there — and deleted, after the outer commit, a file under the row an
+  enclosing savepoint's rollback restored. The kit's step runs at the outermost commit only,
+  after a flush, with every item owed to it as one list; a savepoint's rollback drops the steps
+  owed inside it, the outermost end without a commit drops them all, as for `owe`. A step may run
+  SQL and `owe` the deletes; one that raises fails the commit and stays owed with those after it.
+  An outermost transaction committed over a still-open savepoint cannot run them and logs an
+  ERROR naming them. `Step[T]` is its type. Not on `SqlAfterCommit`: the `AfterCommit` port is
+  the account layer's, which needs no before-commit step.
+
 * **database.schema: the command that steps a database ahead of the code back down
   (`downgrade_hint=`).** `describe_drift` and `check_schema` take the app's downgrade command,
   `{head}` in it this build's head, and end the "ahead" sentence with it ("… Run there: cd backend

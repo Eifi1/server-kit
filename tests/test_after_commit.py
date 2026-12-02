@@ -1,10 +1,13 @@
 """Work owed after the commit (``eifi1_server_kit.database.owe``, ``owe_on_rollback``; keksdose's
-``infrastructure/after_commit.py``, round A of the kit inventory A6).
+``infrastructure/after_commit.py``, round A of the kit inventory A6), and the step owed before it
+(``owe_before_commit``, 0.34, Kurvenschmiede's).
 
 keksdose's three copies of this queue had drifted: only one kept what a later SAVEPOINT's
 rollback did not undo, and all three sent at a savepoint's RELEASE, before the outer transaction
 had committed anything. Its cases are pinned here, with the ones the kit adds: owing before any
 SQL, a commit that fails at the database, and a session closed with its transaction open.
+Kurvenschmiede's object store asked its before-commit question at a savepoint's release, and
+deleted a file under a row the enclosing savepoint's rollback restored: that case is pinned too.
 
 On SQLite in memory through aiosqlite, as the kit's other ``sql`` tests.
 """
@@ -16,9 +19,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from eifi1_server_kit.database import Database, DatabaseSettings, owe, owe_on_rollback
+from eifi1_server_kit.database import Database, DatabaseSettings, owe, owe_before_commit, owe_on_rollback
 
 sent: list[tuple[str, list[str]]] = []
 
@@ -217,3 +222,200 @@ async def test_a_session_closed_open_runs_what_it_owed_on_rollback(
             owe_on_rollback(session, _broken, "b")
     assert sent == [("first", ["a file saved for a row that never committed"])]
     assert "_broken failed" in caplog.text  # logged, never raised into the close
+
+
+# --- owe_before_commit (0.34) ----------------------------------------------------------------
+
+
+class _Base(DeclarativeBase):
+    pass
+
+
+class _Named(_Base):
+    """The keys a row still names: Kurvenschmiede's feedback attachments, reduced to the key."""
+
+    __tablename__ = "named"
+    key: Mapped[str] = mapped_column(primary_key=True)
+
+
+@pytest.fixture
+async def named(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
+    """A session over the ``named`` table, holding ``kept`` and ``let-go``, committed; no
+    autoflush, so only the kit's flush puts a pending row where a step can see it."""
+    async with engine.begin() as connection:
+        await connection.run_sync(_Base.metadata.create_all)
+    async with async_sessionmaker(engine, expire_on_commit=False, autoflush=False)() as session:
+        session.add_all([_Named(key="kept"), _Named(key="let-go")])
+        await session.commit()
+        sent.clear()
+        yield session
+
+
+async def _purge_unnamed(session: AsyncSession, keys: list[str]) -> None:
+    """Kurvenschmiede's question, last thing before the commit: which of the keys let go does no
+    row name any more? Those it owes to the purge, which waits for the commit."""
+    sent.append(("asked", keys))
+    named = set((await session.scalars(select(_Named.key).where(_Named.key.in_(keys)))).all())
+    owe(session, _first, *[key for key in keys if key not in named])
+
+
+async def _step(session: AsyncSession, items: list[str]) -> None:
+    sent.append(("step", items))
+
+
+refusals = {"left": 0}
+
+
+async def _refusing(session: AsyncSession, items: list[str]) -> None:
+    if refusals["left"]:
+        refusals["left"] -= 1
+        raise LookupError("not now")
+    sent.append(("refusing", items))
+
+
+async def _owes_a_second_round(session: AsyncSession, items: list[str]) -> None:
+    sent.append(("first round", items))
+    owe_before_commit(session, _step, *items)
+
+
+async def _forever(session: AsyncSession, items: list[str]) -> None:
+    owe_before_commit(session, _forever, *items)
+
+
+async def test_a_step_runs_at_the_outermost_commit_after_its_last_flush_and_owes_the_rest(
+    named: AsyncSession,
+) -> None:
+    named.add(_Named(key="filed-again"))  # pending: only the kit's flush lets the step see it
+    await named.execute(delete(_Named).where(_Named.key == "let-go"))
+    owe_before_commit(named, _purge_unnamed, "let-go", "filed-again")
+    owe_before_commit(named, _step, "x")
+    owe_before_commit(named, _purge_unnamed, "kept")
+    owe_before_commit(named, _step)  # nothing to owe
+    assert sent == []
+
+    await named.commit()
+    assert sent == [("asked", ["let-go", "filed-again", "kept"]), ("step", ["x"]), ("first", ["let-go"])]
+    await named.commit()  # the next transaction owes no step: its listeners find nothing to run
+    assert len(sent) == 3
+
+
+async def test_a_savepoint_s_release_runs_no_step(named: AsyncSession) -> None:
+    """The release fires ``before_commit`` too, while the transaction can still name the key
+    again: the step waits for the outermost commit, and the key named again stays."""
+    async with named.begin_nested():
+        await named.execute(delete(_Named).where(_Named.key == "let-go"))
+        owe_before_commit(named, _purge_unnamed, "let-go")
+    assert sent == []
+    named.add(_Named(key="let-go"))
+    await named.commit()
+    assert sent == [("asked", ["let-go"])]
+
+
+async def test_a_step_owed_in_a_savepoint_released_inside_one_that_rolled_back_never_runs(named: AsyncSession) -> None:
+    """Kurvenschmiede's bug (its 0.33 adoption): asked at the inner savepoint's release, the key
+    was unnamed, and the file went after the commit — under the row the outer savepoint's
+    rollback restored. Here the step goes with the outer savepoint, and what was owed before
+    and after it still runs."""
+    owe_before_commit(named, _step, "before")
+    outer = await named.begin_nested()
+    inner = await named.begin_nested()
+    await named.execute(delete(_Named).where(_Named.key == "kept"))
+    owe_before_commit(named, _purge_unnamed, "kept")
+    await inner.commit()
+    assert sent == []
+    await outer.rollback()
+    owe_before_commit(named, _step, "after")
+
+    await named.commit()
+    assert sent == [("step", ["before", "after"])]
+    assert (await named.scalars(select(_Named.key).order_by(_Named.key))).all() == ["kept", "let-go"]
+
+
+async def test_a_rollback_a_failed_commit_and_a_close_run_no_step(
+    engine: AsyncEngine, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owe_before_commit(db, _step, "rolled back")
+    await db.rollback()
+    await db.commit()
+
+    async with async_sessionmaker(engine)() as session:
+        owe_before_commit(session, _step, "closed with the transaction open")
+
+    async def refuse(self: AsyncSession) -> None:
+        await self.connection()
+        raise RuntimeError("the database went away at the commit")
+
+    async with _database() as database:
+        with monkeypatch.context() as patch:
+            patch.setattr(AsyncSession, "commit", refuse)
+            with pytest.raises(RuntimeError, match="went away"):
+                async with database.unit_of_work() as session:
+                    owe_before_commit(session, _step, "a commit that failed")
+    assert sent == []
+
+
+async def test_the_unit_of_work_runs_the_steps_at_its_commit() -> None:
+    async with _database() as database:
+        async with database.unit_of_work() as session:
+            owe_before_commit(session, _step, "a")
+            assert sent == []
+        assert sent == [("step", ["a"])]
+
+
+async def test_a_step_that_raises_fails_the_commit_and_stays_owed_with_those_after_it(db: AsyncSession) -> None:
+    """Part of the write, unlike a sender: the commit fails. The step that raised and the ones
+    after it are still owed, so the commit tried again runs them — and not the ones that ran."""
+    refusals["left"] = 1
+    owe_before_commit(db, _step, "ran")
+    owe_before_commit(db, _refusing, "refused once")
+    owe_before_commit(db, _owes_a_second_round, "after it")
+    with pytest.raises(LookupError, match="not now"):
+        await db.commit()
+    assert sent == [("step", ["ran"])]
+
+    await db.commit()
+    assert sent == [
+        ("step", ["ran"]),
+        ("refusing", ["refused once"]),
+        ("first round", ["after it"]),
+        ("step", ["after it"]),  # owed by a step: the next round
+    ]
+
+
+async def test_a_failed_step_and_a_rollback_run_nothing_more(db: AsyncSession) -> None:
+    refusals["left"] = 1
+    owe_before_commit(db, _refusing, "refused")
+    with pytest.raises(LookupError):
+        await db.commit()
+    await db.rollback()
+    await db.commit()
+    assert sent == []
+
+
+async def test_steps_that_keep_owing_steps_fail_the_commit(db: AsyncSession) -> None:
+    owe_before_commit(db, _forever, "again")
+    with pytest.raises(RuntimeError, match=r"kept owing more steps \(100 rounds\): tests\.test_after_commit\._forever"):
+        await db.commit()
+    await db.rollback()
+
+
+async def test_the_outermost_transaction_committed_over_an_open_savepoint_says_its_steps_never_ran(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``begin_nested()`` left open inside ``session.begin()``: SQLAlchemy fires ``before_commit``
+    only while the savepoint is innermost, which a release looks the same as. The steps cannot
+    run then, and dropping them in silence would hide it."""
+    async with async_sessionmaker(engine)() as session:
+        transaction = await session.begin()
+        await session.begin_nested()
+        owe_before_commit(session, _step, "a")
+        with caplog.at_level(logging.ERROR, logger="eifi1_server_kit.database"):
+            await transaction.commit()
+    assert sent == []
+    assert "never ran: tests.test_after_commit._step" in caplog.text
+
+    async with async_sessionmaker(engine)() as session:
+        await session.begin_nested()
+        owe_before_commit(session, _step, "b")
+        await session.commit()  # the session's commit releases the savepoint first
+    assert sent == [("step", ["b"])]
