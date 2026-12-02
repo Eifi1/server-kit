@@ -442,6 +442,8 @@ def test_two_jobs_on_one_key_are_a_problem_named_without_the_key() -> None:
         ("http://localhost:5173", {}, False),
         ("http://192.168.1.20:5173", {}, False),  # a phone on the desk, over the LAN
         ("http://kastlan.test", {}, False),
+        ("http://bench-laptop:5175", {}, False),  # a machine's own name (0.34, Kurvenschmiede's)
+        ("http://134744072:5175", {}, True),  # a number: 8.8.8.8 to a browser
         ("https://staunlabor.app", {}, True),
         ("", {}, True),  # unreadable: the doubt is a deployment
         ("http://localhost:5173", {"K_SERVICE": "staunlabor-backend"}, True),

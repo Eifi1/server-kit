@@ -12,6 +12,16 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Changed
 
+* **dev_switch, settings: a machine's name without a dot is a local origin.** `origin_is_local`
+  (and so `is_deployed`) counted `http://bench-laptop:5175` as a public origin, so a developer
+  reaching the dev server by the machine's name booted as a deployment; Kurvenschmiede keeps it a
+  laptop's (its `app_base_url_is_public`) and asked the kit to. Only a LAN resolves such a name
+  (the hosts file, mDNS, the search domain), as only a LAN reaches a private address, which was
+  local already. Still not local, because the internet may answer for them: a number (a browser
+  reads `http://134744072` as 8.8.8.8), two letters (a country's top-level domain, some of which
+  answer at their apex), `xn--…`, and anything but letters, digits and hyphens (`evil%2ecom` is
+  `evil.com` to a browser). Every app's deployment is a dotted public domain, and the Cloud Run
+  signal and an app's own one are ORed in as before.
 * **limiter: `EdgeSettings.edge_token`, set, is 32 or more URL-safe characters, or the settings
   refuse to load.** Caddy sets the edge header from the secret and reads `{…}` in it as a
   placeholder, and a trailing newline makes every proxied request an invalid one; either way the
