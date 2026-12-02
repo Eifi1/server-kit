@@ -31,6 +31,8 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.app_routes",
         "eifi1_server_kit.assistant",
         "eifi1_server_kit.assistant.corpus_build",
+        "eifi1_server_kit.assistant.router",
+        "eifi1_server_kit.assistant.testing",
         "eifi1_server_kit.auth",
         "eifi1_server_kit.auth.bcrypt_hasher",
         "eifi1_server_kit.auth.jwt_signer",

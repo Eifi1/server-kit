@@ -132,6 +132,7 @@ PLUMBING = (
 ASSISTANT = (
     "eifi1_server_kit.assistant",
     "eifi1_server_kit.assistant.corpus_build",
+    "eifi1_server_kit.assistant.router",
 )
 
 
@@ -186,8 +187,9 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.translation_review.router",
         # The health and version routes (0.33), behind the `fastapi` extra.
         "eifi1_server_kit.version.router",
-        # The help assistant's corpus script helpers (0.34).
+        # The help assistant's corpus script helpers and routes (0.34).
         "eifi1_server_kit.assistant.corpus_build",
+        "eifi1_server_kit.assistant.router",
     }
     names = [module["name"] for module in data["modules"]]
     assert len(names) == len(set(names)) and set(names) == public, "a new module joins MODULES in the exporter"
