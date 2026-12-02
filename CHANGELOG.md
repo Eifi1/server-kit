@@ -10,6 +10,15 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Added
+
+* **database.schema: the command that steps a database ahead of the code back down
+  (`downgrade_hint=`).** `describe_drift` and `check_schema` take the app's downgrade command,
+  `{head}` in it this build's head, and end the "ahead" sentence with it ("… Run there: cd backend
+  && uv run alembic downgrade 0048"); without one the advice stays in words, as in 0.33, since a
+  downgrade drops what the newer revisions added. Kurvenschmiede's local text named it before
+  0.33.
+
 ## [0.33.1] (2026-12-01)
 
 ### Fixed
