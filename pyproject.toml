@@ -74,7 +74,7 @@ bcrypt = ["bcrypt>=4.0.0"]
 # `auth.seal.SecretBox` (0.32), the account layer's `SecretSeal` ready-made: the TOTP secret
 # sealed with AES-256-GCM through pyca's cryptography, as keksdose seals it. Imported when it
 # seals or opens; the errors, the AAD and the two-factor routes need nothing. keksdose's floor,
-# no ceiling.
+# no ceiling. `at_rest` (0.34), encryption at rest on a key ring, seals with the same library.
 seal = ["cryptography>=42"]
 
 [project.urls]

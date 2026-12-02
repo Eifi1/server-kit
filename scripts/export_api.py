@@ -174,6 +174,11 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # local PostgreSQL's one-time setup — commands, as the dependency audit.
     ("eifi1_server_kit.dependency_check", None, None),
     ("eifi1_server_kit.database.local_setup", None, None),
+    # Encryption at rest (0.34): the key ring, its setting and the formats onto it (the `seal`
+    # extra); the column types and the rotation (with `sql`). No ui-kit contract describes it.
+    ("eifi1_server_kit.at_rest", None, None),
+    ("eifi1_server_kit.at_rest.sql", None, None),
+    ("eifi1_server_kit.at_rest.rotation", None, None),
 )
 
 Json = dict[str, Any]

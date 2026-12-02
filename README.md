@@ -37,7 +37,7 @@ from the `server-kit-api.json` each release carries ([Developing](#developing)).
   `passkeys` (`webauthn>=2.0`) for `auth.passkeys`' ceremonies (0.29), and `jwt`
   (`pyjwt>=2.10`) for `auth.jwt_signer` and `bcrypt` (`bcrypt>=4.0`) for
   `auth.bcrypt_hasher` only (0.30), and `seal` (`cryptography>=42`) for `auth.seal.SecretBox`
-  only (0.32). No JWT library in the core: the kit builds and checks
+  (0.32) and encryption at rest, `at_rest` (0.34; its columns and rotation with `sql`). No JWT library in the core: the kit builds and checks
   claims, and each app signs with its own or with the `jwt` extra's `JwtSigner`.
 - Typed (`py.typed`, mypy `--strict`), 100 % line and branch coverage.
 
@@ -2334,6 +2334,134 @@ return SyncResponse(
 )
 ```
 
+### `eifi1_server_kit.at_rest`
+
+Encryption at rest (0.34, round C of the kit inventory): a key ring with ids and rotation.
+Kurvenschmiede's `infrastructure/encryption.py`, `domain/models/encrypted.py` and `reencrypt.py`
+are the base (Marcel's decision of 2026-12-01), byte for byte, so its stored values open
+unchanged; kastlan's one derived key (`infrastructure/at_rest.py`) and the seal (`auth.seal`,
+keksdose's `secret_box`) are the formats an app moves onto it from. The ring, its setting and
+the formats need the **`seal` extra** (pyca's `cryptography`, imported when a value is sealed or
+opened); the column types and the rotation the **`sql` extra** too.
+
+**What it protects**: the database's content against somebody who has the database and not the
+application — a dump on a laptop, a backup in a bucket, a restored snapshot. Not a compromised
+application server, which holds the keys. What the database compares (ids, keys, timestamps,
+statuses, the addresses sign-in looks up) stays readable; what a person wrote is ciphertext.
+
+| Area | Names |
+|---|---|
+| The ring (`at_rest`) | `KeyRing(keys, *, name="the key ring", legacy=())`: `(kid, key)` pairs, the first current; `.current`, `.key_ids`, `.legacy`, `.seal(plaintext, context)` (bytes form), `.seal_text(plaintext, context)` (text form), `.open(stored, context)` (either form, then the legacy readers), `.is_current(stored)`, `.keyed_digest(data, purpose, *, label=DEFAULT_DIGEST_LABEL)` (Kurvenschmiede's HMAC for a lookup key), `.shares_keys_with(other)`, `.weak_key_ids()`; its `repr` names the ids only. `parse_key_ring(spec, *, name=…, legacy=())` reads `kid:base64key[,kid:base64key…]` (commas or line breaks); `generate_key()`, `new_key_entry(kid=None, *, today=None)` (`k<YYYYMMDD>:<key>`), `key_id_of(stored)` (from the header, `None` for no envelope), `resolve_ring(source)`; `RingSource` (a ring or a function answering it), `Context`, `Stored`, `LegacyFormat` (the protocol); `KeyRingError` (`ValueError`, names an entry by id or position, never by a character of it), `DecryptionError` (`RuntimeError`: a 500, never a 4xx); `ENVELOPE_VERSION` 1, `TEXT_PREFIX` `"ring:v1:"`, `KEY_BYTES` 32, `KEY_ID_PATTERN` |
+| The setting and the gate (`at_rest`) | `AtRestSettings` (`data_keys: SecretStr \| None`, for the app's settings to inherit: `<APP>_DATA_KEYS`); `key_ring_spec(configured, *, development, deployed)` — the setting, the repository's development ring on a laptop only, `""` on a deployment; `key_ring_problems(configured, *, name, shipped=(), distinct_from=None)` → sentences for `settings.check_startup`: not set, a placeholder, unreadable, **a key the repository ships** (any one of them, by id), a key that is not random, a key that is another secret (`distinct_from={name: value}`: `settings.distinct_secrets_problems` compares whole values, and a ring is several keys, so each is compared); `key_ring_is_shipped(spec, shipped)` — positive evidence of a local database beside its host |
+| The ways onto it (`at_rest.formats`) | `PrefixedAesGcm(prefix, keys, *, base64=True)` — a legacy envelope `prefix ‖ nonce ‖ ciphertext ‖ tag`, the context alone as AAD (kastlan's `enc1:` and `KENC1\0`); `derive_key(material, *, info, salt=None)` — HKDF-SHA256, kastlan's derivation, for reading only; `SecretBoxFormat(box)` — the seal's `enc:v1:` values through the box that sealed them; `RingSeal(ring)` — the ring as the account layer's `SecretSeal` (text form, the seal's errors) |
+| Columns (`at_rest.sql`) | `EncryptedText(context, length=None, *, ring, stored_as="bytes")`, `EncryptedJson(context, *, ring, stored_as="bytes")` (compact, `NaN` refused), `EncryptedBytes(…)`; `stored_as` `"bytes"` (`bytea`) or `"text"`; their base `EncryptedType`; `EncryptedColumnComparisonError` (`TypeError`: every operator but `IS [NOT] NULL`, `== None` and the ORM's column-to-column bookkeeping); `SealedColumn(table, column, context, stored_as="bytes")` (`context` may be a function of the row's primary key), `sealed_columns(metadata)`; `alembic_render_item` (writes `sa.LargeBinary()` / `sa.Text()`) |
+| Rotation (`at_rest.rotation`) | `rotate(transaction, ring, columns, *, batch=BATCH, dry_run=False)` → `Rotation(moved, skipped)` per `table.column` (`total_moved`, `total_skipped`); `key_status(transaction, ring, columns)` → `{table.column: Counter({kid: n})}`, `LEGACY` for values in no envelope of the ring; `stored_key_problems(transaction, ring, columns)` → sentences for the startup gate (keys not on the ring; one value per key opened); `rotation_command(argv=None, *, ring, columns, database, variable, hint="", prog=None, out=None)` — `--new-key [KID]`, `--status`, `--dry-run`, exit 0/1/2; `Transaction` (the app's unit of work: `database.unit_of_work`), `RotationDatabase` (the kit's `Database` is one), `BATCH` 200 |
+
+**The envelope** (Kurvenschmiede's v1). AES-256-GCM, a fresh random 96-bit nonce per value, the
+128-bit tag; two forms of one ciphertext:
+
+```text
+bytes (bytea):  0x01 | len(kid) | kid (ASCII) | nonce (12) | ciphertext ‖ tag (16)
+text:           ring:v1:<kid>:<base64url( nonce (12) | ciphertext ‖ tag (16) )>
+AAD:            0x01 | len(kid) | kid   ‖   the context ("table.column", or a row's own)
+```
+
+A value moved to another column or row, relabelled as being under another key, or flipped by a
+byte fails the tag, loudly: `DecryptionError`, never `None`, never the stored bytes. The key id is
+readable without a key, so a rotation's status counts values per key in SQL and a ring that lost
+a key still names it.
+
+**The crypto, and why not the seal's choices.** All three apps and the seal already agree on
+AES-256-GCM through pyca's `cryptography` (`AESGCM`, OpenSSL underneath) with a random 96-bit
+nonce: kept. What the ring does differently from the seal (0.32, which stays as it is):
+
+* **Random 32-byte keys, never derived from a string.** The seal hashes any operator string into a
+  key (`sha256(label | string)`), so a placeholder "works" and keksdose needed
+  `totp_key_problems` to catch one; kastlan derives its key with HKDF from its TOTP seal root, so
+  losing or rotating that secret loses its files and bank details. A ring key is base64 of 32
+  random bytes or it is refused at parse — the format itself says "a real key", and
+  `key_ring_problems` refuses a shipped or patterned one besides.
+* **Key ids in the value.** The seal tries every key on every open, and cannot say which values
+  are still under an old key; the ring opens with the one key a value names, and the rotation
+  finds what is stale in SQL. A "new" id over the old key is refused (a rotation that rotates
+  nothing).
+* **The id in the associated data**, beside the context: relabelling a value's key fails the tag.
+* **Random nonces bound the use of one key**: NIST's limit for random 96-bit nonces is 2³² values
+  per key, far beyond any app here; the rotation is what resets it.
+
+**The three apps, and the kit's answer to each difference:**
+
+| | Kurvenschmiede | kastlan | keksdose | the kit |
+|---|---|---|---|---|
+| What is sealed | 42 content columns in 13 tables (`bytea`) | 5 columns (`text`: IBANs, signatures) and every uploaded file | the TOTP secret and its pending twin (the seal, 0.32); budgets are end-to-end in the browser, not server-held | any column, either storage; the seal unchanged |
+| Keys | a ring `kid:base64key`, first seals | ONE key, HKDF from `KASTLAN_TOTP_SEAL_KEY` (else the JWT secret) | several operator strings, newest first, hashed with a label | Kurvenschmiede's ring; kastlan's key and the seal's box as legacy readers |
+| A value names its key | yes (header) | no | no (trial decryption) | yes |
+| AAD | header + `table.column` | `table.column` | `users.totp_secret:<id>` per row | header + a context: the column's, or a row's (`SealedColumn(context=…)`) |
+| Envelope | `0x01‖len‖kid‖nonce‖ct‖tag` bytes | `enc1:` base64url text; `KENC1\0` raw on files | `enc:v1:` base64url text | Kurvenschmiede's bytes, and the same as text `ring:v1:<kid>:…` |
+| Rotation | `python -m kurvenschmiede.reencrypt`, paged, compare-and-set | none (a key change locks everything) | prepend a key; no re-seal, so an old key never comes off | `rotate`, `key_status`, `rotation_command` — Kurvenschmiede's, with a composite key and a context per row |
+| A value stored in the clear | refused (sealed by migration 0033) | read as it is; sealed by a start-up pass | read and re-sealed at the next code | refused (a plaintext reader would make a pasted plain value read as genuine): seal in a migration, as 0033 did |
+| SQL on a sealed column | refused with a `TypeError` | "never filter, sort or search" (a comment) | — | refused, `== None` allowed |
+| Startup | parse at boot; refuse a deployment on the dev key | `validate_security` + `check_data_key` (one value opened) | `totp_key_problems` | `key_ring_problems` + `check_startup`; `stored_key_problems` |
+
+```python
+from eifi1_server_kit.at_rest import AtRestSettings, KeyRing, key_ring_problems, key_ring_spec, parse_key_ring
+from eifi1_server_kit.at_rest import sql as at_rest_sql
+from eifi1_server_kit.at_rest.rotation import rotation_command
+from eifi1_server_kit.at_rest.sql import sealed_columns
+from eifi1_server_kit.settings import check_startup, is_deployed
+
+# settings.py
+DEV_DATA_KEYS = "dev:…"  # in the repository, so no secret: a laptop's only
+
+
+class Settings(BaseSettings, DatabaseSettings, AtRestSettings):
+    model_config = SettingsConfigDict(env_prefix="GARDEN_")
+
+
+@lru_cache(maxsize=4)
+def _ring(spec: str) -> KeyRing:
+    return parse_key_ring(spec, name="GARDEN_DATA_KEYS")
+
+
+def active_ring() -> KeyRing:  # read at every value: a test that changes the setting is heard
+    settings = get_settings()
+    deployed = is_deployed(settings.app_base_url)
+    return _ring(key_ring_spec(settings.data_keys, development=DEV_DATA_KEYS, deployed=deployed))
+
+
+# models
+EncryptedText = partial(at_rest_sql.EncryptedText, ring=active_ring)
+
+
+class Note(Base):
+    __tablename__ = "notes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(EncryptedText("notes.title", 160))
+
+
+# main.verify_deployment
+problems = key_ring_problems(
+    settings.data_keys, name="GARDEN_DATA_KEYS", shipped=(DEV_DATA_KEYS,),
+    distinct_from={"GARDEN_JWT_SECRET": settings.jwt_secret},
+)
+check_startup(problems, deployed=is_deployed(settings.app_base_url))
+active_ring()  # a malformed ring refuses to start, not the first request that reads a title
+
+# garden/reencrypt.py — the rotation as a command (or `await rotate(...)` in a jobs route)
+raise SystemExit(rotation_command(
+    ring=active_ring, columns=lambda: sealed_columns(Base.metadata),
+    database=lambda: Database(get_settings(), hide_parameters=True),
+    variable="GARDEN_DATA_KEYS", prog="python -m garden.reencrypt",
+))
+```
+
+**Rotating** is three steps, the middle one the kit's: put a new key FIRST on the ring
+(`python -m garden.reencrypt --new-key`) and keep the old after it, deploy; run the rotation
+(`--status` says what is under which key, `--dry-run` what would move); take the old key off once
+the status counts none under it. The rotation pages by the primary key, each page its own
+transaction, reads only values whose header is not the current key's, and writes back with a
+compare-and-set: a value the app changed meanwhile is kept as written and counted as skipped.
+
 ### `eifi1_server_kit.app_routes`
 
 The routes built once (0.33, keksdose's `infrastructure/app_routes.py`): the largest share of an
@@ -2642,7 +2770,7 @@ never on a path outside their repository (a build must not need anything beside 
 uv add "eifi1-server-kit @ https://github.com/Eifi1/server-kit/releases/download/v0.33.1/eifi1_server_kit-0.33.1-py3-none-any.whl"
 ```
 
-With the image guard, the Resend client, the Paddle client, a router, the sync stamping (`[sync]`, 0.15), a cloud object store (`[gcs]`, `[s3]`, 0.26) the account layer's passkeys and ready tables (`[passkeys]`, `[sql]`, 0.29, with `[fastapi]`) its ready signer and hasher (`[jwt]`, `[bcrypt]`, 0.30) or its two-factor seal (`[seal]`, 0.32), name the extra: `"eifi1-server-kit[billing,fastapi,images,mail] @ https://…/eifi1_server_kit-<version>-py3-none-any.whl"` (kastlan `[billing,fastapi,images,mail,sync]`, keksdose `[billing,fastapi,images]`, Kurvenschmiede `[billing,fastapi,mail]`). uv writes the two halves apart: the dependency with its extras in `[project] dependencies`, the wheel's URL in `[tool.uv.sources]`:
+With the image guard, the Resend client, the Paddle client, a router, the sync stamping (`[sync]`, 0.15), a cloud object store (`[gcs]`, `[s3]`, 0.26) the account layer's passkeys and ready tables (`[passkeys]`, `[sql]`, 0.29, with `[fastapi]`) its ready signer and hasher (`[jwt]`, `[bcrypt]`, 0.30) or its two-factor seal and encryption at rest (`[seal]`, 0.32 and 0.34), name the extra: `"eifi1-server-kit[billing,fastapi,images,mail] @ https://…/eifi1_server_kit-<version>-py3-none-any.whl"` (kastlan `[billing,fastapi,images,mail,sync]`, keksdose `[billing,fastapi,images]`, Kurvenschmiede `[billing,fastapi,mail]`). uv writes the two halves apart: the dependency with its extras in `[project] dependencies`, the wheel's URL in `[tool.uv.sources]`:
 
 ```toml
 [project]
@@ -3221,6 +3349,71 @@ recipe is the account layer's:
 What stays the app's: sealing a column (override it with your own type), a tenant's row
 filter, and the mails a reply or a comment sends (the stores fire the ports' notices; the app's
 `FeedbackAlerts` words and sends them).
+
+## Adopting encryption at rest
+
+`eifi1_server_kit.at_rest` (0.34) is Kurvenschmiede's encryption lifted, so it moves with no data
+migration; kastlan moves with one run of the rotation; keksdose has nothing to move. Per app, what
+it deletes and what it calls instead (the apps are not edited by the kit):
+
+**Kurvenschmiede** — no data migration: the envelope, the associated data, the setting's format
+(`KURVENSCHMIEDE_DATA_KEYS`, unchanged) and the keyed digest (with `label=b"kurvenschmiede/"`) are
+its own, byte for byte.
+
+* `infrastructure/encryption.py` goes: `KeyRing`, `parse_key_ring`, `generate_key`,
+  `keyed_digest`, `seal`, `open_value`, `key_id_of` and both errors are the kit's
+  (`ring.seal(…)`, `ring.open(…)`, `ring.keyed_digest(data, "feedback-attachment",
+  label=b"kurvenschmiede/")`). `active_ring()` stays, five lines over `key_ring_spec` and an
+  `lru_cache`d `parse_key_ring(spec, name="KURVENSCHMIEDE_DATA_KEYS")`.
+* `domain/models/encrypted.py` goes: `EncryptedText = partial(at_rest_sql.EncryptedText,
+  ring=active_ring)`, likewise the JSON and bytes types; every column declaration stays as it is
+  written. `test_every_plaintext_text_column_is_one_somebody_chose` checks against the kit's
+  `EncryptedType`.
+* `reencrypt.py` becomes `rotation_command(...)` (the module's example): `sealed_columns`,
+  `key_id_sql`, `status`, `stale_page`, `write_back`, `reencrypt` and the printing go. The seed's
+  refusal of a deployed database may keep `key_id_sql`'s SQL (the header is unchanged) or ask
+  `key_status`.
+* `Settings.data_keys` is `AtRestSettings`' (a `SecretStr` now); `effective_data_keys` →
+  `key_ring_spec`; `data_keys_are_default` and `verify_deployment`'s block → `key_ring_problems(…,
+  shipped=(DEV_DATA_KEYS, f"suite:{TEST_DATA_KEY}"))` through `check_startup`;
+  `local_run.is_local_database`'s ring half → `key_ring_is_shipped`. Migration 0033 is not touched
+  (its own copy of the envelope still opens what the kit seals).
+* Behaviour that moves: `DecryptionError` is a `RuntimeError` (was `Exception`; an
+  `except DecryptionError` is unchanged); `EncryptedText` takes `str` only (was `str(value)`);
+  `column == None` is answered as `IS NULL` instead of refused; a malformed ring entry is named
+  by its position, never by its first eight characters; a "new" id over an old key is refused.
+
+**kastlan** (paused; evidence only) — one data migration, run once:
+
+1. `KASTLAN_DATA_KEYS` with a fresh key (`--new-key`), its own Secret Manager secret, through
+   `AtRestSettings`. The ring carries the old key as two legacy readers:
+   `root = derive_key(settings.totp_seal_key or settings.jwt_secret, info=b"kastlan data at rest v1")`,
+   `legacy=[PrefixedAesGcm(b"enc1:", [root]), PrefixedAesGcm(b"KENC1\x00", [root], base64=False)]`.
+2. The five columns take the kit's `EncryptedText("bank_accounts.iban", ring=active_ring,
+   stored_as="text")`: no schema change, the columns stay `text`, the `enc1:` values read at once.
+   Every value is sealed now: kastlan's type passed a value that already began with `enc1:`
+   through as it was, so a typed `enc1:…` was stored in the clear and failed to open on the way back.
+   The file adapter seals with `ring.seal(data, "file")` and opens with `ring.open(data, "file")`
+   (a file's overhead becomes `30 + len(kid)` bytes: `plain_file_size` follows).
+3. Run the rotation (`rotation_command`, or `rotate` from the job registry) with a unit of work
+   that sets its RLS bypass; walk the files with `ring.is_current(head)`, `ring.open` and
+   `ring.seal`. `key_status` counts the `(legacy)` values left; at none, the readers come off and
+   the data no longer hangs on `KASTLAN_TOTP_SEAL_KEY` (its "losing that secret now loses the
+   files and bank details").
+4. Deletes: `infrastructure/at_rest.py` (but the file walk), `encrypt_at_rest.encrypt_values` and
+   `check_data_key` → `stored_key_problems` at start (five columns are cheap) and
+   `key_ring_problems(…, distinct_from={"KASTLAN_JWT_SECRET": …, "KASTLAN_TOTP_SEAL_KEY": …})`.
+   A value still in the clear is refused by the rotation: run the old start-up pass first. The
+   Fernet seal on `users.totp_secret` is kastlan's own and stays.
+
+**keksdose** — nothing to move. Its at-rest use is the kit's own box (`auth.seal.SecretBox` under
+`b"keksdose.secret_box.v1"`, the "Kit-Box"), sealing `users.totp_secret` and
+`totp_pending_secret` with a per-row AAD; it seals no content column on the server (budgets are
+end-to-end in the browser). The seal stays as released. If keksdose wants key ids and a re-seal for
+its TOTP key (the box can take a new key but no job re-seals, so the old one never safely comes
+off): `secret_seal=RingSeal(active_ring)` with `legacy=[SecretBoxFormat(box)]`, and one rotation
+over `SealedColumn(users, "totp_secret", context=lambda key: totp_secret_aad(key[0]),
+stored_as="text")` (and its pending twin).
 
 ## Developing
 

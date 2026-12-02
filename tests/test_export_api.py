@@ -127,6 +127,10 @@ PLUMBING = (
     "eifi1_server_kit.database.testing",
     "eifi1_server_kit.dependency_check",
     "eifi1_server_kit.database.local_setup",
+    # Encryption at rest (0.34, round C): Kurvenschmiede's key ring, no ui-kit contract behind it.
+    "eifi1_server_kit.at_rest",
+    "eifi1_server_kit.at_rest.sql",
+    "eifi1_server_kit.at_rest.rotation",
 )
 
 
@@ -181,6 +185,9 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.translation_review.router",
         # The health and version routes (0.33), behind the `fastapi` extra.
         "eifi1_server_kit.version.router",
+        # Encryption at rest's columns and rotation (0.34), behind the `sql` extra.
+        "eifi1_server_kit.at_rest.rotation",
+        "eifi1_server_kit.at_rest.sql",
     }
     names = [module["name"] for module in data["modules"]]
     assert len(names) == len(set(names)) and set(names) == public, "a new module joins MODULES in the exporter"

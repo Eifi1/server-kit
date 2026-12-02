@@ -10,6 +10,24 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Added
+
+* **at_rest (round C of the kit inventory, Marcel's decision of 2026-12-01): encryption at rest,
+  Kurvenschmiede's key ring with ids and rotation.** `KeyRing` / `parse_key_ring` seal with the
+  first key and open with any, AES-256-GCM with the key id and a context (`table.column`, or a
+  row's own) in the associated data, in Kurvenschmiede's bytes envelope or the same as text
+  (`ring:v1:<kid>:…`); its stored values and `KURVENSCHMIEDE_DATA_KEYS` read unchanged.
+  `AtRestSettings`, `key_ring_spec`, `key_ring_problems` (for `check_startup`: a deployment on a
+  shipped, patterned or reused key does not start) and `key_ring_is_shipped`. The ways onto it,
+  `at_rest.formats`: `PrefixedAesGcm` and `derive_key` (kastlan's `enc1:` values and `KENC1`
+  files), `SecretBoxFormat` (the seal's `enc:v1:`), `RingSeal` (the ring as the account layer's
+  `SecretSeal`). With the `sql` extra: `at_rest.sql` — `EncryptedText`, `EncryptedJson`,
+  `EncryptedBytes` on `bytea` or `text`, SQL comparison refused, `sealed_columns`,
+  `alembic_render_item` — and `at_rest.rotation` — `rotate` (paged, compare-and-set, legacy
+  values moved onto the ring in the same run), `key_status`, `stored_key_problems` and
+  `rotation_command` (`--new-key`, `--status`, `--dry-run`). The `seal` extra carries the crypto;
+  `auth.seal` is unchanged.
+
 ## [0.33.1] (2026-12-01)
 
 ### Fixed

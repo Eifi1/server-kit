@@ -40,6 +40,9 @@ submodules:
   crash filing, erasure, attachment URLs), and layer 2: the feedback service behind ports
   each app implements, its routes as ``feedback.router.feedback_router`` (the ``fastapi``
   extra) and the fakes and conformance checks in ``feedback.testing``;
+* :mod:`eifi1_server_kit.at_rest` — encryption at rest (0.34): a key ring with ids, the
+  setting and its startup gate, the formats an app moves onto it from, and with the ``sql``
+  extra the encrypted column types and the rotation job;
 * :mod:`eifi1_server_kit.uploads` — what an uploaded file is, by its bytes;
 * :mod:`eifi1_server_kit.objects` — where the apps' stored files live (0.26): one object store
   port by the app's own keys, the local disk, Cloud Storage without a key (the ``gcs`` extra)
