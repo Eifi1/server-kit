@@ -128,6 +128,11 @@ PLUMBING = (
     "eifi1_server_kit.dependency_check",
     "eifi1_server_kit.database.local_setup",
 )
+#: The help assistant (0.34): lifted from keksdose and kastlan, no ui-kit contract yet.
+ASSISTANT = (
+    "eifi1_server_kit.assistant",
+    "eifi1_server_kit.assistant.corpus_build",
+)
 
 
 def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any]) -> None:
@@ -181,6 +186,8 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.translation_review.router",
         # The health and version routes (0.33), behind the `fastapi` extra.
         "eifi1_server_kit.version.router",
+        # The help assistant's corpus script helpers (0.34).
+        "eifi1_server_kit.assistant.corpus_build",
     }
     names = [module["name"] for module in data["modules"]]
     assert len(names) == len(set(names)) and set(names) == public, "a new module joins MODULES in the exporter"
@@ -188,7 +195,7 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
     # Every module implements a ui-kit contract but the dependency audit, a command (0.21), and
     # the apps' plumbing lifted in 0.33 (round A of the kit inventory), which none describes.
     without = [name for name, contract in contracts.items() if contract is None]
-    assert without == ["eifi1_server_kit.dependency_audit", *PLUMBING]
+    assert without == ["eifi1_server_kit.dependency_audit", *PLUMBING, *ASSISTANT]
     for name in without:
         assert "contract" not in next(module for module in data["modules"] if module["name"] == name)
     assert contracts["eifi1_server_kit.settings"] == {"doc": "docs/settings-harmonization.md", "section": "§6"}

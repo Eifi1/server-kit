@@ -174,6 +174,10 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # local PostgreSQL's one-time setup — commands, as the dependency audit.
     ("eifi1_server_kit.dependency_check", None, None),
     ("eifi1_server_kit.database.local_setup", None, None),
+    # The help assistant (0.34), keksdose's and kastlan's port of it: no ui-kit contract yet, and the
+    # corpus script's helpers.
+    ("eifi1_server_kit.assistant", None, None),
+    ("eifi1_server_kit.assistant.corpus_build", None, None),
 )
 
 Json = dict[str, Any]
