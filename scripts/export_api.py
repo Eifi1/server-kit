@@ -112,6 +112,10 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.teams.sql", "docs/user-admin-harmonization.md", "§11"),
     ("eifi1_server_kit.settings", "docs/settings-harmonization.md", "§6"),
     ("eifi1_server_kit.demo", "docs/landing-demo-harmonization.md", "§6"),
+    # Its layer 2 (0.34, round B): the demo's accounts over the account table (`sql`) and the
+    # start's route (`fastapi`).
+    ("eifi1_server_kit.demo.sql", "docs/landing-demo-harmonization.md", "§5"),
+    ("eifi1_server_kit.demo.router", "docs/landing-demo-harmonization.md", "§5"),
     ("eifi1_server_kit.dev_switch", "docs/top-bar-harmonization.md", "§2.7, §6.1, §6.2, §6.3"),
     # Its two routes (0.33), behind the `fastapi` extra: the gate first, the app's writes behind
     # a `DevSwitcher`.

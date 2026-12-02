@@ -1509,6 +1509,43 @@ included**: layer 1 catches only writes, and the account export is a GET. Mail t
 address is skipped silently (`is_demo_address`). Every app passes `is_demo` to
 `name_incomplete`, or each demo is asked for a last name it doesn't have.
 
+**The demo's accounts and the start's route** (0.34, round B of the kit inventory). keksdose,
+Kurvenschmiede and kastlan each wrote `count_live`, the reap and the mint over the account table
+and the same `POST /auth/demo-session` around `DemoGate`. `DemoAccounts` is the port the start
+runs on (`is_ready`, `count_live`, `reap`, `mint`); `demo.sql` the store, `demo.router` the route:
+
+```python
+from eifi1_server_kit.demo import DemoGate
+from eifi1_server_kit.demo.router import DemoSessionDeps, demo_session_router
+from eifi1_server_kit.demo.sql import SqlDemoAccounts
+
+
+async def demo_accounts(session: RequestSession) -> SqlDemoAccounts[User]:
+    return SqlDemoAccounts(
+        session, User, domain="kurvenschmiede.app", hasher=password_hasher(), role=UserRole.MEMBER,
+        ready=demo_service.is_ready, prepare=demo_service.join_demo_team,
+    )
+
+
+mount(app, demo_session_router(DemoSessionDeps(
+    accounts=demo_accounts, locale=language_of, client_address=caller_address(get_settings, edge_header="x-…-edge"),
+    token_model=TokenResponse[UserResponse], me_model=UserResponse,
+)), prefix="/api/v1")
+app.state.demo_gate = DemoGate(get_settings())
+install_account_layer(app, auth_deps)
+```
+
+| Part | What |
+|---|---|
+| The store (`demo.sql`) | `SqlDemoAccounts(session, users, *, domain, hasher, role, ready, prepare=None, delete=<the row>, extra=None)` over an account model with `is_demo` and `created_at`: `count_live(cutoff=)` (made at or after it); `reap(cutoff=, limit=)` — the oldest first, each in a savepoint of its own (one that cannot go stays and is logged as a count), then a commit when any went, so a refusal later in the start never undoes it (`DemoReaper`'s rule); `mint(created_at=, locale=)` — `demo_address(domain)`, `hasher.hash(demo_password())`, `DEMO_FIRST_NAME` and no last name, `is_demo`, verified, `created_at` and (where the model has it) `last_login_at` at the gate's instant, `extra` the app's own columns, then `prepare(session, user)`. Flushed, never committed. `ready(session)` answers whether the demo data is there; `delete(session, user)` is keksdose's foreign-key plan |
+| The route (`demo.router`) | `DemoSessionDeps(accounts=, locale=, gate=app_demo_gate, service=app_account_service, client_address=<the TCP peer>, token_model=TokenResponse, me_model=UserResponse, started=None, now=utc_now)`, `demo_session_router(deps, *, prefix="/auth")`: `POST /demo-session` (`DEMO_SESSION_PATH`) with `DemoSessionRequest {locale?}` → 201 `token_model` (`refresh_token` null, `expires_at` the account's end): the gate in §5.1's order at `now()`, the mint, `AccountService.start_session(user, expires_at=demo_expires_at(...), ip, device)`, `started(request, user)` (keksdose's analytics event), `me`. `app_demo_gate` reads `app.state.demo_gate`; the default `service` needs `install_account_layer` |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `demo_service.count_live`, `reap`, `mint`'s row; `adapters/api/demo_router.py` | `SqlDemoAccounts(…, ready=demo_service.is_ready, prepare=` its join of the demo team`)`, `demo_session_router`; `converge`, `is_ready` and the demo's addresses stay |
+| keksdose | `demo_session_service.count_live`, `reap_stale`'s loop, `create_demo_session`'s row, `demo_end`; `auth_router.demo_session` | `SqlDemoAccounts(…, ready=preview_service.is_ready, prepare=` its `set_current_user` and `enter_preview`, `delete=` its `_delete_demo_user`)`, `demo_session_router(…, token_model=KeksdoseTokenResponse, started=` its Plausible event`)`; its RLS bypass in the store's dependency; the daily `demo_cleanup` job calls `reap` with `stale_cutoff` |
+| kastlan (after its pause) | `demo_session_service.count_live`, `reap`, `mint`'s row; `auth_router.demo_session` | the same, `prepare=` its demo company's membership, `now=` its clock, on its system session |
+
 ### `eifi1_server_kit.dev_switch`
 
 The dev switch (top-bar contract §2.7, §6.1–§6.3; §6 wins), 0.14: in local development

@@ -48,6 +48,8 @@ def test_every_exported_name_exists() -> None:
         "eifi1_server_kit.database.schema",
         "eifi1_server_kit.database.testing",
         "eifi1_server_kit.demo",
+        "eifi1_server_kit.demo.router",
+        "eifi1_server_kit.demo.sql",
         "eifi1_server_kit.dependency_audit",
         "eifi1_server_kit.dependency_check",
         "eifi1_server_kit.dev_switch",

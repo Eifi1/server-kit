@@ -12,6 +12,15 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Added
 
+* **demo (round B of the kit inventory): the demo's accounts and the start's route.** `demo` is a
+  package now (its names unchanged). `DemoAccounts`, the port the start runs on;
+  `demo.sql.SqlDemoAccounts` over the account table — `count_live`, `reap` (the oldest first, a
+  savepoint each, committed when any went) and `mint` (§5.1's account, then the app's `prepare`),
+  with the app's readiness, its steps for a fresh account and its deletion as hooks;
+  `demo.router.demo_session_router(DemoSessionDeps(...))` — `POST /auth/demo-session`: the gate,
+  the mint, one session on the account layer to the account's end, the app's token model back.
+  keksdose's, Kurvenschmiede's and kastlan's copies as one.
+
 * **notifications (round B of the kit inventory): the switches' table, the settings and the
   one-click unsubscribe routes.** `notifications.switches` (re-exported):
   `NotificationSwitchStore`, the port, and `NotificationSwitches(store, registry)` — `switches`,
