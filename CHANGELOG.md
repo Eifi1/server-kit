@@ -144,6 +144,30 @@ entry in the Conventional Commit; this file is assembled from them at release.
   downgrade drops what the newer revisions added. Kurvenschmiede's local text named it before
   0.33.
 
+### Added
+
+* **assistant (round C of the kit inventory, B9): the help assistant, keksdose's and kastlan's
+  port of it as one package.** The corpus and its search (`HelpCorpus`, `SearchTuning`: keksdose's
+  weights the default, kastlan's word-start, common-token, `qr` and tour rules as options; locales
+  resolved both ways, `?focus=` and an optional `?tour=` link, role-gated links) and the corpus
+  script's helpers (`assistant.corpus_build`: `lookup`, `prose_for`, `corpus_document`'s checks,
+  `corpus_main`'s write and `--check`); the model port (`AssistantModel`, `AssistantAnswer`,
+  `AssistantModelError` with the tokens a failure was billed, `ToolsRanError`) and its corpus-only
+  adapter `CorpusAssistant`; the prompt's per-question half and the reply's reading; named data
+  tools (`ToolSpec`, `Toolkit.granted`, `coerce_arguments`: only declared, coerced arguments, a
+  failed tool a result); the token and cost book (`ModelCall`, `PriceBook` of `ModelPrice` steps:
+  each call at its model on its day — the prices stay the app's); the ports (`AssistantStore`,
+  `AssistantLedger`: the usage ledger every ceiling counts, which a deleted conversation does not
+  give back), `AssistantService` (the install switch, a per-account, a demo and a demo-population
+  ceiling a UTC day, the question stored before the model is asked, any model failure answered from
+  the corpus with its tokens kept), keksdose's wire shapes (`AssistantWire` for an app's narrowed
+  ids and status fields) and the coded refusals (`AssistantError`, in `CONTRACT_ERRORS`).
+  `assistant.router.assistant_router(AssistantDeps(...))`: the five routes as a `DeferredRouter`
+  (the `fastapi` extra). `assistant.gemini.GeminiAssistant`: Gemini on Vertex AI, one JSON request
+  without tools, the function-calling loop with them, one `ModelCall` per request — the new
+  **`gemini` extra** (`google-genai>=1.0`), the model id and region the app's. `assistant.testing`:
+  `InMemoryAssistantStore`, `ScriptedAssistant`.
+
 ## [0.33.1] (2026-12-01)
 
 ### Fixed

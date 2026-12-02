@@ -26,7 +26,7 @@ from the `server-kit-api.json` each release carries ([Developing](#developing)).
 - Distribution `eifi1-server-kit`, import package `eifi1_server_kit`, Python ≥ 3.14.
 - Dependencies: `pydantic>=2.10`, `starlette>=0.40` — both already in every app through
   FastAPI, with no ceilings to fight an app's own pins (keksdose holds FastAPI < 0.137).
-  Twelve optional extras: `images` (`pillow>=11`) for `uploads.ensure_decodable_image` only,
+  Fourteen optional extras: `images` (`pillow>=11`) for `uploads.ensure_decodable_image` only,
   `mail` (`httpx>=0.28`) for `mail.ResendClient` only, `billing` (`httpx>=0.28`) for
   `billing.PaddleClient` only, `fastapi` (`fastapi>=0.115`, `python-multipart>=0.0.18`)
   for the routers, `app_routes` and `database.dependencies` only, `sync` (`sqlalchemy>=2.0`) for `sync.mixin` only, `gcs`
@@ -37,7 +37,9 @@ from the `server-kit-api.json` each release carries ([Developing](#developing)).
   `passkeys` (`webauthn>=2.0`) for `auth.passkeys`' ceremonies (0.29), and `jwt`
   (`pyjwt>=2.10`) for `auth.jwt_signer` and `bcrypt` (`bcrypt>=4.0`) for
   `auth.bcrypt_hasher` only (0.30), and `seal` (`cryptography>=42`) for `auth.seal.SecretBox`
-  (0.32) and encryption at rest, `at_rest` (0.34; its columns and rotation with `sql`). No JWT library in the core: the kit builds and checks
+  (0.32) and encryption at rest, `at_rest` (0.34; its columns and rotation with `sql`), `otel`
+  (`opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http`) for `metrics` only (0.34), and `gemini`
+  (`google-genai>=1.0.0`) for `assistant.gemini` only (0.34). No JWT library in the core: the kit builds and checks
   claims, and each app signs with its own or with the `jwt` extra's `JwtSigner`.
 - Typed (`py.typed`, mypy `--strict`), 100 % line and branch coverage.
 
@@ -3383,6 +3385,129 @@ assert captured.points("http.server.requests", {"http.route": "/api/v1/budgets"}
   log-based.
 * **kastlan** (paused) would add `register_scheduler` for its local APScheduler and `track_job`
   in its job registry.
+
+### `eifi1_server_kit.assistant`
+
+The help assistant (0.34, round C of the kit inventory, B9): keksdose's (live #208, its data half
+#304, the ledger of audit F-18) and kastlan's port of it, as one package. Ask a question, get an
+answer about the APP and the screen that holds it — from a help corpus the app generates from its
+own frontend, through a model behind a port, within daily ceilings, the turns stored in the app's
+tables and their cost in its usage ledger. Layer 1 and layer 2, no FastAPI, no database: the routes
+are `assistant.router` (the **`fastapi` extra**), Gemini is `assistant.gemini` (the **`gemini`
+extra**, `google-genai>=1.0`, nothing else needs it), the fakes `assistant.testing`.
+
+**The app keeps its configuration**: the corpus file and the script's extractors (its nav, its
+settings catalogue, its tours), the system prompts (what the app is, the JSON it answers with), the
+refusal sentences per reason, the model id, its region and its prices, the limits' values, its data
+tools and the gate that grants them, its tables, RLS and company scope, and its own routes beside
+the kit's (keksdose's `PUT /assistant/data-consent`, its admin transcripts).
+
+| Area | Names |
+|---|---|
+| The corpus | `HelpCorpus(document, *, default_locale="en", tuning=None, tour_query=None)`, `.from_file(path or package data)`; `.locale_of` (exact, then by language both ways — `de-CH` finds keksdose's `de`, `de` finds kastlan's `de-CH` — then the default, resolved before the cache), `.topics(locale)` (a missing title or body reads the default locale's), `.topic(id, locale)`, `.ids`, `.index_lines(locale, *, links=True)`, `.search(query, locale, limit=6)`, `.informative_tokens`, `.tokenize`; `Topic` (`link`: `?focus=<anchor>` for a card, `?<tour_query>=<tour_id>` for a tour when set; `roles`); `SearchTuning` (keksdose's weights the default; kastlan's `short_tokens`, `kind_weights`, `infix_min`, `drop_common_tokens`); `fold`; `CORPUS_VERSION` |
+| The corpus script (`assistant.corpus_build`) | `lookup`, `keyword_list(…, sep=",")` (kastlan `sep=None`), `first_prose`, `prose_for` (`PROSE_SUFFIXES`), `require_yield` (an extractor's floor), `corpus_document(topics, *, locales, built_from=None, require_titles=True)` (refuses a duplicate id, a topic without id/kind/route, a missing title), `render_corpus(…, sort_keys=True)`, `corpus_main(build, out, *, script, argv=None, sort_keys=True)` (writes, or `--check` answers 1 when stale) |
+| The model port | `AssistantModel` (`model_name`, `generative`, `answer(*, question, history, locale, toolkit)`), `AssistantAnswer`, `Turn(role, body)`, `AssistantModelError(…, tokens=)`, `ToolsRanError` (the tool calls, headlines and screen of a failure after tools ran), `UNAVAILABLE_MODEL`, `Tokens`; `CorpusAssistant(corpus, *, texts, excerpt=first_chars(400), is_data_question=None, pick_tool=None)` (no model: the best hit sharing a distinctive word; with the app's data rule, the refusal and the screen, or its picked tool's headline), `first_sentences(2)` (kastlan's excerpt), `CORPUS_MODEL` |
+| The prompt | `AssistantPrompts(system, system_with_tools=None, no_data_notes={})` (the app's), `build_prompt(corpus, question, history, locale, *, note, context_topics=5, index_links=True)`, `no_data_note`, `answer_from_reply` (a topic the corpus lacks is dropped, an empty answer is not answered), `coerce_json_object` |
+| Data tools | `ToolSpec[C](name, description, parameters, topic_id, run)`, `Toolkit[C]` (`.granted(specs, access, context, *, isolate=None)`: none when refused, the reason either way; `.run` keeps only the declared, coerced arguments, a failed tool is a result, a name outside the grant is "unknown tool"; `isolate` wraps each run — keksdose's savepoint), `DataAccess(allowed, reason)`, `ToolOutcome` (`as_log()`), `coerce_arguments`, `NO_TOOLS` |
+| Tokens and cost | `ModelCall(kind, provider, model, outcome, duration_s, input_tokens, output_tokens)` (what an adapter reports to the app's metrics), `RecordCall`; `PriceBook(prices, *, fallback=(0, 0) or a callable, today=None)` (`ModelPrice(since, per_mtok_input, per_mtok_output)` steps oldest first; `.per_mtok(model, *, on=None)`, `.cost_usd(input, output, *, model, on=None)`: an ESTIMATE at list prices, each call at its model on its day) |
+| Ports | `AssistantStore` (`threads(user_id, *, limit)`, `thread(id)`, `messages(thread)`, `recent(thread, *, limit)`, `open_thread`, `add_message(thread, NewMessage, *, user_id, at)` — moves `last_message_at` —, `delete_thread`; flushes, never commits), `AssistantLedger` (`record(UsageEntry)`, `questions_since`, `data_questions_since`, `demo_questions_since`), `ExpiringAssistantStore` (`delete_threads_idle_since`); the rows read as `AssistantThreadRecord` / `AssistantMessageRecord`; `ThreadId` (`UUID \| int`), `ROLE_USER` / `ROLE_ASSISTANT` (`USER`, `ASSISTANT`; a row's role is read in any case) |
+| The service | `AssistantService(store, ledger, model, corpus, *, enabled, limits, texts, wire, now)`: `status(user, **extra)`, `remaining` (-1 unbounded), `used_today`, `demo_used_today`, `data_used_today`, `threads`, `thread` (somebody else's is 404), `messages`, `delete_thread`, `ask(user, *, question, locale, thread_id=None, toolkit=NO_TOOLS)` → `AskResult(thread, question, answer)`; `link_for`, `message_out`, `thread_out`, `detail_out`, `ask_out`; `AssistantUser(id, is_demo, roles)`, `AssistantLimits` (`daily` 40, `demo_daily` 5, `demo_total` 200, `allow_demo`, `history_turns` 6, `threads_listed` 50, `subject_chars` 120; 0 is no ceiling); `transcript_for` (the "ask a person" handoff, `HANDOFF_TURNS` 10), `delete_expired_conversations(store, *, keep, now)` |
+| Texts | `AssistantTexts` (keksdose's sentences in en/de/fr/it, picked with `mail.pick`; `refusals` by reason, the app's), `DEFAULT_TEXTS` |
+| Wire shapes | keksdose's, names and fields: `AssistantAsk` (`question` 1–500, `locale` "en"), `AssistantLink(topic_id, title, route, tour_id)`, `AssistantMessageOut` (`role`, `link`, `data_question`, `used_data`, `tools_used`, `answered`), `AssistantThreadRow`, `AssistantThreadDetail` (flat, with `messages`), `AssistantThreadsResponse` (`{threads}`), `AssistantAskResponse` (`{thread, question, answer}`), `AssistantStatus` (`enabled`, `remaining`, `limit`, `ai`), `AssistantWire` (an app's subclasses: one id type, its status fields), `MAX_QUESTION` |
+| Refusals | `AssistantError(code, *, limit=None)`: `assistant_disabled` 404, `assistant_not_found` 404, `assistant_empty_question` 400, `assistant_demo_refused` 403, `assistant_quota` 429 (`limit` on the answer) — answered by `install_contract_error_handlers` |
+| Routes (`assistant.router`) | `AssistantDeps(service=, user=, toolkit=, status_extra=, guards=(), ask_guards=(), thread_id_type=uuid.UUID, wire=)`, `assistant_router(deps, *, prefix="/assistant", tags=("assistant",))` → a `DeferredRouter`: `GET /status` (answers while off), `GET /threads`, `GET /threads/{id}?locale=`, `POST /ask?thread_id=` (201; the switch, then `ask_guards` — the billing gate —, then the app's `toolkit`), `DELETE /threads/{id}` (204) |
+| Gemini (`assistant.gemini`) | `GeminiAssistant(corpus, prompts, *, model, location, project=None, client=None, max_output_tokens=800, timeout_s=30, thinking_budget=0, tool_rounds=2, calls_per_round=3, context_topics=5, index_links=True, record=None, kind="assistant")`: keyless `genai.Client(vertexai=True, …)` built on first use; a turn without tools is one JSON request, a truncated, empty or unreadable reply an `AssistantModelError` with its tokens; with `system_with_tools` and a granted toolkit, the function-calling loop (the last round without tools; a round's turn cut to its answered calls, thought signatures kept); one `ModelCall` per request to `record`; `usage_tokens(response)` (thinking tokens bill as output) |
+| Testing (`assistant.testing`) | `InMemoryAssistantStore(*, int_ids=False, demo_users=())` (both ports; `entries` is the ledger), `ScriptedAssistant(script=[answers or exceptions])` (`calls`: what reached the model) |
+
+```python
+CORPUS = HelpCorpus.from_file(resources.files("keksdose.domain.data").joinpath("help_corpus.json"))
+PRICES = PriceBook(KEKSDOSE_PRICES, fallback=lambda: (settings.ai_cost_usd_per_mtok_input, settings.ai_cost_usd_per_mtok_output))
+
+
+def assistant_model() -> AssistantModel:
+    if settings.assistant_model_provider != "vertex":
+        return CorpusAssistant(CORPUS, texts=TEXTS, is_data_question=is_data_question, pick_tool=pick_tool)
+    return GeminiAssistant(
+        CORPUS, PROMPTS, model=settings.assistant_model_name, location=settings.vertex_location,
+        project=settings.invoice_vertex_project or None, thinking_budget=settings.assistant_thinking_budget,
+        tool_rounds=settings.assistant_tool_rounds, record=lambda call: metrics.record_ai_call(**asdict(call)),
+    )
+
+
+async def assistant_service(session: DbSession) -> AssistantService:
+    store = SqlAssistantStore(session)  # the app's, over its three tables
+    return AssistantService(store, store, assistant_model(), CORPUS, enabled=settings.assistant_enabled,
+                            limits=AssistantLimits(daily=settings.assistant_daily_limit, …), texts=TEXTS, wire=WIRE)
+
+
+mount(app, assistant_router(AssistantDeps(
+    service=assistant_service, user=assistant_user, toolkit=assistant_toolkit,
+    ask_guards=(refuse_lapsed,), status_extra=data_status, wire=WIRE,
+)), prefix="/api/v1")
+install_contract_error_handlers(app)
+```
+
+**Where the two apps differed, and what the kit does.** Both corpora were checked against the
+apps' own code: over ~2,900 queries (every topic's title, a keyword and a phrase of its body, in
+every locale) the kit's search ranks keksdose's 84 topics and kastlan's 102 exactly as each app's
+own does, and `render_corpus` writes both files byte for byte.
+
+| | keksdose | kastlan | The kit |
+|---|---|---|---|
+| Search | substring tokens, no stopword cut | word-start under 5 characters, common tokens dropped, `qr` kept, tours × 0.75 | keksdose's by default, kastlan's as `SearchTuning` |
+| Locales | corpus by language (`de`) | corpus by tag (`de-CH`) | either, both ways |
+| Links | `?focus=` on settings cards; a tour's `tour_id` beside its route | `?focus=` on any card, `?tour=` in the href, role-gated topics | `?focus=` on any anchor (the same for keksdose's), `tour_query="tour"` for kastlan, `roles` honoured in `link_for` |
+| Index line | `id \| title \| link` | `id \| title` | `index_links=True`, kastlan may pass `False` |
+| Wire | `route`/`tour_id`, `USER`, `{threads}`, flat detail, UUIDs | `href`/`tour`, `user`, a bare list, `{thread, messages}`, ints | keksdose's; ids `UUID \| int`; kastlan's client moves with the ui-kit chat part |
+| Status | `enabled`, `remaining` (-1), `limit`, `data_*` | `enabled`, `ai`, nullable counters | keksdose's plus `ai`; `data_*` through `status_extra` |
+| Counting | the usage ledger (a deleted thread gives nothing back) | its stored questions | the ledger port; kastlan may answer it from its messages, keeping its hole |
+| A 0 ceiling | none | blocks everything | none (keksdose) |
+| The reply's `answered` | true when omitted | false when omitted | true when omitted, false for an empty answer |
+| Model failure | any exception → the search, tokens kept | only its provider error; a bug is a 500 | any exception, logged by class only |
+| An empty answer | stored empty | `NO_ANSWER` | `texts.no_match`, not answered |
+| System prompt | first content (no tools), `system_instruction` (tools) | `system_instruction` | `system_instruction` on both paths |
+| Commit | flushes | the service commits | flushes; the app's session commits |
+| Retention | none | 90 days, daily | `delete_expired_conversations`, opt-in |
+
+**Per app** (Marcel 2026-12-01: kastlan follows keksdose's, so a second app needs it):
+
+* **keksdose** deletes `domain/services/help_corpus_service.py` (one `HelpCorpus.from_file` on its
+  package data), from `scripts/build_help_corpus.py` the helpers (`read` stays; `lookup`,
+  `keyword_list`, `first_prose`, `prose_for`, the yields as `require_yield`, `main` as
+  `corpus_main(build, OUT_PATH, script=…)`; its extractors, `REPORT_TABS`, `EXTRA_PAGES`,
+  `PAGE_NAMESPACES`, `PAGE_PROSE_KEYS` and the gated groups and tours stay), from
+  `adapters/external/assistant_provider.py` everything but its prompts, its
+  `NO_DATA_REASONS` (as `no_data_notes`), its refusal sentences (as `AssistantTexts.refusals`)
+  and the fake's rules (`is_data_question`, `_TOOL_ROUTES` as `pick_tool`) — `AssistantAnswer`,
+  `ToolsRanError`, the protocol, `build_prompt`, `_best_relevant`, `FakeAssistantProvider`,
+  `VertexAssistantProvider` and its loop helpers, `_from_model_json`, the override pair (a test
+  passes `ScriptedAssistant` through the service dependency) —, from `assistant_service.py`
+  everything but its admin reads (`admin_recent_threads`, `thread_count`, `unanswered_count`,
+  `admin_unanswered`) and `data_access_for` (its gate, which calls `service.data_used_today`),
+  from `assistant_tools.py` the mechanism (`DataAccess`, `ToolSpec`, `ToolOutcome`,
+  `coerce_arguments`, `run_tool`, `ToolKit`, `NO_TOOLS`, `toolkit_for`, `declarations`; the six
+  tools, `ToolContext`, the reasons, `access_for` and `opt_in_refused` stay, and `toolkit_for`
+  becomes `Toolkit.granted(TOOL_SPECS, access, ctx, isolate=lambda c: c.session.begin_nested())`),
+  from `infrastructure/metrics.py` `ModelPrice`, `price_per_mtok` and `ai_cost_usd`'s arithmetic
+  (`PRICE_BOOK`'s prices stay, as a `PriceBook`), and from `assistant_router.py` the five routes
+  (`/data-consent` stays). Its `assistant_threads`/`messages`/`usage` tables stay; it writes
+  `SqlAssistantStore` over them (both ports). It subclasses the five wire models to keep
+  `string` ids in its generated client, and `AssistantStatus` for its `data_*` fields. Changes it
+  sees: the no-tools request sends the system prompt as `system_instruction`; an empty answer is
+  stored as "I can't find anything" rather than empty; the refusals gain a `code`; `remaining`
+  stays -1 for no ceiling; the thread detail's `locale` is held to 10 characters.
+* **kastlan** (paused) deletes `help_corpus_service.py` (`HelpCorpus(…, default_locale="de-CH",
+  tour_query="tour", tuning=SearchTuning(short_tokens={"qr"}, kind_weights={"tour": 0.75},
+  infix_min=5, drop_common_tokens=True))`), `assistant_provider.py` (its `SYSTEM_PROMPT` as
+  `AssistantPrompts(system=…)`, `NO_ANSWER` as `AssistantTexts(no_match=…)`,
+  `CorpusAssistant(…, excerpt=first_sentences(2))` and `GeminiAssistant(…,
+  location=settings.assistant_location, index_links=False)`), `assistant_service.py` (its retention
+  job calls `delete_expired_conversations`), `assistant_router.py` (`thread_id_type=int`,
+  `user=` its `require_staff` as an `AssistantUser` with its roles, its billing gate in
+  `ask_guards`), and the helpers of `scripts/build_help_corpus.py` (`render_corpus(…,
+  sort_keys=False)` keeps its file as it is). Its store implements both ports — best with a usage
+  ledger table, else counting its question rows. Its frontend moves to keksdose's wire (or to the
+  ui-kit chat part).
 
 ## Installing it in an app
 

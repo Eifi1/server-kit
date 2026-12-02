@@ -95,6 +95,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from eifi1_server_kit.assistant.errors import AssistantError
 from eifi1_server_kit.auth.errors import AuthError
 from eifi1_server_kit.billing.errors import BillingError, PlanLimitError
 from eifi1_server_kit.demo import DemoError
@@ -168,6 +169,7 @@ CONTRACT_ERRORS: tuple[type[Exception], ...] = (
     LegalChangeError,
     ThrottledError,
     TeamError,
+    AssistantError,
 )
 
 
