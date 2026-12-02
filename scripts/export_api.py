@@ -204,6 +204,11 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # OpenTelemetry metrics pushed over OTLP (0.34, round C): keksdose's generic instruments and
     # the hooks for an app's own, behind the `otel` extra.
     ("eifi1_server_kit.metrics", None, None),
+    # Encryption at rest (0.34): the key ring, its setting and the formats onto it (the `seal`
+    # extra); the column types and the rotation (with `sql`). No ui-kit contract describes it.
+    ("eifi1_server_kit.at_rest", None, None),
+    ("eifi1_server_kit.at_rest.sql", None, None),
+    ("eifi1_server_kit.at_rest.rotation", None, None),
 )
 
 Json = dict[str, Any]
