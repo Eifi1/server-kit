@@ -99,6 +99,7 @@ except ImportError as exc:
         "eifi1_server_kit.feedback.sql needs SQLAlchemy: install the kit with its sql extra, eifi1-server-kit[sql]."
     ) from exc
 
+from eifi1_server_kit.auth.accounts import full_name
 from eifi1_server_kit.auth.sql import UtcDateTime, _assign, _horizon, _new, _PointsAtAccounts, _rowcount
 from eifi1_server_kit.clock import utc_now
 from eifi1_server_kit.feedback.attachments import DEFAULT_ATTACHMENT_URL_POLICY, AttachmentUrlPolicy
@@ -133,6 +134,7 @@ __all__ = [
     "SqlFeedbackVoteStore",
     "SqlPeopleLookup",
     "UploadPrune",
+    "first_admin_actor",
 ]
 
 #: The report table every entry's, comment's and vote's foreign key points at unless a
@@ -1024,3 +1026,26 @@ class SqlAttachmentStorage[UploadT: FeedbackAttachmentColumns]:
         keys = {key for _, key in gone}
         held = set(await self._session.scalars(select(model.key).where(model.key.in_(list(keys)))))
         return UploadPrune(uploads=deleted, keys=tuple(sorted(keys - held)))
+
+
+async def first_admin_actor(session: AsyncSession, accounts: type[Any], *, role: str) -> FeedbackActor | None:
+    """The account a command acts as when nobody signs in — the feedback loop's
+    :attr:`~eifi1_server_kit.feedback.loop.FeedbackLoopDeps.acting_admin` (Kurvenschmiede's
+    ``_first_admin``): the active account holding ``role`` with the lowest id, the one a fresh
+    instance's first sign-up made, so two passes on one machine act as the same person. As a
+    :class:`~eifi1_server_kit.feedback.FeedbackActor`, an admin, named in its own language;
+    ``None`` when there is no such account. ``accounts`` is the app's account model
+    (:class:`~eifi1_server_kit.auth.sql.AccountColumns`); ``role`` its admin role as the column
+    stores it (``"ADMIN"``, or the app's enum member)."""
+    query = select(accounts).where(accounts.role == role, accounts.is_active.is_(True)).order_by(accounts.id)
+    user = (await session.scalars(query.limit(1))).first()
+    if user is None:
+        return None
+    return FeedbackActor(
+        id=user.id,
+        email=user.email,
+        display_name=full_name(user.first_name, user.last_name, user.locale) or None,
+        is_admin=True,
+        is_demo=bool(getattr(user, "is_demo", False)),
+        role=_value(user.role),
+    )

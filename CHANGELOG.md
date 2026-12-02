@@ -37,6 +37,86 @@ entry in the Conventional Commit; this file is assembled from them at release.
   it cannot read falls back to the first patched version, and an unreadable lockfile stays unfixed
   as before. Inherited from keksdose's `check-dependencies.py`; found by keksdose's adoption.
 
+### Added
+
+* **demo (round B of the kit inventory): the demo's accounts and the start's route.** `demo` is a
+  package now (its names unchanged). `DemoAccounts`, the port the start runs on;
+  `demo.sql.SqlDemoAccounts` over the account table — `count_live`, `reap` (the oldest first, a
+  savepoint each, committed when any went) and `mint` (§5.1's account, then the app's `prepare`),
+  with the app's readiness, its steps for a fresh account and its deletion as hooks;
+  `demo.router.demo_session_router(DemoSessionDeps(...))` — `POST /auth/demo-session`: the gate,
+  the mint, one session on the account layer to the account's end, the app's token model back.
+  keksdose's, Kurvenschmiede's and kastlan's copies as one.
+
+* **notifications (round B of the kit inventory): the switches' table, the settings and the
+  one-click unsubscribe routes.** `notifications.switches` (re-exported):
+  `NotificationSwitchStore`, the port, and `NotificationSwitches(store, registry)` — `switches`,
+  `update`, `stop_emails`, `unsubscribe` → `Unsubscribed {stopped}`. `notifications.sql`:
+  `NotificationSwitchColumns` (the type's column named by `__type_column__`, so kastlan's
+  `type_id` fits), `InAppSwitchColumn`, `PushSwitchColumn` — Kurvenschmiede's and kastlan's tables
+  to the column — and `SqlNotificationSwitchStore` (a type with every switch unset loses its row;
+  `stored_for` for a fan-out). `notifications.settings_router.notification_settings_router`:
+  `GET`/`PATCH /notifications/settings` (with the app's knobs through `NotificationKnobStore`) and
+  `POST /notifications/unsubscribe/{token}` and `…/all` behind a per-caller window
+  (`UNSUBSCRIBE_LIMIT`). `notifications.testing`: `InMemoryNotificationSwitchStore` and
+  `check_notification_switch_store`. The four routes keksdose, Kurvenschmiede and kastlan each
+  wrote.
+
+* **legal (round B of the kit inventory): the record of who was mailed, the admin's send and the
+  daily send.** `legal` is a package now (its 0.22 names unchanged). `legal.service`:
+  `LegalChanges(changes, *, mailer, app_name, app_base_url, today, …)` — `announcements()`,
+  `standing(store)` (the admin's card: each change not yet in effect, `send_state`, its progress),
+  `send(store, key)` (one batch; `LegalChangeSendResult` with why it `stopped`) and
+  `send_due(store)` (the daily job's: one batch of every change open today) — over the port
+  `LegalChangeMailStore`; `LegalChangeError` (`legal_change_unknown` 404, `legal_change_sending`
+  409), answered by `install_contract_error_handlers`. `legal.sql`: `LegalChangeMailColumns`
+  (Kurvenschmiede's `legal_change_mails` to the column) and `SqlLegalChangeMails` (recipients,
+  the record committed as it goes, the progress in one statement). `legal.router`:
+  `legal_router` (`GET /legal/changes`) and `legal_admin_router` (`GET /admin/legal-changes`,
+  `POST /admin/legal-changes/send`). `legal.testing`: the fake and the contract suite. The table,
+  the service and the routes keksdose, Kurvenschmiede and kastlan each wrote.
+
+* **feedback (round B of the kit inventory): the feedback loop as a command.** `feedback.loop`:
+  `FeedbackLoopDeps` (the app's session, its `FeedbackService` without alerts, whom it acts as,
+  its attachment storage, its mail guard) and `run_feedback_loop(deps)` — the queue
+  (`QUEUE_STATUSES`, the app's own with `queue=`), `--all`, `--show` with `--save-attachments`,
+  `--resolve` (a reply as the first admin through `FeedbackService.reply`, IN_EVALUATION by
+  default, `--page` correcting where it is about) and `--file` (through `FeedbackService.create`,
+  `"ua": "feedback-loop"`), committed once; `mail_reaches_nobody` refuses `--resolve` while the
+  mail goes to the console against a database that is not this machine's; never an address on the
+  screen. `feedback.sql.first_admin_actor(session, accounts, *, role)`: the active admin with the
+  lowest id as a `FeedbackActor`. Kurvenschmiede's `feedback_loop.py`, in place of keksdose's
+  `feedback-live-*.sh` SQL and kastlan's `feedback-db.sh`. No FastAPI; no SQLAlchemy but the app's.
+
+* **jobs (round B of the kit inventory): the job registry and its one route.** `jobs` is a package
+  now (its 0.8 names unchanged). `Job(name, run, description, schedule)`, `JobRegistry` (a
+  mapping in its order; `run(name)` → `JobOutcome {job, done, complete}`, shielded from a caller
+  that goes away; `run_logged(name)` never raises), `JobResult(done, complete)` for a batch that
+  left work, and `JobError` — `job_unknown` 404, `job_running` 409 for a second run beside a first
+  in one process — answered by `install_contract_error_handlers`. `jobs.router.jobs_router(registry,
+  *, guards, prefix="/ops")`: `POST /ops/jobs/{name}`, refusing to be built without a guard —
+  kastlan's `ops_router.py` and keksdose's admin "run now" as one, in place of Kurvenschmiede's
+  route per job.
+
+* **mail (round B of the kit inventory): the transport from the app's settings.** `MailSettings`
+  (`email_backend`, `resend_api_key` as a `SecretStr`, `email_from`, `email_reply_to`) for the
+  app's settings to inherit, `MailConfig` for its own, and `SettingsMailer(settings, *,
+  show_content, refuse_console, skip_demo, demo_domain, log, console_level, client)`: `resend`
+  only when named (`mail_backend`), `ResendClient` with `reply_to_address(settings)`, an
+  `UnsentMailer` that fails every mail by its kind when the key or the sender is missing, the
+  console showing the content only where asked, refused where a deployment must send
+  (`backend_name` then `CONSOLE_REFUSED`), and a demo address skipped as sent — Kurvenschmiede's
+  `mailer()`, keksdose's `send_email`, kastlan's `account_mailer` and Staunlabor's `mailer_for`
+  as one.
+
+* **tours (round B of the kit inventory): the table and its store, the `sql` extra.**
+  `tours.sql.TourCompletionColumns` is Kurvenschmiede's and kastlan's `tour_completions` to the
+  column (`user_id` CASCADE, `tour_id` `VARCHAR(64)`, `completed_at` `timestamptz` NULL, primary key
+  `(user_id, tour_id)` in that order), so either swaps its model with no migration;
+  `SqlTourProgressStore(session, model)` is the upsert both wrote (one `INSERT … ON CONFLICT DO
+  UPDATE`, one `DELETE`; flushes, never commits). `tours.testing.check_tour_progress_store` holds
+  any store to the port.
+
 ## [0.33.0] (2026-12-01)
 
 ### Fixed

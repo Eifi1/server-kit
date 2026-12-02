@@ -21,6 +21,11 @@ cited per rule.
   :class:`InboxStore` port;
 * :mod:`~eifi1_server_kit.notifications.queue` — (0.16, layer 2, opt-in) the queue that
   holds a push through quiet hours and bundles mails, and the tick;
+* :mod:`~eifi1_server_kit.notifications.switches` — (0.34, layer 2) the stored switches' port
+  :class:`NotificationSwitchStore` and :class:`NotificationSwitches`, the settings' and the
+  one-click unsubscribe's flows over it (round B of the kit inventory); the table is
+  ``eifi1_server_kit.notifications.sql``, the four routes
+  ``eifi1_server_kit.notifications.settings_router``, neither re-exported;
 * :mod:`~eifi1_server_kit.notifications.errors` — the coded refusals.
 
 Round 0.46 (server-kit 0.16, ``docs/notifications-harmonization.md`` §10): a switch per
@@ -134,6 +139,12 @@ from eifi1_server_kit.notifications.retry import (
     mail_due,
     mail_event,
 )
+from eifi1_server_kit.notifications.switches import (
+    NotificationSwitches,
+    NotificationSwitchStore,
+    Unsubscribed,
+    UnsubscribeSecret,
+)
 from eifi1_server_kit.notifications.timing import (
     DEFAULT_ZONE,
     DIGEST_CADENCES,
@@ -201,6 +212,8 @@ __all__ = [
     "NotificationQueue",
     "NotificationSettingsResponse",
     "NotificationSettingsUpdate",
+    "NotificationSwitchStore",
+    "NotificationSwitches",
     "NotificationType",
     "NotificationTypeError",
     "NotificationTypes",
@@ -226,7 +239,9 @@ __all__ = [
     "TypeSwitches",
     "TypeSwitchesPatch",
     "UnsubscribeClaim",
+    "UnsubscribeSecret",
     "UnsubscribeTokenError",
+    "Unsubscribed",
     "apply_muted_types",
     "apply_switches_patch",
     "device_receives",

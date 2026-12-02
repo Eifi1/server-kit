@@ -1,4 +1,5 @@
-"""The ``sql`` extra's feedback and translation review stores on a real PostgreSQL, opt-in.
+"""The ``sql`` extra's feedback and translation review stores, and round B's (0.34: tour progress,
+the legal-change record, the notification switches, the demo's accounts), on a real PostgreSQL, opt-in.
 
 The kit's own runs use SQLite in memory, which takes the same statements but not the same
 types: JSONB, ``timestamptz``, ``ON CONFLICT`` and ``LIKE … ESCAPE`` are PostgreSQL's in every
@@ -24,7 +25,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
-from tests.sql_tables import run_feedback_suites, run_translation_review_suite
+from tests.sql_tables import run_feedback_suites, run_round_b_suites, run_translation_review_suite
 
 
 @pytest.fixture
@@ -46,3 +47,11 @@ async def test_the_translation_review_suite_passes_on_postgresql_on_both_schemas
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:
         await run_translation_review_suite(session)
         await run_translation_review_suite(session, renamed=True)
+
+
+async def test_round_b_s_stores_pass_on_postgresql_on_both_schemas(engine: AsyncEngine) -> None:
+    """Tour progress's upsert, the legal record's ``ON CONFLICT DO NOTHING`` and its ``FILTER``
+    count, the switches and the demo's ``timestamptz`` cutoff, on the database the apps run (0.34)."""
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        await run_round_b_suites(session)
+        await run_round_b_suites(session, renamed=True)

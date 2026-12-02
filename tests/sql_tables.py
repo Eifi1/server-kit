@@ -10,6 +10,7 @@ and carries table arguments and a column of its own.
 from __future__ import annotations
 
 import secrets
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from eifi1_server_kit.auth.ports import NewAccount
 from eifi1_server_kit.auth.sql import AccountColumns, DemoAccountColumn, SqlUserStore
+from eifi1_server_kit.demo.sql import SqlDemoAccounts
 from eifi1_server_kit.feedback import (
     SHA12_KEY_PATTERN,
     AttachmentUrlPolicy,
@@ -48,7 +50,18 @@ from eifi1_server_kit.feedback.testing import (
     check_storage,
     check_vote_store,
 )
+from eifi1_server_kit.legal.sql import LegalChangeMailColumns, SqlLegalChangeMails
+from eifi1_server_kit.legal.testing import check_legal_change_mail_store
+from eifi1_server_kit.notifications.sql import (
+    InAppSwitchColumn,
+    NotificationSwitchColumns,
+    PushSwitchColumn,
+    SqlNotificationSwitchStore,
+)
+from eifi1_server_kit.notifications.testing import check_notification_switch_store
 from eifi1_server_kit.objects import LocalObjectStore
+from eifi1_server_kit.tours.sql import SqlTourProgressStore, TourCompletionColumns
+from eifi1_server_kit.tours.testing import check_tour_progress_store
 from eifi1_server_kit.translation_review.ports import ReviewerName
 from eifi1_server_kit.translation_review.sql import SqlTranslationReviewStore, TranslationReviewColumns
 from eifi1_server_kit.translation_review.testing import check_store
@@ -134,6 +147,36 @@ class ReportUpload(_Renamed, FeedbackAttachmentColumns, OtherBase):
 
 class Verdict(_Renamed, TranslationReviewColumns, OtherBase):
     __tablename__ = "verdicts"
+
+
+# ── Round B's tables (0.34): tour progress, the legal-change record, the switches ──────────
+
+
+class TourCompletion(TourCompletionColumns, Base):
+    __tablename__ = "tour_completions"
+
+
+class LegalChangeMail(LegalChangeMailColumns, Base):
+    __tablename__ = "legal_change_mails"
+
+
+class NotificationPreference(NotificationSwitchColumns, InAppSwitchColumn, PushSwitchColumn, Base):
+    __tablename__ = "notification_preferences"
+
+
+class Walkthrough(_Renamed, TourCompletionColumns, OtherBase):
+    __tablename__ = "walkthroughs"
+
+
+class NoticeSent(_Renamed, LegalChangeMailColumns, OtherBase):
+    __tablename__ = "notices_sent"
+
+
+class TypeSetting(_Renamed, NotificationSwitchColumns, InAppSwitchColumn, OtherBase):
+    """kastlan's shape: in the app and by e-mail, the type's column ``type_id``."""
+
+    __tablename__ = "type_settings"
+    __type_column__ = "type_id"
 
 
 # ── People and reports ──────────────────────────────────────────────────────
@@ -280,3 +323,66 @@ async def run_translation_review_suite(session: AsyncSession, *, renamed: bool =
     reviewer = await person(session, accounts, email, first="Rita", last="Reviewer")
     store = SqlTranslationReviewStore(session, model, accounts=accounts)
     await check_store(store, reviewer_id=reviewer.id, name=ReviewerName("Rita", "Reviewer"), locale="de-CH")
+
+
+async def run_round_b_suites(session: AsyncSession, *, renamed: bool = False) -> None:
+    """Round B's contract suites (0.34) over the SQL stores of one schema: tour progress, the
+    legal-change record (the recipients read past a deactivated account and, where the schema has
+    the column, a demo), the notification switches, and the demo's accounts counted, reaped and
+    minted on the account table. Each asserts only on what it adds, so this runs twice on one
+    database."""
+    accounts: type[AccountColumns] = Account if renamed else User
+    tag = secrets.token_hex(4)
+    one = await person(session, accounts, f"one-{tag}@example.org")
+    two = await person(session, accounts, f"two-{tag}@example.org", first="Grace", last="Hopper")
+    gone = await person(session, accounts, f"gone-{tag}@example.org")
+    gone.is_active = False
+    not_owed = [gone.id]
+    if not renamed:
+        demo = await person(session, User, f"demo-{tag}@example.org")
+        demo.is_demo = True
+        not_owed.append(demo.id)
+    await session.flush()
+
+    tours = SqlTourProgressStore(session, Walkthrough if renamed else TourCompletion)
+    await check_tour_progress_store(tours, user_id=one.id, other_user_id=two.id)
+    legal = SqlLegalChangeMails(session, NoticeSent if renamed else LegalChangeMail, accounts=accounts)
+    await check_legal_change_mail_store(legal, owed=[one.id, two.id], not_owed=not_owed)
+    switches = SqlNotificationSwitchStore(
+        session, TypeSetting if renamed else NotificationPreference, accounts=accounts
+    )
+    await check_notification_switch_store(
+        switches,
+        user_id=one.id,
+        other_user_id=two.id,
+        missing_user_id=2_000_000_000,
+        channels=("app", "email") if renamed else ("app", "push", "email"),
+    )
+    if not renamed:
+        await _run_demo_accounts(session)
+
+
+async def _run_demo_accounts(session: AsyncSession) -> None:
+    """Count, reap and mint on ``timestamptz``: the cutoff splits stale from live at one instant."""
+    now = datetime.now(UTC)
+    stale = await person(session, User, f"stale-{secrets.token_hex(4)}@example.org")
+    stale.is_demo, stale.created_at = True, now - timedelta(hours=30)
+    await session.flush()
+
+    async def ready(_session: AsyncSession) -> bool:
+        return True
+
+    demos = SqlDemoAccounts(session, User, domain="example.org", hasher=_Hasher(), role="MEMBER", ready=ready)
+    cutoff = now - timedelta(hours=24)
+    fresh = await demos.mint(created_at=now, locale="en")
+    assert await demos.count_live(cutoff=cutoff) >= 1
+    assert await demos.reap(cutoff=cutoff, limit=20) >= 1
+    assert await session.get(User, stale.id) is None and await session.get(User, fresh.id) is not None
+
+
+class _Hasher:
+    def hash(self, password: str) -> str:
+        return f"hashed:{len(password)}"
+
+    def verify(self, password: str, password_hash: str) -> bool:
+        return False

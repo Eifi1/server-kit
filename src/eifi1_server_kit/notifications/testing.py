@@ -9,13 +9,17 @@ In the wheel and NOT re-exported from :mod:`eifi1_server_kit.notifications`: imp
   (``enqueue`` writes into :attr:`InMemoryNotificationQueue.pending` until
   :meth:`~InMemoryNotificationQueue.commit`, so a test shows that a rollback queues nothing);
 * :class:`RecordingFlushPort` — a :class:`~.queue.FlushPort` that records each send and
-  answers what the test set.
+  answers what the test set;
+* :class:`InMemoryNotificationSwitchStore` (0.34) — a
+  :class:`~.switches.NotificationSwitchStore`, and :func:`check_notification_switch_store`, the
+  port's contract suite for any store (the fake, the kit's
+  :class:`~eifi1_server_kit.notifications.sql.SqlNotificationSwitchStore`, an app's own).
 """
 
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
@@ -23,8 +27,17 @@ from uuid import UUID
 from eifi1_server_kit.notifications.inbox import InboxItem, NewInboxItem
 from eifi1_server_kit.notifications.push import PushPayload
 from eifi1_server_kit.notifications.queue import NewQueueItem, QueueChannel, QueueItem
+from eifi1_server_kit.notifications.resource import StoredSwitches
+from eifi1_server_kit.notifications.switches import NotificationSwitchStore
 
-__all__ = ["InMemoryInboxStore", "InMemoryNotificationQueue", "RecordingFlushPort", "StoredInboxItem"]
+__all__ = [
+    "InMemoryInboxStore",
+    "InMemoryNotificationQueue",
+    "InMemoryNotificationSwitchStore",
+    "RecordingFlushPort",
+    "StoredInboxItem",
+    "check_notification_switch_store",
+]
 
 
 @dataclass(slots=True)
@@ -237,3 +250,94 @@ class RecordingFlushPort:
     async def send_mail(self, user_id: int, type_id: str, items: Sequence[QueueItem], idempotency_key: str) -> bool:
         self.mails.append((user_id, type_id, list(items), idempotency_key))
         return self.sends_ok
+
+
+class InMemoryNotificationSwitchStore:
+    """The switches in memory: ``rows[user_id][type_id]`` a
+    :class:`~eifi1_server_kit.notifications.StoredSwitches`, ``accounts`` the ids that exist (by
+    default every id with rows, and any id when ``accounts`` is ``None`` and there are none),
+    ``writes`` each write's ``(user_id, changed)``, so a test sees a refusal wrote nothing (0.34)."""
+
+    def __init__(
+        self,
+        rows: Mapping[int, Mapping[str, StoredSwitches]] | None = None,
+        *,
+        accounts: Collection[int] | None = None,
+    ) -> None:
+        self.rows: dict[int, dict[str, StoredSwitches]] = {
+            user_id: dict(switches) for user_id, switches in (rows or {}).items()
+        }
+        self.accounts = None if accounts is None else set(accounts)
+        self.writes: list[tuple[int, dict[str, StoredSwitches]]] = []
+
+    async def stored(self, user_id: int) -> Mapping[str, StoredSwitches]:
+        return dict(self.rows.get(user_id, {}))
+
+    async def write(self, user_id: int, changed: Mapping[str, StoredSwitches]) -> None:
+        self.writes.append((user_id, dict(changed)))
+        mine = self.rows.setdefault(user_id, {})
+        for type_id, switches in changed.items():
+            if switches == StoredSwitches():
+                mine.pop(type_id, None)
+            else:
+                mine[type_id] = switches
+
+    async def account_exists(self, user_id: int) -> bool:
+        return True if self.accounts is None else user_id in self.accounts
+
+
+def _check(condition: bool, promise: str) -> None:
+    if not condition:
+        raise AssertionError(f"NotificationSwitchStore: {promise}")
+
+
+async def check_notification_switch_store(
+    store: NotificationSwitchStore,
+    *,
+    user_id: int,
+    other_user_id: int,
+    missing_user_id: int,
+    channels: Collection[str] = ("app", "push", "email"),
+) -> None:
+    """Does the app's switch store keep the port's promises? Raises :class:`AssertionError`
+    naming the first that fails (0.34).
+
+    ``user_id`` and ``other_user_id`` are two different existing accounts with no switches yet,
+    ``missing_user_id`` an id no account has; ``channels`` the switches the store holds (Kurvenschmiede's
+    ``("email",)``, kastlan's ``("app", "email")``). The check writes, overwrites and unsets
+    switches of both accounts, and leaves each with one row."""
+    if user_id == other_user_id:
+        raise ValueError("check_notification_switch_store needs two different accounts")
+    if "email" not in channels:
+        raise ValueError("every switch store holds the e-mail switch")
+
+    def switches(**values: bool | None) -> StoredSwitches:
+        return StoredSwitches(**{channel: value for channel, value in values.items() if channel in channels})
+
+    _check(dict(await store.stored(user_id)) == {}, "stored: an account that set nothing answers {}")
+    _check(await store.account_exists(user_id), "account_exists: an account that is there")
+    _check(not await store.account_exists(missing_user_id), "account_exists: an id no account has")
+
+    await store.write(
+        user_id, {"one_type": switches(app=True, push=False, email=False), "two_type": switches(email=True)}
+    )
+    await store.write(other_user_id, {"one_type": switches(email=True)})
+    _check(
+        dict(await store.stored(user_id))
+        == {"one_type": switches(app=True, push=False, email=False), "two_type": switches(email=True)},
+        "write: each type's switches, read back as written",
+    )
+    await store.write(user_id, {"one_type": switches(app=None, push=None, email=True)})
+    _check(
+        dict(await store.stored(user_id)) == {"one_type": switches(email=True), "two_type": switches(email=True)},
+        "write: a type written again is overwritten, an unset switch read as None",
+    )
+    await store.write(user_id, {"two_type": StoredSwitches(), "never_set": StoredSwitches()})
+    _check(
+        dict(await store.stored(user_id)) == {"one_type": switches(email=True)},
+        "write: a type whose every switch is unset loses its row; one with none is a no-op",
+    )
+    _check(
+        dict(await store.stored(other_user_id)) == {"one_type": switches(email=True)},
+        "write: another account's switches are untouched",
+    )

@@ -17,7 +17,8 @@ submodules:
 * :mod:`eifi1_server_kit.settings` — one PATCH rule for every settings body, and the
   account's language from the app's offered ones;
 * :mod:`eifi1_server_kit.demo` — the demo: its settings, the start's gate, the refusals,
-  model R's read-only guard, the throwaway user and its one lifetime;
+  model R's read-only guard, the throwaway user and its one lifetime, and (0.34) its accounts
+  over the account table (``demo.sql``) and the start's route (``demo.router``);
 * :mod:`eifi1_server_kit.dev_switch` — the dev switch (local development only): its
   off-by-default flag, the gate that also needs the app's proof of a local run, the
   startup check against production, the body and its validator, and its two routes
@@ -26,20 +27,24 @@ submodules:
   good standing and the read-only gate, the provider's webhooks (signatures, normalised
   events, a pure dispatcher), the wire shapes;
 * :mod:`eifi1_server_kit.jobs` — the scheduler's token routes: ``X-Jobs-Token``, its
-  setting and its 401;
+  setting and its 401; and (0.34) the app's job registry and its one route (``jobs.router``);
 * :mod:`eifi1_server_kit.mail` — mail texts per language, one escaped layout as a whole
-  document, Resend and console transports, a notification mail's one-click unsubscribe;
+  document, Resend and console transports, a notification mail's one-click unsubscribe, and
+  (0.34) the transport chosen by the app's settings;
 * :mod:`eifi1_server_kit.legal` — a change to the terms or the privacy policy (0.22): the
   record that refuses less than 30 days' notice, the in-app list's shape, the kit's mail
-  in seven languages, and every active account mailed once;
+  in seven languages, and every active account mailed once; and (0.34) the record of who was
+  mailed, the admin's send and the daily send (``legal.service``, ``legal.sql``, ``legal.router``);
 * :mod:`eifi1_server_kit.notifications` — notifications: the app's types, the settings
   resource and its PATCH, delivery, quiet hours and the digest's period, a job's mail
   owed until it went, Web Push's shapes and outcomes, the signed unsubscribe token, the
-  inbox's shapes;
+  inbox's shapes, and (0.34) the stored switches with the settings and unsubscribe routes
+  (``notifications.sql``, ``notifications.settings_router``);
 * :mod:`eifi1_server_kit.feedback` — the feedback contract (schemas, enums, rules,
   crash filing, erasure, attachment URLs), and layer 2: the feedback service behind ports
   each app implements, its routes as ``feedback.router.feedback_router`` (the ``fastapi``
-  extra) and the fakes and conformance checks in ``feedback.testing``;
+  extra) and the fakes and conformance checks in ``feedback.testing``; and (0.34) the feedback
+  loop as a command (``feedback.loop``);
 * :mod:`eifi1_server_kit.uploads` — what an uploaded file is, by its bytes;
 * :mod:`eifi1_server_kit.objects` — where the apps' stored files live (0.26): one object store
   port by the app's own keys, the local disk, Cloud Storage without a key (the ``gcs`` extra)
@@ -55,8 +60,8 @@ submodules:
 * :mod:`eifi1_server_kit.tours` — tour progress on the account (0.15): the wire shapes,
   the merge rule (the later completion wins) and its two coded 422s, and layer 2: the
   service behind a store port each app implements, its routes as
-  ``tours.router.tour_progress_router`` (the ``fastapi`` extra) and the fake in
-  ``tours.testing``;
+  ``tours.router.tour_progress_router`` (the ``fastapi`` extra), the fake in
+  ``tours.testing``, and (0.34) the table and its store (``tours.sql``);
 * :mod:`eifi1_server_kit.sync` — local-first sync (0.15): keksdose's ``/sync`` shapes with
   per-change ``rejections``, the latest edit time wins, a knowledge-counter port, paging,
   named scopes (0.16: ``SyncScope``, ``EntityRule``, ``sort_changes``, ``withhold``), and

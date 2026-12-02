@@ -112,28 +112,49 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.teams.sql", "docs/user-admin-harmonization.md", "§11"),
     ("eifi1_server_kit.settings", "docs/settings-harmonization.md", "§6"),
     ("eifi1_server_kit.demo", "docs/landing-demo-harmonization.md", "§6"),
+    # Its layer 2 (0.34, round B): the demo's accounts over the account table (`sql`) and the
+    # start's route (`fastapi`).
+    ("eifi1_server_kit.demo.sql", "docs/landing-demo-harmonization.md", "§5"),
+    ("eifi1_server_kit.demo.router", "docs/landing-demo-harmonization.md", "§5"),
     ("eifi1_server_kit.dev_switch", "docs/top-bar-harmonization.md", "§2.7, §6.1, §6.2, §6.3"),
     # Its two routes (0.33), behind the `fastapi` extra: the gate first, the app's writes behind
     # a `DevSwitcher`.
     ("eifi1_server_kit.dev_switch.router", "docs/top-bar-harmonization.md", "§2.7, §6.1, §6.2, §6.3"),
     ("eifi1_server_kit.billing", "docs/billing-harmonization.md", "§10, §14"),
     ("eifi1_server_kit.jobs", "docs/billing-harmonization.md", "§14.7"),
+    # The registry's one route (0.34, round B), behind the `fastapi` extra: kastlan's and keksdose's.
+    ("eifi1_server_kit.jobs.router", "docs/billing-harmonization.md", "§14.7"),
     ("eifi1_server_kit.mail", "docs/auth-harmonization.md", "§8"),
     # A change to the terms or the privacy policy, announced by mail and in the app (0.22):
     # decision 10 of §2, the decisions.
     ("eifi1_server_kit.legal", "docs/legal-harmonization.md", "§2"),
+    # Its layer 2 (0.34, round B): the record of who was mailed, the admin's send and the daily
+    # send; the table and its store behind `sql`, the routes behind `fastapi`.
+    ("eifi1_server_kit.legal.service", "docs/legal-harmonization.md", "§2"),
+    ("eifi1_server_kit.legal.sql", "docs/legal-harmonization.md", "§2"),
+    ("eifi1_server_kit.legal.router", "docs/legal-harmonization.md", "§2"),
     ("eifi1_server_kit.notifications", "docs/notifications-harmonization.md", "§3, §4.1, §9, §10"),
     # The inbox's routes and the queue's jobs route (0.16), behind the `fastapi` extra; the
     # inbox's port, the queue and its service come with `eifi1_server_kit.notifications`.
     ("eifi1_server_kit.notifications.router", "docs/notifications-harmonization.md", "§10.1, §10.4"),
+    # The settings and the one-click unsubscribe (0.34, round B), behind the `fastapi` extra; the
+    # switches' table and store behind `sql`; their port and flows come with the package.
+    ("eifi1_server_kit.notifications.settings_router", "docs/notifications-harmonization.md", "§3.2, §3.6, §3.8"),
+    ("eifi1_server_kit.notifications.sql", "docs/notifications-harmonization.md", "§3.2"),
     ("eifi1_server_kit.feedback", "docs/feedback-harmonization.md", "§3, §11"),
     # Layer 2's routes, behind the `fastapi` extra; its ports and service come with
     # `eifi1_server_kit.feedback`.
     ("eifi1_server_kit.feedback.router", "docs/server-services-harmonization.md", "§2.9"),
     # Layer 2's ready tables and stores (0.31), behind the `sql` extra, as the accounts' are.
     ("eifi1_server_kit.feedback.sql", "docs/server-services-harmonization.md", "§2"),
+    # The feedback loop (0.34, round B): Kurvenschmiede's command on the service and the app's
+    # stores, no FastAPI — the CLI server-services §2.1 names.
+    ("eifi1_server_kit.feedback.loop", "docs/server-services-harmonization.md", "§2.1"),
     ("eifi1_server_kit.tours", "docs/tours-harmonization.md", "§10.2, §10.3"),
     ("eifi1_server_kit.tours.router", "docs/tours-harmonization.md", "§10.3"),
+    # The ready table and its store (0.34, round B), behind the `sql` extra: Kurvenschmiede's and
+    # kastlan's `tour_completions`, column for column.
+    ("eifi1_server_kit.tours.sql", "docs/tours-harmonization.md", "§10.2"),
     ("eifi1_server_kit.uploads", "docs/feedback-harmonization.md", "§3.5"),
     # The apps' stored files (0.26): what an app's storage port (§2.5) keeps its files in.
     ("eifi1_server_kit.objects", "docs/server-services-harmonization.md", "§2.5"),

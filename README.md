@@ -188,6 +188,66 @@ written once (server-services §2, §4.1). The ports and the service come with
   then applies the row (one write per store, the report last); a status `PATCH` alone
   writes no reply and sends nothing. `outcome` is frozen for this release.
 
+### `eifi1_server_kit.feedback.loop` — the feedback loop as a command
+
+Kurvenschmiede's `feedback_loop.py` (0.34, round B of the kit inventory) on the kit's
+`FeedbackService` and the app's stores: read what people reported, then write back what was done,
+as a command rather than SQL typed by hand. keksdose's `scripts/feedback-live-*.sh` and kastlan's
+`scripts/feedback-db.sh` typed that SQL over a Cloud SQL proxy; the proxy, the role and the
+password stay the app's operations, and the command runs on whatever database the app's session
+factory opens. No FastAPI, no SQLAlchemy of its own.
+
+```text
+python -m <app>.feedback_loop                         # the queue
+python -m <app>.feedback_loop --all                   # every report
+python -m <app>.feedback_loop --show 13 [--save-attachments /tmp]
+python -m <app>.feedback_loop --resolve 13 --outcome "…" [--status POSTPONED] [--page /path]
+python -m <app>.feedback_loop --file --title "…" [--body "…"] [--category BUG] [--page /path]
+```
+
+The app's module is its binding and one call:
+
+```python
+from eifi1_server_kit.dev_switch import database_is_local
+from eifi1_server_kit.feedback.loop import FeedbackLoopDeps, mail_reaches_nobody, run_feedback_loop
+from eifi1_server_kit.feedback.sql import first_admin_actor
+
+DEPS = FeedbackLoopDeps(
+    session=database.sessions,
+    ready=lambda: database.ensure_reachable(hint="Run once: npm run db:setup"),
+    close=database.dispose,
+    service=loop_feedback_service,  # its FeedbackService on the session, WITHOUT alerts
+    acting_admin=lambda session: first_admin_actor(session, User, role="ADMIN"),
+    files=lambda session: feedback_storage(session),  # its SqlAttachmentStorage
+    mail_guard=lambda: mail_reaches_nobody(
+        mailer.backend, database_url=settings.database_url,
+        database_is_local=database_is_local(settings.database_url), app="kurvenschmiede",
+    ),
+    mails_sent=sent_after_commit,  # optional: [(kind, sent)] for --resolve's line
+    queue=QUEUE_STATUSES | {FeedbackStatus.OPEN},  # Kurvenschmiede's documented difference
+)
+
+if __name__ == "__main__":
+    run_feedback_loop(DEPS)
+```
+
+| Rule | What |
+|---|---|
+| Whom it acts as | `acting_admin`; `feedback.sql.first_admin_actor(session, accounts, *, role)` is the active account holding `role` with the lowest id, as a `FeedbackActor`. No sign-in, no token in a script |
+| The queue | `queue`, by default the contract's `QUEUE_STATUSES` (released for work or being worked on); Kurvenschmiede adds OPEN. `--all` lists every report |
+| `--resolve` | A reply through `FeedbackService.reply`: the kit's bounds (1–8000 characters after trimming, checked before anything is read), its status plan (`resolved_at` too), the reply store's `feedback_answered` armed for the commit. **IN_EVALUATION by default**: the reporter looks next; DONE is never the loop's. `--page` corrects the context's `url` and `route` through the repository |
+| The mail guard | `mail_reaches_nobody(backend, *, database_url, database_is_local, app)`: while the mail goes to the console and the database is not this machine's own, `--resolve` refuses with a sentence naming `<APP>_EMAIL_BACKEND` and the database without its user or password |
+| `--file` | Under the first admin through `FeedbackService.create`, with `{"url": page, "route": page without its query, "ua": "feedback-loop"}` (`LOOP_USER_AGENT`) as its context |
+| `--show` | The head (browser, build, a crash's count), the body, the replies, reworks and comments merged oldest first (`[hidden]` marked), and the report's files with their sizes, read through the app's `AttachmentStorage` as the admin; `--save-attachments DIR` writes them as `feedback-<id>-<n><suffix>` (the suffix only up to 8 characters), a file whose bytes are gone as `(missing)`. Without `files` they are listed "not read" |
+| The screen | Never an address: names through the app's `PeopleLookup`, `?` for one it does not name, "a deleted user" for an erased one |
+| The rest | One commit, at the end of a write (`commit`); every refusal a `SystemExit` with its sentence before anything is written; `ready`'s `DatabaseUnreachableError` printed as its sentence. `feedback_loop(deps, args)` is the async core, `feedback_loop_parser()` the command line; `page_of`, `queue_line`, `report_text`, `save_attachments`, `mail_line`, `LoopThread`, `LoopFile` are public for an app's own command |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `backend/kurvenschmiede/feedback_loop.py` down to its binding: `_rows`, `_authors`, `page_of`, `rework_counts`, `Thread`/`thread_of`, `_line`, `_full`, `save_attachments`, `mail_reaches_nobody`, `_mail_line`, `_first_admin`, `resolve`, `file_report`, `main`, `_parser` | the binding above (`queue=QUEUE_STATUSES \| {OPEN}`); `read_files` stays only while its pre-0061 sealed column holds bytes the object store does not |
+| keksdose | the SQL in `scripts/feedback-live-read.sh` and `feedback-live-write.sh` | a `keksdose/feedback_loop.py` binding, run over the proxy that `feedback-live-lib.sh` and `-setup.sh` keep starting (with the least-privilege `keksdose_feedback` role); its `KeksdoseMailer`'s backend in the guard |
+| kastlan (after its pause) | `scripts/feedback-db.sh`'s raw SQL | the same binding, the script still starting its proxy and reading the password from Secret Manager, the RLS bypass on the session (`session.info`) |
+
 ### `eifi1_server_kit.uploads`
 
 `check_upload(data, declared_type)` → `CheckedUpload(media_type, extension, disposition,
@@ -1449,6 +1509,43 @@ included**: layer 1 catches only writes, and the account export is a GET. Mail t
 address is skipped silently (`is_demo_address`). Every app passes `is_demo` to
 `name_incomplete`, or each demo is asked for a last name it doesn't have.
 
+**The demo's accounts and the start's route** (0.34, round B of the kit inventory). keksdose,
+Kurvenschmiede and kastlan each wrote `count_live`, the reap and the mint over the account table
+and the same `POST /auth/demo-session` around `DemoGate`. `DemoAccounts` is the port the start
+runs on (`is_ready`, `count_live`, `reap`, `mint`); `demo.sql` the store, `demo.router` the route:
+
+```python
+from eifi1_server_kit.demo import DemoGate
+from eifi1_server_kit.demo.router import DemoSessionDeps, demo_session_router
+from eifi1_server_kit.demo.sql import SqlDemoAccounts
+
+
+async def demo_accounts(session: RequestSession) -> SqlDemoAccounts[User]:
+    return SqlDemoAccounts(
+        session, User, domain="kurvenschmiede.app", hasher=password_hasher(), role=UserRole.MEMBER,
+        ready=demo_service.is_ready, prepare=demo_service.join_demo_team,
+    )
+
+
+mount(app, demo_session_router(DemoSessionDeps(
+    accounts=demo_accounts, locale=language_of, client_address=caller_address(get_settings, edge_header="x-…-edge"),
+    token_model=TokenResponse[UserResponse], me_model=UserResponse,
+)), prefix="/api/v1")
+app.state.demo_gate = DemoGate(get_settings())
+install_account_layer(app, auth_deps)
+```
+
+| Part | What |
+|---|---|
+| The store (`demo.sql`) | `SqlDemoAccounts(session, users, *, domain, hasher, role, ready, prepare=None, delete=<the row>, extra=None)` over an account model with `is_demo` and `created_at`: `count_live(cutoff=)` (made at or after it); `reap(cutoff=, limit=)` — the oldest first, each in a savepoint of its own (one that cannot go stays and is logged as a count), then a commit when any went, so a refusal later in the start never undoes it (`DemoReaper`'s rule); `mint(created_at=, locale=)` — `demo_address(domain)`, `hasher.hash(demo_password())`, `DEMO_FIRST_NAME` and no last name, `is_demo`, verified, `created_at` and (where the model has it) `last_login_at` at the gate's instant, `extra` the app's own columns, then `prepare(session, user)`. Flushed, never committed. `ready(session)` answers whether the demo data is there; `delete(session, user)` is keksdose's foreign-key plan |
+| The route (`demo.router`) | `DemoSessionDeps(accounts=, locale=, gate=app_demo_gate, service=app_account_service, client_address=<the TCP peer>, token_model=TokenResponse, me_model=UserResponse, started=None, now=utc_now)`, `demo_session_router(deps, *, prefix="/auth")`: `POST /demo-session` (`DEMO_SESSION_PATH`) with `DemoSessionRequest {locale?}` → 201 `token_model` (`refresh_token` null, `expires_at` the account's end): the gate in §5.1's order at `now()`, the mint, `AccountService.start_session(user, expires_at=demo_expires_at(...), ip, device)`, `started(request, user)` (keksdose's analytics event), `me`. `app_demo_gate` reads `app.state.demo_gate`; the default `service` needs `install_account_layer` |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `demo_service.count_live`, `reap`, `mint`'s row; `adapters/api/demo_router.py` | `SqlDemoAccounts(…, ready=demo_service.is_ready, prepare=` its join of the demo team`)`, `demo_session_router`; `converge`, `is_ready` and the demo's addresses stay |
+| keksdose | `demo_session_service.count_live`, `reap_stale`'s loop, `create_demo_session`'s row, `demo_end`; `auth_router.demo_session` | `SqlDemoAccounts(…, ready=preview_service.is_ready, prepare=` its `set_current_user` and `enter_preview`, `delete=` its `_delete_demo_user`)`, `demo_session_router(…, token_model=KeksdoseTokenResponse, started=` its Plausible event`)`; its RLS bypass in the store's dependency; the daily `demo_cleanup` job calls `reap` with `stale_cutoff` |
+| kastlan (after its pause) | `demo_session_service.count_live`, `reap`, `mint`'s row; `auth_router.demo_session` | the same, `prepare=` its demo company's membership, `now=` its clock, on its system session |
+
 ### `eifi1_server_kit.dev_switch`
 
 The dev switch (top-bar contract §2.7, §6.1–§6.3; §6 wins), 0.14: in local development
@@ -1914,6 +2011,35 @@ from eifi1_server_kit.jobs import require_jobs_token
 router = APIRouter(prefix="/ops", dependencies=[Depends(require_jobs_token(lambda: get_settings().jobs_token))])
 ```
 
+**The registry and its one route** (0.34, round B of the kit inventory). kastlan
+(`infrastructure/jobs.py`'s `JOBS`, `POST /ops/jobs/{name}`) and keksdose (`keksdose.jobs.JOBS`,
+the admin's `POST /admin/jobs/{job_id}/run`) each kept one name → job table and ran it by name;
+Kurvenschmiede wrote a route per job. `JobRegistry(*jobs)` is the table, `jobs.router.jobs_router`
+(the `fastapi` extra) the route:
+
+```python
+from eifi1_server_kit.jobs import Job, JobRegistry, JobResult, require_jobs_token
+from eifi1_server_kit.jobs.router import jobs_router
+
+JOBS = JobRegistry(
+    Job("billing-notices", billing_notices, "The trial and grant end notices", "0 6 * * *"),
+    Job("legal-change-mails", legal_change_mails, "The legal-change notice", "0 7 * * *"),
+)
+mount(app, jobs_router(JOBS, guards=(require_jobs_token(lambda: get_settings().jobs_token),)), prefix="/api/v1")
+```
+
+| Name | What |
+|---|---|
+| `Job(name, run, description="", schedule=None)` | `name` matches `JOB_NAME_PATTERN` (`^[a-z][a-z0-9_-]{0,63}$`: `legal-change-mails`, `fx_refresh`); `run` a coroutine function of no arguments that opens its own session, is idempotent, and answers a count, a `JobResult(done, complete=True)` (`complete=False`: a batch left work, call again) or `None`; `schedule` the deploy's crontab line, read by nothing in the kit (an app's local scheduler and its test against the deploy files) |
+| `JobRegistry` | `iter`, `len`, `in`, `JOBS[name]`, `names` in order; a name twice is a `ValueError`. `await run(name)` → `JobOutcome {job, done, complete}`, logged with its counts: `JobError` `job_unknown` (404) for a name nobody registered, `job_running` (409) while it runs in this process already (keksdose's two sweeps raced for the same rows); the run is shielded, so a caller that goes away does not cancel it; what it raises is raised. `running` names the running ones. `await run_logged(name)` never raises (a local scheduler's, an app start's: kastlan's `run_logged`) |
+| `jobs_router(registry, *, guards, prefix="/ops", tags=("ops",))` | `POST /jobs/{name}` → `JobOutcome`, awaited to the end; a job's exception is the app's 500, so the scheduler retries. `registry` is the registry, or a typed dependency answering one (`def app_jobs(request: Request) -> JobRegistry`). **At least one guard** (`ValueError` without): `require_jobs_token(...)` for the scheduler, the app's admin dependency for a person's "run now" (`prefix="/admin"`) |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| kastlan (after its pause) | `adapters/api/ops_router.py`, `infrastructure/jobs.run_logged`, the `JOBS` tuples | `JobRegistry` of its six jobs (each `partial(job, session_factory)`, built in `create_app`), `jobs_router(app_jobs, guards=(require_jobs_token(...),))`; `build_scheduler` reads `JOBS` and calls `run_logged` |
+| keksdose | `admin_router.admin_run_job`'s registry lookup and `_RUNNING_JOBS` | `JobRegistry` over `keksdose.jobs.JOBS` (`job_registry.JOB_SPECS`' crontab as `schedule`), its "run now" a `jobs_router(..., guards=(require_admin,), prefix="/admin")` — or `JOBS.run` inside its own route, which keeps the 240-second wait and the `track_job` receipt |
+| Kurvenschmiede | `adapters/api/ops_router.py`'s two routes and their answer models | `Job("billing-notices", …)` and `Job("legal-changes", …)` in a registry behind `jobs_router`; the two Cloud Scheduler jobs move to `/api/v1/ops/jobs/billing-notices` and `/api/v1/ops/jobs/legal-changes` (`deploy/gcp/README.md` §9) |
+
 ### `eifi1_server_kit.mail`
 
 The **`mail` extra** (`httpx`) for `ResendClient` only; the rest needs nothing.
@@ -2012,6 +2138,39 @@ job sends again carries `idempotency_key` (`MailMessage(…, idempotency_key=…
 printable ASCII characters, no space), the send's request header to Resend, which
 `ConsoleMailer` ignores (`notifications`, "a failed send").
 
+**The transport from the settings** (0.34, round B of the kit inventory). Every app chose its
+transport from its settings in a function of its own — Kurvenschmiede's `mailer()` and
+`active_backend()`, keksdose's `send_email` and `reported_backend`, kastlan's `account_mailer`,
+Staunlabor's `mailer_for` — with the same rules. `MailSettings` is the four settings for the
+app's `Settings` to inherit (`email_backend`, `resend_api_key` a `SecretStr`, `email_from`,
+`email_reply_to`; `MailConfig` types an app's own settings with the same names, a plain `str`
+key too), and `SettingsMailer` the one `Mailer` over them:
+
+```python
+class Settings(BaseSettings, MailSettings, JobsSettings):
+    model_config = SettingsConfigDict(env_prefix="KURVENSCHMIEDE_")
+    email_from: str = "Kurvenschmiede <noreply@kurvenschmiede.app>"
+
+
+mailer = SettingsMailer(get_settings, show_content=get_settings().is_development)
+deps = AuthDeps(..., mailer=mailer, mail_backend=mailer.backend_name)
+```
+
+| Rule | What |
+|---|---|
+| The backend | `mail_backend(name)`: `"resend"` only when named (any case), anything else `"console"` — so a typo never mints a third transport the admin's page would report |
+| Resend | `ResendClient` with `email_from` and `reply_to_address(settings)` (`email_reply_to`, else `support@` on the sender's domain, else none); `client=` is handed on. No key or no sender: `UnsentMailer` — every mail `False`, one ERROR line naming its kind, never the address |
+| The console | `ConsoleMailer` on `log=` at `console_level=` (WARNING), the kind only unless `show_content` (a laptop's). `refuse_console=True` (keksdose's production, where a console is a forgotten setting) fails every mail instead, and `backend_name` says `CONSOLE_REFUSED` (`"console_refused"`), so the account layer hands no minted link back |
+| A demo | A `demo+…@demo.<domain>` address is skipped and answered `True` (landing-demo §6.4; `demo_domain=` narrows it to the app's, `skip_demo=False` turns it off) |
+| The settings | `settings` or a function answering them (`get_settings`), read at every send; the transport built once per configuration (`transport()`), so a test that changes the backend is heard |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `infrastructure/email.py`'s `active_backend`, `reply_to`, `_Unconfigured`, `_transport`, `mailer()` and `send`'s demo skip | `MailSettings` in `Settings` (its four fields go), `SettingsMailer(get_settings, show_content=…, log=logger)`; `send_after_commit` stays (on `SettingsMailer.send`) |
+| keksdose | `infrastructure/email.py`'s `active_backend`, `reported_backend`, `reply_to_address` and `send_email`'s backend choice | `SettingsMailer(get_settings, refuse_console=settings.metrics_environment == "prod")`, `backend_name` for `AuthDeps.mail_backend`; `KeksdoseMailer` keeps its metric around `transport()` |
+| kastlan (after its pause) | `account_mailer`'s resend and console branches, `reply_address` | `SettingsMailer`, its `SmtpMailer` chosen before it for `email_backend="smtp"` (the one SMTP app) |
+| Staunlabor | `accounts.mailer_for` | `SettingsMailer(lambda: MailSettings(email_backend=s.mail_backend, resend_api_key=s.resend_api_key, email_from=s.mail_from, email_reply_to=s.contact_email), show_content=not s.deployed)`, or its fields renamed to the kit's |
+
 ### `eifi1_server_kit.legal`
 
 A change to the terms or the privacy policy (0.22; legal contract decision 10, keksdose's
@@ -2109,6 +2268,63 @@ async def mail_legal_change(session: Session = Depends(get_session)) -> dict[str
     )
     return {"sent": run.sent, "skipped": run.skipped, "failed": run.failed, "complete": run.complete}
 ```
+
+### `eifi1_server_kit.legal` — layer 2: the record, the admin's send, the daily send
+
+keksdose, Kurvenschmiede and kastlan each wrote the same `legal_change_mails` table, the same
+recipients and the same record around `send_legal_change_mails`, and the same three-line
+`GET /legal/changes` (0.34, round B of the kit inventory). `legal.service` (no FastAPI, no
+SQLAlchemy), `legal.sql` (the `sql` extra), `legal.router` (the `fastapi` extra) and
+`legal.testing`:
+
+```python
+from eifi1_server_kit.legal.router import LegalAdminDeps, legal_admin_router, legal_router
+from eifi1_server_kit.legal.service import LegalChanges
+from eifi1_server_kit.legal.sql import LegalChangeMailColumns, SqlLegalChangeMails
+
+
+class LegalChangeMail(LegalChangeMailColumns, Base):
+    __tablename__ = "legal_change_mails"
+
+
+LEGAL = LegalChanges(
+    lambda: LEGAL_CHANGES,  # read at every call, so a test's own record is heard
+    mailer=mailer,  # SettingsMailer: its Reply-To reaches a person, as the mail asks for objections by reply
+    app_name="Kurvenschmiede",
+    app_base_url=lambda: get_settings().app_base_url,
+    today=zurich_today,  # the app's own day; keksdose's through its dev clock
+)
+
+
+async def legal_store(session: RequestSession) -> SqlLegalChangeMails[LegalChangeMail]:
+    return SqlLegalChangeMails(session, LegalChangeMail, accounts=User)
+
+
+mount(app, legal_router(LEGAL), prefix="/api/v1")
+mount(app, legal_admin_router(LegalAdminDeps(legal=LEGAL, store=legal_store, guards=(admin,))), prefix="/api/v1")
+
+
+async def legal_change_mails() -> JobResult:  # the daily job, in the app's JobRegistry
+    async with database.unit_of_work() as session:
+        due = await LEGAL.send_due(SqlLegalChangeMails(session, LegalChangeMail, accounts=User))
+    return JobResult(done=sum(run.sent for run in due), complete=all(run.complete for run in due))
+```
+
+| Part | What |
+|---|---|
+| The table (`legal.sql`) | `LegalChangeMailColumns`: `change_key` `VARCHAR(40)` and `user_id` (FK to `__accounts_table__`, ON DELETE CASCADE, indexed), `PRIMARY KEY (change_key, user_id)`, `sent_at` `UtcDateTime` (`server_default=now()` too, for a raw insert). Kurvenschmiede's table to the column (Alembic finds nothing to change); keksdose's key is `VARCHAR(32)` and kastlan's `user_id` has no index: each overrides the one attribute or lets its next migration align it |
+| The store (`legal.sql`) | `SqlLegalChangeMails(session, model, *, accounts)`: `recipients()` — `owed()`'s accounts by id: active, `email != ""`, and where the model has the columns never `is_demo`, no `deletion_requested_at` (a subclass narrows `owed()` for a system account); `sent_ids(key)`; `record_sent(key, user_id)` — `INSERT … ON CONFLICT DO NOTHING`, then **commit** (the send's rule: a run that dies keeps what it sent); `progress(key)` → `LegalChangeProgress(recipients, mailed)` in one statement (keksdose's) |
+| The port (`legal.service`) | `LegalChangeMailStore`: those four; `LEGAL_CHANGE_KEY_WIDTH` (40) |
+| The service (`legal.service`) | `LegalChanges(changes, *, mailer, app_name, app_base_url, today, limit=200, pause=0.5, sleep)`: `changes`/`app_base_url` values or functions; `announcements()`; `find(key)`; `await standing(store)` → `LegalChangeStanding` per change not yet in effect (its day included), soonest first, terms before privacy, with `send` (`send_state`: `open`, `not_yet`, `too_late`) and the progress; `await send(store, key)` → one batch, `LegalChangeSendResult {key, sent, skipped, failed, complete, stopped, recipients, mailed}` — `stopped` `done`, `partial` (a scattered failure), `batch` (call again), `failures` (in a row: calling at once fails the same); `await send_due(store)` → one batch of every change open today, a change outside its window or being sent passed over, `[]` on a day nothing is due |
+| Refusals | `LegalChangeError` (`legal_change_unknown` 404, `legal_change_sending` 409 for a second batch of a change beside the first in one process), in `CONTRACT_ERRORS`; the notice's own refusal stays `LegalNoticeError` (409) |
+| Routes (`legal.router`) | `legal_router(legal, *, tags=("legal",))`: `GET /legal/changes`, public. `legal_admin_router(LegalAdminDeps(legal=, store=, guards=), *, prefix="/admin/legal-changes", tags=("admin",))`: `GET ""` → `[LegalChangeStanding]`, `POST /send {key}` (`LegalChangeSendRequest`, 1–40 characters) → `LegalChangeSendResult`; refuses to be built without a guard |
+| Testing (`legal.testing`) | `InMemoryLegalChangeMails(accounts, *, rows)` (`rows` a set of `(key, user_id)`, `commits` counted), `check_legal_change_mail_store(store, *, owed, not_owed=())`, the port's contract suite |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `domain/models/legal_change.py`'s columns; `legal_change_service`'s `today`, `announcements`, `recipients`, `mailed`, `_record`, `ChangeRun`, `send_due`; `legal_router.py`; `ops_router`'s `/legal-changes` and `LegalChangesRun` | `LegalChangeMailColumns`, `LegalChanges`, `legal_router(LEGAL)`, the job above in its registry (Cloud Scheduler's URL becomes `/api/v1/ops/jobs/legal-changes`); `LEGAL_CHANGES` stays its record |
+| keksdose | `models/legal_change_mail.py`'s columns (its `change_key` `String(32)` override, or a migration to 40); `legal_change_service`'s `send_state`, `recipients`, `sent_ids`, `record_sent`, `Progress`, `progress`, `send_batch`; `legal_router.py`; `admin_router`'s two legal-change routes, `_SENDING_LEGAL_CHANGES`, `schemas/legal.py` | `LegalChanges(..., today=legal_today, mailer=KeksdoseMailer())`, `legal_router`, `legal_admin_router` behind `require_role(ADMIN)` — the card reads the same fields (`key`, `send`, `recipients`, `mailed`, `stopped`). The admin's log line naming who sent goes (the kit logs the counts) |
+| kastlan (after its pause) | `domain/models/legal_change.py`'s columns (an index on `user_id` in its next migration), `legal_changes.py` but `LEGAL_CHANGES`, `legal_router.py` | the same, its `legal-change-mails` job calling `send_due` on its bypassing session |
 
 ### `eifi1_server_kit.notifications`
 
@@ -2245,6 +2461,58 @@ account the same 404 (and its row deleted), a row marked gone claimable for
 and the app deletes an account's push rows on "sign out everywhere", deactivation and
 erasure.
 
+### `eifi1_server_kit.notifications` — layer 2: the switches, the settings and unsubscribe routes
+
+keksdose, Kurvenschmiede and kastlan wrote the same four routes over a table of switches —
+`GET`/`PATCH /notifications/settings` and `POST /notifications/unsubscribe/{token}` (+ `/all`) —
+with the kit's rules inside, under three table names (0.34, round B of the kit inventory). The
+port and the flows come with the package (`notifications.switches`, no FastAPI, no SQLAlchemy),
+the table with the `sql` extra (`notifications.sql`), the routes with the `fastapi` extra
+(`notifications.settings_router`):
+
+```python
+from eifi1_server_kit.notifications import NotificationSettingsUpdate
+from eifi1_server_kit.notifications.settings_router import NotificationSettingsDeps, notification_settings_router
+from eifi1_server_kit.notifications.sql import NotificationSwitchColumns, SqlNotificationSwitchStore
+
+
+class NotificationPreference(NotificationSwitchColumns, TimestampMixin, Base):  # Kurvenschmiede: e-mail only
+    __tablename__ = "notification_preferences"
+
+
+class NotificationSettingsPatch(NotificationSettingsUpdate):
+    registry = TYPES
+
+
+async def switch_store(session: RequestSession) -> SqlNotificationSwitchStore[NotificationPreference]:
+    return SqlNotificationSwitchStore(session, NotificationPreference, accounts=User)
+
+
+async def account_types(user: User = Depends(get_current_user)) -> NotificationTypes:
+    return receivable_types(user)
+
+
+mount(app, notification_settings_router(NotificationSettingsDeps(
+    store=switch_store, current_user_id=current_user_id, types=account_types, body=NotificationSettingsPatch,
+    secret=lambda: get_settings().unsubscribe_secret, guards=(not_in_the_demo("notification settings"),),
+    client_address=caller_address(get_settings, edge_header="x-kurvenschmiede-edge"),
+)), prefix="/api/v1")
+```
+
+| Part | What |
+|---|---|
+| The table (`notifications.sql`) | `NotificationSwitchColumns`: `user_id` (FK to `__accounts_table__`, ON DELETE CASCADE), the type id `VARCHAR(40)` in the column `__type_column__` names (`notification_type`; kastlan's `type_id` — the attribute is `notification_type` either way), `PRIMARY KEY (user_id, <type column>)` from `table_args()`, `email` NULL when unset. `InAppSwitchColumn` (`app`), `PushSwitchColumn` (`push`) beside it as the app has the channels. Kurvenschmiede's `notification_preferences` and kastlan's `notification_type_settings` to the column (Alembic finds nothing to change) |
+| The store (`notifications.sql`) | `SqlNotificationSwitchStore(session, model, *, accounts)` over any model with `user_id`, `notification_type` and the switches it has (a switch it lacks reads unset; a value for it is a `ValueError`): `stored(user_id)`, `stored_for(user_ids)` (one query, for a fan-out's `plan_delivery`), `write(user_id, changed)` (a type whose switches are all unset loses its row, so a changed default reaches it; flushes), `account_exists(user_id)` |
+| Port and flows (`notifications`, from `.switches`) | `NotificationSwitchStore` (those three, but `stored_for`); `NotificationSwitches(store, registry)`: `switches(user_id, types)`, `update(user_id, types, patch)` (the kit's 422s before anything is written), `stop_emails(user_id, *, type_id=None)` (that type's e-mail off, or every type's that sends mail; the other switches kept; a gone account left alone), `unsubscribe(secret, token, *, every=False)` → `Unsubscribed {stopped: "these" \| "all"}` (no secret or a bad token: `UnsubscribeTokenError` 400; a valid one answered the same whatever changed); `UnsubscribeSecret` |
+| Routes (`notifications.settings_router`) | `NotificationSettingsDeps(store=, current_user_id=, types=, body=, secret=, response=NotificationSettingsResponse, knobs=None, unsubscribe_store=None, guards=(), unsubscribe_guards=(), unsubscribe_limit=UNSUBSCRIBE_LIMIT, client_address=<the TCP peer>)`, `notification_settings_router(deps, *, prefix="/notifications")`. `guards` on the two settings routes (Kurvenschmiede refuses a demo the GET too), `unsubscribe_guards` on the two public ones after the router's own window (`UNSUBSCRIBE_LIMIT`, keksdose's 20 a minute per caller, 429 with `Retry-After`; `None` turns it off). The `PATCH` checks rule 3 for every field before anything is written (`types: null`, and `digest_cadence: null` where the body has it). **Knobs** beside `types` (keksdose's quiet hours, digest cadence, threshold): `knobs`, a dependency answering a `NotificationKnobStore` (`read(user_id)`, `write(user_id, updates)`), with the app's `body` and `response`; a body with fields of its own and no `knobs`, or with no `registry`, is refused when the router is built. No GET unsubscribes |
+| Testing (`notifications.testing`) | `InMemoryNotificationSwitchStore(rows, *, accounts=None)` (`writes` logged), `check_notification_switch_store(store, *, user_id, other_user_id, missing_user_id, channels=("app", "push", "email"))`, the port's contract suite |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `NotificationPreference`'s columns; `notification_service`'s `_stored`, `settings_of`, `_write`, `update_settings`, `unsubscribe`; `notifications_router.py`; `AuthLimiters.unsubscribe` (the router's window) | the model above, `notification_settings_router` with `not_in_the_demo` as its guard; `_tell` reads `SqlNotificationSwitchStore.stored_for`. Its token signs with `jwt_secret`: pass that as `secret` for the links already sent, and move to a dedicated `unsubscribe_secret` when a rotation may end them (the kit's advice since 0.17) |
+| kastlan (after its pause) | `NotificationTypeSetting`'s columns (`__type_column__ = "type_id"`, `InAppSwitchColumn`), `NotificationSettingsService`, `notification_settings_router.py` | the same; `unsubscribe_store` on its system session; its demo refusal stays central |
+| keksdose | `notification_preferences_service`'s `_rows`, `_stored`, `get_switches`, `patch_switches`, `stop_emails`, `settings_resource`; the four routes in `notifications_router.py` (the devices, the push key, the test and the inbox stay) | its model with `InAppSwitchColumn`, `PushSwitchColumn` (its surrogate `id` and named unique constraint in `table_args()`), `notification_settings_router` with `body`/`response` its `NotificationSettingsUpdate`/`Response` and `knobs` over its `notification_settings` row, `unsubscribe_store` under `bypass_rls_for`; `switches_of` and `recipient_choices` stay (the fan-outs) |
+
 ### `eifi1_server_kit.tours`
 
 Tour progress on the account (0.15, tours contract §10): ui-kit's `useTourProgress` with an
@@ -2252,7 +2520,8 @@ Tour progress on the account (0.15, tours contract §10): ui-kit's `useTourProgr
 and layer 2 in one package; the routes are `eifi1_server_kit.tours.router` (the `fastapi`
 extra), the fake `eifi1_server_kit.tours.testing`. The table (`tour_completions`: `user_id` FK
 ON DELETE CASCADE, `tour_id varchar(64)`, `completed_at timestamptz NULL`, primary key
-`(user_id, tour_id)`; no `company_id`) and its migration stay in the app.
+`(user_id, tour_id)`; no `company_id`) is the app's, its migration too; since 0.34 the `sql`
+extra has it as a mixin, with the store over it (`eifi1_server_kit.tours.sql`).
 
 | Area | Names |
 |---|---|
@@ -2261,7 +2530,8 @@ ON DELETE CASCADE, `tour_id varchar(64)`, `completed_at timestamptz NULL`, prima
 | Refusals | `TourProgressError` (422, `code`: `TOUR_PROGRESS_CONFLICT` `tour_progress_conflict` for an id in both lists, `TOUR_PROGRESS_FULL` `tour_progress_full`), `TourProgressErrorCode` — answered by `install_contract_error_handlers` |
 | Port and service | `TourProgressStore` (`completions(user_id)` → `{tour_id: completed_at \| None}`, `write(user_id, upserts, deletes)`: flushes, never commits; a naive column writes `value.replace(tzinfo=None)`); `TourProgressService(store, *, now=utc_now)`: `progress`, `update` (one write, last, only when something changed), `export` → `[{tour_id, completed_at}]` under `TOUR_PROGRESS_EXPORT_KEY` (`tour_progress`) in the account export |
 | Routes (`tours.router`) | `TourProgressDeps(store=, current_user_id=, guards=(), now=)`, `tour_progress_router(deps, *, prefix="/tours", tags=("tours",))`: `GET /tours/progress`, `PATCH /tours/progress`, both the whole record; the guards (the demo refusal, the limiter, CSRF) run first; the account is the session's own, no route takes a user id |
-| Testing (`tours.testing`) | `InMemoryTourProgressStore(rows=None)` (`rows[user_id][tour_id]`; `reads`, and `writes` as `(user_id, upserts, deletes)`, so a test sees a refusal wrote nothing) |
+| The table (`tours.sql`, 0.34) | `TourCompletionColumns` (Kurvenschmiede's and kastlan's `tour_completions` to the column: `user_id` FK to `__accounts_table__` ON DELETE CASCADE, `tour_id` `VARCHAR(64)`, `completed_at` `UtcDateTime` NULL, `PRIMARY KEY (user_id, tour_id)` in that order, from `table_args()`), `SqlTourProgressStore(session, model)` (one `INSERT … ON CONFLICT (user_id, tour_id) DO UPDATE` for the upserts, one `DELETE`; flushes, never commits), `TOUR_ID_WIDTH` |
+| Testing (`tours.testing`) | `InMemoryTourProgressStore(rows=None)` (`rows[user_id][tour_id]`; `reads`, and `writes` as `(user_id, upserts, deletes)`, so a test sees a refusal wrote nothing); `check_tour_progress_store(store, *, user_id, other_user_id)` (0.34), the port's contract suite for any store |
 
 ```python
 from eifi1_server_kit.tours.router import TourProgressDeps, tour_progress_router
@@ -2274,6 +2544,27 @@ app.include_router(
 )
 install_contract_error_handlers(app)
 ```
+
+**The table from the kit** (0.34, round B of the kit inventory). Kurvenschmiede and kastlan
+wrote the same three column lines and the same upsert:
+
+```python
+from eifi1_server_kit.tours.sql import SqlTourProgressStore, TourCompletionColumns
+
+
+class TourCompletion(TourCompletionColumns, Base):
+    __tablename__ = "tour_completions"
+
+
+async def tour_progress_store(session: RequestSession) -> SqlTourProgressStore[TourCompletion]:
+    return SqlTourProgressStore(session, TourCompletion)
+```
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `domain/models/tour.py`'s columns, `domain/services/tour_service.SqlTourProgressStore` | the model above (no migration: Alembic finds nothing to change), `SqlTourProgressStore`; `export` stays `TourProgressService(...).export` |
+| kastlan (after its pause) | `domain/models/tour.py`'s columns, `adapters/persistence/tour_progress_store.py` (its `commit=True` too: the route's unit of work commits) | the same |
+| keksdose | — (its tours stay on the device; no table) | `TourCompletionColumns` the day it keeps them on the account |
 
 The export's `completed_at` is spelled as the routes answer it, `2026-10-18T07:00:00Z`
 (0.16.0; 0.15.0 wrote `isoformat()`'s `+00:00`). **A dead-code check** (vulture, as in
