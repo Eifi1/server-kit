@@ -30,9 +30,14 @@ from fastapi import APIRouter, FastAPI
 import eifi1_server_kit
 import eifi1_server_kit.auth.jobs as auth_jobs_module
 import eifi1_server_kit.auth.router as auth_router_module
+import eifi1_server_kit.billing.router as billing_module
+import eifi1_server_kit.demo.router as demo_module
 import eifi1_server_kit.dev_switch.router as dev_switch_module
 import eifi1_server_kit.feedback.router as feedback_module
+import eifi1_server_kit.jobs.router as jobs_module
+import eifi1_server_kit.legal.router as legal_module
 import eifi1_server_kit.notifications.router as notifications_module
+import eifi1_server_kit.notifications.settings_router as notification_settings_module
 import eifi1_server_kit.teams.router as teams_module
 import eifi1_server_kit.tours.router as tours_module
 import eifi1_server_kit.translation_review.router as translation_review_module
@@ -40,23 +45,35 @@ import eifi1_server_kit.user_admin.router as user_admin_module
 import eifi1_server_kit.version.router as version_module
 from eifi1_server_kit.app_routes import DeferredRouter, mount, shared_dependency_analysis
 from eifi1_server_kit.auth.jobs import AccountJobsDeps
+from eifi1_server_kit.auth.schemas import TokenResponse
 from eifi1_server_kit.auth.sql import AccountPrune
+from eifi1_server_kit.demo.router import DemoSessionDeps
 from eifi1_server_kit.dev_switch.router import DevSwitchDeps
 from eifi1_server_kit.errors import install_contract_error_handlers
 from eifi1_server_kit.jobs import require_jobs_token
+from eifi1_server_kit.legal.router import LegalAdminDeps
 from eifi1_server_kit.notifications import QueueService
 from eifi1_server_kit.notifications.router import InboxDeps
+from eifi1_server_kit.notifications.settings_router import NotificationSettingsDeps
 from eifi1_server_kit.notifications.testing import InMemoryInboxStore, InMemoryNotificationQueue, RecordingFlushPort
 from eifi1_server_kit.tours.router import TourProgressDeps
 from eifi1_server_kit.user_admin import DeletionMode
 from eifi1_server_kit.user_admin.service import ErasureRun
 from tests.auth._world import POLICY, World
+from tests.billing.test_layer2_router import World as BillingWorld
+from tests.demo.test_router import DemoResponse, FakeDemoAccounts
+from tests.demo.test_router import _ip as demo_ip
 from tests.feedback.test_router_public import World as FeedbackWorld
+from tests.legal._world import Mailer, legal_for
+from tests.legal.test_router import legal_store, require_admin
+from tests.notifications import test_settings_router as switches
 from tests.notifications.test_router import current_user_id as inbox_user
 from tests.notifications.test_router import refuse_closed
 from tests.teams._teams_world import TeamsWorld
 from tests.test_app_routes import _describe
 from tests.test_dev_switch_router import ROLES, not_a_demo, switcher
+from tests.test_jobs_registry import TOKEN as JOBS_TOKEN
+from tests.test_jobs_registry import registry as jobs_registry
 from tests.tours.test_router import NOW, SpyStore, refuse_demo
 from tests.tours.test_router import current_user_id as tours_user
 from tests.translation_review.test_router import World as ReviewWorld
@@ -140,6 +157,61 @@ def _dev_switch() -> Callable[[], APIRouter]:
     return lambda: dev_switch_module.dev_switch_router(deps)
 
 
+def _notification_settings() -> Callable[[], APIRouter]:
+    """keksdose's shape, every option on: the knobs beside the switches, a store of its own for
+    the unsubscribe, guards on both pairs of routes."""
+    world = switches.World()
+    deps = NotificationSettingsDeps(
+        store=lambda: world.store,
+        current_user_id=switches.current_user_id,
+        types=switches.account_types,
+        body=switches.KnobsPatch,
+        response=switches.KnobsResponse,
+        knobs=lambda: world.knobs,
+        secret=lambda: switches.SECRET,
+        unsubscribe_store=lambda: world.unsubscribe_store,
+        guards=(switches.refuse_demo,),
+        unsubscribe_guards=(switches.refuse_demo,),
+    )
+    return lambda: notification_settings_module.notification_settings_router(deps)
+
+
+def _legal() -> Callable[[], APIRouter]:
+    legal = legal_for(Mailer())
+    return lambda: legal_module.legal_router(legal)
+
+
+def _legal_admin() -> Callable[[], APIRouter]:
+    deps = LegalAdminDeps(legal=legal_for(Mailer()), store=legal_store, guards=(require_admin,))
+    return lambda: legal_module.legal_admin_router(deps)
+
+
+def _demo_session() -> Callable[[], APIRouter]:
+    accounts = FakeDemoAccounts(World())
+    deps = DemoSessionDeps(
+        accounts=lambda: accounts,
+        locale=lambda locale: locale or "de-CH",
+        client_address=demo_ip,
+        token_model=TokenResponse[DemoResponse],
+        me_model=DemoResponse,
+        now=lambda: NOW,
+    )
+    return lambda: demo_module.demo_session_router(deps)
+
+
+def _jobs() -> Callable[[], APIRouter]:
+    registry = jobs_registry()
+    guard = require_jobs_token(lambda: JOBS_TOKEN)
+    return lambda: jobs_module.jobs_router(registry, guards=(guard,))
+
+
+def _billing(make: Callable[..., APIRouter]) -> Callable[[], APIRouter]:
+    """kastlan's shape, every route on: the status with its standing, the plans marking the
+    current one, the cancel and the resume; the webhook's store, the operator's plan change."""
+    deps = BillingWorld().deps(company=True, in_app_cancel=True, mark_current_plan=True)
+    return lambda: make(deps)
+
+
 #: Each factory: the module whose ``DeferredRouter`` it makes, and what makes its router
 #: (deps built once, so every router a test makes stands on the same callables and models).
 FACTORIES: dict[str, tuple[ModuleType, Callable[[], Callable[[], APIRouter]]]] = {
@@ -163,6 +235,18 @@ FACTORIES: dict[str, tuple[ModuleType, Callable[[], Callable[[], APIRouter]]]] =
         lambda: lambda: version_module.version_router(version="0.34.0", changelog=None),
     ),
     "dev_switch.router.dev_switch_router": (dev_switch_module, _dev_switch),
+    # 0.34: round B's layer 2 and billing's.
+    "notifications.settings_router.notification_settings_router": (
+        notification_settings_module,
+        _notification_settings,
+    ),
+    "legal.router.legal_router": (legal_module, _legal),
+    "legal.router.legal_admin_router": (legal_module, _legal_admin),
+    "demo.router.demo_session_router": (demo_module, _demo_session),
+    "jobs.router.jobs_router": (jobs_module, _jobs),
+    "billing.router.billing_router": (billing_module, lambda: _billing(billing_module.billing_router)),
+    "billing.router.billing_webhook_router": (billing_module, lambda: _billing(billing_module.billing_webhook_router)),
+    "billing.router.billing_admin_router": (billing_module, lambda: _billing(billing_module.billing_admin_router)),
 }
 
 
