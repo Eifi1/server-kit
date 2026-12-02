@@ -11,6 +11,7 @@ from starlette import requests
 from starlette.datastructures import Headers
 
 from eifi1_server_kit.limiter import (
+    EDGE_TOKEN_PATTERN,
     FEEDBACK_COMMENTS_PER_HOUR,
     FEEDBACK_CRASHES_PER_HOUR,
     FEEDBACK_UPLOADS_PER_HOUR,
@@ -392,7 +393,7 @@ def test_a_short_header_is_logged_once_per_process(
 # ── vouched_hops: the edge token (0.28, keksdose audit 2026-10-12 B-1) ──────
 
 EDGE = "x-app-edge"
-TOKEN = "s3cret-edge-token"
+TOKEN = "s3cret-edge-token-as-token-urlsafe-makes"
 
 
 def _with_edge(xff: str, *edge_values: str) -> Headers:
@@ -506,6 +507,43 @@ def test_the_edge_settings_read_the_app_s_variables(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("DEMOAPP_TRUSTED_PROXY_HOPS", "-1")
     with pytest.raises(ValidationError):
         _AppSettings()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "short",  # no secret
+        "e" * 40 + "\n",  # `echo` into the secret store
+        "e" * 40 + " ",
+        "{http.request.uri}" + "e" * 32,  # a Caddy placeholder
+        "e" * 31 + "+/=",  # base64's alphabet, not URL-safe
+    ],
+)
+def test_a_token_caddy_would_mangle_refuses_to_load_and_is_never_quoted(
+    monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    """keksdose's and Kurvenschmiede's own fields' rule (0.34): refused at start, so an app can
+    drop its two fields for the mixin. The refusal shows the masked ``SecretStr``, never the
+    value — a malformed secret is still a secret."""
+    monkeypatch.setenv("DEMOAPP_EDGE_TOKEN", bad)
+    with pytest.raises(ValidationError, match="URL-safe") as refused:
+        _AppSettings()
+    assert bad.strip() not in str(refused.value) and "**********" in str(refused.value)
+    with pytest.raises(ValidationError):
+        EdgeSettings(edge_token=SecretStr(bad))
+
+
+def test_a_url_safe_token_of_32_or_more_and_none_at_all_load(monkeypatch: pytest.MonkeyPatch) -> None:
+    import secrets
+
+    token = secrets.token_urlsafe(32)
+    settings = EdgeSettings.model_validate({"edge_token": token})
+    assert settings.edge_token is not None and settings.edge_token.get_secret_value() == token
+    assert EDGE_TOKEN_PATTERN == r"[A-Za-z0-9_-]{32,}"
+    monkeypatch.setenv("DEMOAPP_EDGE_TOKEN", "")  # an empty variable is unset, as before
+    empty = _AppSettings().edge_token
+    assert empty is not None and empty.get_secret_value() == ""
+    assert EdgeSettings().edge_token is None
 
 
 def test_a_request_through_the_edge_is_keyed_on_the_address_the_edge_saw() -> None:

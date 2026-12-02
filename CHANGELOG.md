@@ -10,6 +10,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Changed
+
+* **limiter: `EdgeSettings.edge_token`, set, is 32 or more URL-safe characters, or the settings
+  refuse to load.** Caddy sets the edge header from the secret and reads `{…}` in it as a
+  placeholder, and a trailing newline makes every proxied request an invalid one; either way the
+  header stops matching and every caller shares the edge's window. keksdose and Kurvenschmiede
+  declared their own two fields for this pattern alone (`^(|[A-Za-z0-9_-]{32,})$`); with it on the
+  mixin they can inherit it (Kurvenschmiede's ask). `EDGE_TOKEN_PATTERN` is the rule. The refusal
+  shows `SecretStr('**********')`, never the value. Unset and empty load as before. Every app's
+  token is `secrets.token_urlsafe` (32 or 48 bytes) today, and no app inherits the mixin yet.
+
 ### Added
 
 * **database.schema: the command that steps a database ahead of the code back down

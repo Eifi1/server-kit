@@ -347,7 +347,8 @@ function `AuthDeps.client_address` and an app's own windows take — the wrapper
 (keksdose `rate_limit.client_ip`, Kurvenschmiede and Staunlabor `security.caller_address`,
 kastlan `auth_helpers.client_ip`). The settings are the **`EdgeSettings`** mixin:
 `trusted_proxy_hops` (0, the TCP peer; 0–10) and `edge_token` (a `SecretStr`, unset by
-default); an app's own settings with the same two names work too (`EdgeConfig`, a plain `str`
+default; set, 32 or more URL-safe characters, `EDGE_TOKEN_PATTERN`, or the settings refuse to
+load without quoting it — 0.34, the token Caddy would mangle); an app's own settings with the same two names work too (`EdgeConfig`, a plain `str`
 token included). `settings` may be a function answering them (`get_settings`), asked at every
 request, so a test that changes them is heard:
 

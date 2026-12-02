@@ -47,17 +47,19 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Mapping
-from typing import Protocol
+from typing import Annotated, Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, SecretStr
 from starlette.datastructures import Headers
 from starlette.requests import Request
 
 __all__ = [
+    "EDGE_TOKEN_PATTERN",
     "FEEDBACK_COMMENTS_PER_HOUR",
     "FEEDBACK_CRASHES_PER_HOUR",
     "FEEDBACK_UPLOADS_PER_HOUR",
@@ -375,6 +377,36 @@ def _warn_no_edge_token(trusted_hops: int, edge_header: str) -> None:
     )
 
 
+#: What an edge token is, matched whole (0.34; keksdose's and Kurvenschmiede's rule): 32 or more
+#: URL-safe characters, as ``secrets.token_urlsafe(32)`` makes. Caddy SETS the edge header from
+#: the secret (``header_up <edge_header> {$EDGE_TOKEN}``) and reads ``{…}`` in it as a placeholder,
+#: and a trailing newline (``echo`` into the secret store) makes every proxied request an invalid
+#: one: either way the header stops matching, and the edge is one caller again.
+EDGE_TOKEN_PATTERN = r"[A-Za-z0-9_-]{32,}"
+
+
+def _secret_first(value: Any) -> Any:
+    return SecretStr(value) if isinstance(value, str) else value
+
+
+def _caddy_safe(token: SecretStr | None) -> SecretStr | None:
+    value = "" if token is None else token.get_secret_value()
+    if value and not re.fullmatch(EDGE_TOKEN_PATTERN, value):
+        raise ValueError(
+            "the edge token is 32 or more URL-safe characters (letters, digits, '-' and '_'), "
+            "as secrets.token_urlsafe(32) makes: Caddy reads '{…}' in a header value as a "
+            "placeholder, and a newline or a space makes the header it sets an invalid one"
+        )
+    return token
+
+
+#: :data:`EDGE_TOKEN_PATTERN` checked on the ``SecretStr``, never on the ``str``: the token is
+#: wrapped BEFORE the check, so a refusal shows ``SecretStr('**********')``. A field validator
+#: would run outside that wrapping and quote the value it refused — a malformed secret is still
+#: a secret.
+_EdgeToken = Annotated[SecretStr | None, AfterValidator(_caddy_safe), BeforeValidator(_secret_first)]
+
+
 class EdgeSettings(BaseModel):
     """The proxies in front of the app, for the app's settings to INHERIT, so each reads its own
     variables (``KEKSDOSE_TRUSTED_PROXY_HOPS``, ``STAUNLABOR_EDGE_TOKEN``)::
@@ -397,8 +429,10 @@ class EdgeSettings(BaseModel):
     #: What proves a request came through the edge proxy, which SETS the app's edge header to it
     #: (:func:`vouched_hops`): only then are more than one of the hops above trusted. A secret,
     #: from the secret store. Unset with more than one hop, every request counts one hop, and
-    #: every caller shares the edge's window: the safe error.
-    edge_token: SecretStr | None = None
+    #: every caller shares the edge's window: the safe error. Set, it is
+    #: :data:`EDGE_TOKEN_PATTERN` or the settings refuse to load (0.34): a token Caddy would
+    #: mangle is refused at start, not found by a window that quietly counts everyone as one.
+    edge_token: _EdgeToken = None
 
 
 class EdgeConfig(Protocol):
