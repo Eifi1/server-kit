@@ -225,6 +225,9 @@ async def test_each_caller_s_unsubscribes_are_limited(world: World) -> None:
             ).status_code == 200
         refused = await client.post(f"/api/v1/notifications/unsubscribe/{token}/all", headers={"X-Caller": "a"})
         assert refused.status_code == 429 and "Retry-After" in refused.headers
+        # The kit's 429 (0.34.1): the sentence names the wait the header says, and no code.
+        wait = refused.headers["Retry-After"]
+        assert refused.json() == {"detail": f"Too many unsubscribe requests — please try again in {wait} seconds."}
         other = await client.post(f"/api/v1/notifications/unsubscribe/{token}", headers={"X-Caller": "b"})
         assert other.status_code == 200
     assert Budget(20, 60) == UNSUBSCRIBE_LIMIT
@@ -241,6 +244,47 @@ async def test_the_window_may_be_off_and_the_peer_is_the_default_address(world: 
     async with httpx.AsyncClient(transport=peerless, base_url="http://test") as client:
         assert (await client.post(f"/api/v1/notifications/unsubscribe/{token}")).status_code == 200
         assert (await client.post(f"/api/v1/notifications/unsubscribe/{token}")).status_code == 429
+
+
+async def test_the_window_may_be_the_app_s_read_per_request_and_emptied_with_its_limits(world: World) -> None:
+    """0.34.1: Kurvenschmiede's ``app.state.auth_limiters.unsubscribe``, which its test seam
+    empties; the router's own ``unsubscribe_limit`` is not read then."""
+
+    def address(request: Request) -> str:
+        return request.headers.get("x-caller", "unknown")
+
+    app = app_for(
+        world,
+        unsubscribe_window=lambda request: request.app.state.limiters.get("unsubscribe"),
+        unsubscribe_limit=Budget(1, 60),
+        unsubscribe_throttled=lambda seconds: f"Too many unsubscribe requests. Try again in {seconds} seconds.",
+        client_address=address,
+    )
+    window = Budget(2, 60).limiter()
+    app.state.limiters = {"unsubscribe": window}
+    token = unsubscribe_token(SECRET, 1, "feedback_answered")
+    url = f"/api/v1/notifications/unsubscribe/{token}"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert [(await client.post(url, headers={"X-Caller": "a"})).status_code for _ in range(3)] == [200, 200, 429]
+        assert window.count("a") == 2
+        refused = await client.post(f"{url}/all", headers={"X-Caller": "a"})
+        wait = refused.headers["Retry-After"]
+        assert refused.json() == {"detail": f"Too many unsubscribe requests. Try again in {wait} seconds."}
+        window.reset()
+        assert (await client.post(url, headers={"X-Caller": "a"})).status_code == 200
+        # A window of None from the app charges nothing.
+        app.state.limiters = {}
+        assert [(await client.post(url, headers={"X-Caller": "a"})).status_code for _ in range(3)] == [200] * 3
+
+
+async def test_the_429_may_be_the_app_s_own_sentence(world: World) -> None:
+    app = app_for(world, unsubscribe_limit=Budget(1, 60), unsubscribe_throttled="Slow down.")
+    token = unsubscribe_token(SECRET, 1, "feedback_answered")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.post(f"/api/v1/notifications/unsubscribe/{token}")).status_code == 200
+        refused = await client.post(f"/api/v1/notifications/unsubscribe/{token}")
+    assert (refused.status_code, refused.json()) == (429, {"detail": "Slow down."})
+    assert "Retry-After" in refused.headers
 
 
 async def test_knobs_beside_the_switches(world: World) -> None:

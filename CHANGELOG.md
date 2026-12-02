@@ -25,6 +25,19 @@ entry in the Conventional Commit; this file is assembled from them at release.
   keksdose's and kastlan's feedback loops leave out of their raw `INSERT`s. Kurvenschmiede drops
   its `sent_at` override in `domain/models/legal_change.py`.
 
+* **notifications.settings_router (Kurvenschmiede): the unsubscribe window may be the app's, and
+  its 429 names the wait.** The window lived in the router, one per router and so per process for
+  an app that builds its routers at import: a test suite could not empty it, and Kurvenschmiede
+  turned it off (`unsubscribe_limit=None`) for a guard of its own. `NotificationSettingsDeps`
+  takes `unsubscribe_window`, the app's window read per request (`lambda request:
+  request.app.state.auth_limiters.unsubscribe`), so it lives and is reset with the app's other
+  limits; without it the router's own window holds as before. The 429 stays the kit's
+  `ThrottledError` (`Retry-After`, `{"detail": …}`, no code), its sentence now naming the seconds
+  the header says ("Too many unsubscribe requests — please try again in N seconds.") where it said
+  "in a moment"; `unsubscribe_throttled` takes the app's (a string, or a function of the
+  seconds). Kurvenschmiede deletes `_limit` and `unsubscribe_limit=None` in
+  `adapters/api/notifications_router.py` and passes its window and sentence instead.
+
 ## [0.34.0] (2026-12-02)
 
 ### Changed
