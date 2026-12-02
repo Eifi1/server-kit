@@ -46,9 +46,11 @@ from the `server-kit-api.json` each release carries ([Developing](#developing)).
 ## Compatibility with ui-kit
 
 The frontend half, [`@eifi1/ui-kit`](https://github.com/Eifi1/ui-kit), is a separate
-package with its own version and changelog. **server-kit 0.33 ↔ ui-kit 0.67**, released together as
-round A of the kit inventory: ui-kit 0.67's `describeApiFailure` reads 0.33's `error_id`, and its
-showcase still documents server-kit 0.32's API export until its next sync. ui-kit 0.65 was
+package with its own version and changelog. **server-kit 0.34 ↔ ui-kit 0.68**, released together as
+round B and the chosen round-C parts of the kit inventory: ui-kit 0.68's `/accounts` hooks read 0.34's
+billing layer 2, notification settings, legal changes, demo start and tour routes, and its showcase
+documents server-kit 0.33's API export until its next sync. server-kit 0.33 ↔ ui-kit 0.67 was
+round A: ui-kit 0.67's `describeApiFailure` reads 0.33's `error_id`. ui-kit 0.65 was
 tested against server-kit 0.32's API export, and its `@eifi1/ui-kit/accounts` reads
 the account routes (0.29), the admin half (`user_admin_router`, 0.30), the daily jobs and the
 feedback tables (0.31), and the two-factor sign-in with its backup codes and the opt-in teams
@@ -3550,7 +3552,7 @@ Apps depend on a **published** version — the wheel attached to a tagged GitHub
 never on a path outside their repository (a build must not need anything beside it):
 
 ```sh
-uv add "eifi1-server-kit @ https://github.com/Eifi1/server-kit/releases/download/v0.33.1/eifi1_server_kit-0.33.1-py3-none-any.whl"
+uv add "eifi1-server-kit @ https://github.com/Eifi1/server-kit/releases/download/v0.34.0/eifi1_server_kit-0.34.0-py3-none-any.whl"
 ```
 
 With the image guard, the Resend client, the Paddle client, a router, the sync stamping (`[sync]`, 0.15), a cloud object store (`[gcs]`, `[s3]`, 0.26) the account layer's passkeys and ready tables (`[passkeys]`, `[sql]`, 0.29, with `[fastapi]`) its ready signer and hasher (`[jwt]`, `[bcrypt]`, 0.30) or its two-factor seal and encryption at rest (`[seal]`, 0.32 and 0.34), name the extra: `"eifi1-server-kit[billing,fastapi,images,mail] @ https://…/eifi1_server_kit-<version>-py3-none-any.whl"` (kastlan `[billing,fastapi,images,mail,sync]`, keksdose `[billing,fastapi,images]`, Kurvenschmiede `[billing,fastapi,mail]`). uv writes the two halves apart: the dependency with its extras in `[project] dependencies`, the wheel's URL in `[tool.uv.sources]`:
@@ -3560,7 +3562,7 @@ With the image guard, the Resend client, the Paddle client, a router, the sync s
 dependencies = ["eifi1-server-kit[billing,fastapi,images]"]
 
 [tool.uv.sources]
-eifi1-server-kit = { url = "https://github.com/Eifi1/server-kit/releases/download/v0.33.1/eifi1_server_kit-0.33.1-py3-none-any.whl" }
+eifi1-server-kit = { url = "https://github.com/Eifi1/server-kit/releases/download/v0.34.0/eifi1_server_kit-0.34.0-py3-none-any.whl" }
 ```
 
 **Moving to a new release** (kastlan's 0.51 adoption): edit the URL in `[tool.uv.sources]` —

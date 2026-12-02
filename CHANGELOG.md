@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.34.0] (2026-12-02)
+
 ### Changed
 
 * **database.schema (Kurvenschmiede): a refusing `check_schema` waits as long as the database
@@ -19,8 +21,6 @@ entry in the Conventional Commit; this file is assembled from them at release.
   reach is still not knowing — the boot goes on (Marcel: the app works on without its database) —
   but is said at WARNING when refusing, by the error's class only (its text may carry the URL);
   before, it was skipped without a word. Kurvenschmiede's own probe in front of the check goes.
-
-### Changed
 
 * **app_routes: the kit's own routers are `DeferredRouter`s, so an app that mounts them builds
   each of their routes once.** `auth_router`, `invitations_admin_router`, `account_jobs_router`,
@@ -57,8 +57,6 @@ entry in the Conventional Commit; this file is assembled from them at release.
   contract suites; `billing` gains kastlan's two shapes, `PayerPlanOut` (`current`) and
   `BillingStatusWithStanding`. The README says per app what it deletes and calls instead.
 
-### Added
-
 * **metrics (round C of the kit inventory): OpenTelemetry metrics pushed over OTLP/HTTP, the
   `otel` extra.** keksdose's `infrastructure/metrics.py`, its generic part. `MetricsSettings`
   (keksdose's eight `metrics_*` settings, the headers a `SecretStr`, percent-decoded by
@@ -75,8 +73,6 @@ entry in the Conventional Commit; this file is assembled from them at release.
   never raising. `capture_metrics` for an app's tests: an in-memory reader, no thread, no network.
 * **request_log: `method_label`**, the method as a label (`OTHER` for one no route can have),
   shared by the request log and the metrics.
-
-### Added
 
 * **at_rest (round C of the kit inventory, Marcel's decision of 2026-12-01): encryption at rest,
   Kurvenschmiede's key ring with ids and rotation.** `KeyRing` / `parse_key_ring` seal with the
@@ -124,8 +120,6 @@ entry in the Conventional Commit; this file is assembled from them at release.
   shows `SecretStr('**********')`, never the value. Unset and empty load as before. Every app's
   token is `secrets.token_urlsafe` (32 or 48 bytes) today, and no app inherits the mixin yet.
 
-### Added
-
 * **database.testing: `empty_tables(url_or_engine, metadata, *, drop_stray_tables=False)`.** An
   engine instead of the URL empties on it and leaves it open (Kurvenschmiede's harness empties on
   the engine the test then uses). `drop_stray_tables=True` drops the default schema's tables
@@ -153,8 +147,6 @@ entry in the Conventional Commit; this file is assembled from them at release.
   && uv run alembic downgrade 0048"); without one the advice stays in words, as in 0.33, since a
   downgrade drops what the newer revisions added. Kurvenschmiede's local text named it before
   0.33.
-
-### Added
 
 * **assistant (round C of the kit inventory, B9): the help assistant, keksdose's and kastlan's
   port of it as one package.** The corpus and its search (`HelpCorpus`, `SearchTuning`: keksdose's
