@@ -133,6 +133,10 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # The inbox's routes and the queue's jobs route (0.16), behind the `fastapi` extra; the
     # inbox's port, the queue and its service come with `eifi1_server_kit.notifications`.
     ("eifi1_server_kit.notifications.router", "docs/notifications-harmonization.md", "§10.1, §10.4"),
+    # The settings and the one-click unsubscribe (0.34, round B), behind the `fastapi` extra; the
+    # switches' table and store behind `sql`; their port and flows come with the package.
+    ("eifi1_server_kit.notifications.settings_router", "docs/notifications-harmonization.md", "§3.2, §3.6, §3.8"),
+    ("eifi1_server_kit.notifications.sql", "docs/notifications-harmonization.md", "§3.2"),
     ("eifi1_server_kit.feedback", "docs/feedback-harmonization.md", "§3, §11"),
     # Layer 2's routes, behind the `fastapi` extra; its ports and service come with
     # `eifi1_server_kit.feedback`.

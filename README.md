@@ -2424,6 +2424,58 @@ account the same 404 (and its row deleted), a row marked gone claimable for
 and the app deletes an account's push rows on "sign out everywhere", deactivation and
 erasure.
 
+### `eifi1_server_kit.notifications` — layer 2: the switches, the settings and unsubscribe routes
+
+keksdose, Kurvenschmiede and kastlan wrote the same four routes over a table of switches —
+`GET`/`PATCH /notifications/settings` and `POST /notifications/unsubscribe/{token}` (+ `/all`) —
+with the kit's rules inside, under three table names (0.34, round B of the kit inventory). The
+port and the flows come with the package (`notifications.switches`, no FastAPI, no SQLAlchemy),
+the table with the `sql` extra (`notifications.sql`), the routes with the `fastapi` extra
+(`notifications.settings_router`):
+
+```python
+from eifi1_server_kit.notifications import NotificationSettingsUpdate
+from eifi1_server_kit.notifications.settings_router import NotificationSettingsDeps, notification_settings_router
+from eifi1_server_kit.notifications.sql import NotificationSwitchColumns, SqlNotificationSwitchStore
+
+
+class NotificationPreference(NotificationSwitchColumns, TimestampMixin, Base):  # Kurvenschmiede: e-mail only
+    __tablename__ = "notification_preferences"
+
+
+class NotificationSettingsPatch(NotificationSettingsUpdate):
+    registry = TYPES
+
+
+async def switch_store(session: RequestSession) -> SqlNotificationSwitchStore[NotificationPreference]:
+    return SqlNotificationSwitchStore(session, NotificationPreference, accounts=User)
+
+
+async def account_types(user: User = Depends(get_current_user)) -> NotificationTypes:
+    return receivable_types(user)
+
+
+mount(app, notification_settings_router(NotificationSettingsDeps(
+    store=switch_store, current_user_id=current_user_id, types=account_types, body=NotificationSettingsPatch,
+    secret=lambda: get_settings().unsubscribe_secret, guards=(not_in_the_demo("notification settings"),),
+    client_address=caller_address(get_settings, edge_header="x-kurvenschmiede-edge"),
+)), prefix="/api/v1")
+```
+
+| Part | What |
+|---|---|
+| The table (`notifications.sql`) | `NotificationSwitchColumns`: `user_id` (FK to `__accounts_table__`, ON DELETE CASCADE), the type id `VARCHAR(40)` in the column `__type_column__` names (`notification_type`; kastlan's `type_id` — the attribute is `notification_type` either way), `PRIMARY KEY (user_id, <type column>)` from `table_args()`, `email` NULL when unset. `InAppSwitchColumn` (`app`), `PushSwitchColumn` (`push`) beside it as the app has the channels. Kurvenschmiede's `notification_preferences` and kastlan's `notification_type_settings` to the column (Alembic finds nothing to change) |
+| The store (`notifications.sql`) | `SqlNotificationSwitchStore(session, model, *, accounts)` over any model with `user_id`, `notification_type` and the switches it has (a switch it lacks reads unset; a value for it is a `ValueError`): `stored(user_id)`, `stored_for(user_ids)` (one query, for a fan-out's `plan_delivery`), `write(user_id, changed)` (a type whose switches are all unset loses its row, so a changed default reaches it; flushes), `account_exists(user_id)` |
+| Port and flows (`notifications`, from `.switches`) | `NotificationSwitchStore` (those three, but `stored_for`); `NotificationSwitches(store, registry)`: `switches(user_id, types)`, `update(user_id, types, patch)` (the kit's 422s before anything is written), `stop_emails(user_id, *, type_id=None)` (that type's e-mail off, or every type's that sends mail; the other switches kept; a gone account left alone), `unsubscribe(secret, token, *, every=False)` → `Unsubscribed {stopped: "these" \| "all"}` (no secret or a bad token: `UnsubscribeTokenError` 400; a valid one answered the same whatever changed); `UnsubscribeSecret` |
+| Routes (`notifications.settings_router`) | `NotificationSettingsDeps(store=, current_user_id=, types=, body=, secret=, response=NotificationSettingsResponse, knobs=None, unsubscribe_store=None, guards=(), unsubscribe_guards=(), unsubscribe_limit=UNSUBSCRIBE_LIMIT, client_address=<the TCP peer>)`, `notification_settings_router(deps, *, prefix="/notifications")`. `guards` on the two settings routes (Kurvenschmiede refuses a demo the GET too), `unsubscribe_guards` on the two public ones after the router's own window (`UNSUBSCRIBE_LIMIT`, keksdose's 20 a minute per caller, 429 with `Retry-After`; `None` turns it off). The `PATCH` checks rule 3 for every field before anything is written (`types: null`, and `digest_cadence: null` where the body has it). **Knobs** beside `types` (keksdose's quiet hours, digest cadence, threshold): `knobs`, a dependency answering a `NotificationKnobStore` (`read(user_id)`, `write(user_id, updates)`), with the app's `body` and `response`; a body with fields of its own and no `knobs`, or with no `registry`, is refused when the router is built. No GET unsubscribes |
+| Testing (`notifications.testing`) | `InMemoryNotificationSwitchStore(rows, *, accounts=None)` (`writes` logged), `check_notification_switch_store(store, *, user_id, other_user_id, missing_user_id, channels=("app", "push", "email"))`, the port's contract suite |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `NotificationPreference`'s columns; `notification_service`'s `_stored`, `settings_of`, `_write`, `update_settings`, `unsubscribe`; `notifications_router.py`; `AuthLimiters.unsubscribe` (the router's window) | the model above, `notification_settings_router` with `not_in_the_demo` as its guard; `_tell` reads `SqlNotificationSwitchStore.stored_for`. Its token signs with `jwt_secret`: pass that as `secret` for the links already sent, and move to a dedicated `unsubscribe_secret` when a rotation may end them (the kit's advice since 0.17) |
+| kastlan (after its pause) | `NotificationTypeSetting`'s columns (`__type_column__ = "type_id"`, `InAppSwitchColumn`), `NotificationSettingsService`, `notification_settings_router.py` | the same; `unsubscribe_store` on its system session; its demo refusal stays central |
+| keksdose | `notification_preferences_service`'s `_rows`, `_stored`, `get_switches`, `patch_switches`, `stop_emails`, `settings_resource`; the four routes in `notifications_router.py` (the devices, the push key, the test and the inbox stay) | its model with `InAppSwitchColumn`, `PushSwitchColumn` (its surrogate `id` and named unique constraint in `table_args()`), `notification_settings_router` with `body`/`response` its `NotificationSettingsUpdate`/`Response` and `knobs` over its `notification_settings` row, `unsubscribe_store` under `bypass_rls_for`; `switches_of` and `recipient_choices` stay (the fan-outs) |
+
 ### `eifi1_server_kit.tours`
 
 Tour progress on the account (0.15, tours contract §10): ui-kit's `useTourProgress` with an

@@ -12,6 +12,20 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Added
 
+* **notifications (round B of the kit inventory): the switches' table, the settings and the
+  one-click unsubscribe routes.** `notifications.switches` (re-exported):
+  `NotificationSwitchStore`, the port, and `NotificationSwitches(store, registry)` — `switches`,
+  `update`, `stop_emails`, `unsubscribe` → `Unsubscribed {stopped}`. `notifications.sql`:
+  `NotificationSwitchColumns` (the type's column named by `__type_column__`, so kastlan's
+  `type_id` fits), `InAppSwitchColumn`, `PushSwitchColumn` — Kurvenschmiede's and kastlan's tables
+  to the column — and `SqlNotificationSwitchStore` (a type with every switch unset loses its row;
+  `stored_for` for a fan-out). `notifications.settings_router.notification_settings_router`:
+  `GET`/`PATCH /notifications/settings` (with the app's knobs through `NotificationKnobStore`) and
+  `POST /notifications/unsubscribe/{token}` and `…/all` behind a per-caller window
+  (`UNSUBSCRIBE_LIMIT`). `notifications.testing`: `InMemoryNotificationSwitchStore` and
+  `check_notification_switch_store`. The four routes keksdose, Kurvenschmiede and kastlan each
+  wrote.
+
 * **legal (round B of the kit inventory): the record of who was mailed, the admin's send and the
   daily send.** `legal` is a package now (its 0.22 names unchanged). `legal.service`:
   `LegalChanges(changes, *, mailer, app_name, app_base_url, today, …)` — `announcements()`,
