@@ -8,10 +8,14 @@ kept as the proof the notice the terms promise went out.
 * :class:`LegalChangeMailColumns` — ``change_key`` ``VARCHAR(40)``
   (:attr:`~eifi1_server_kit.legal.LegalChange.key`, ``terms:2026-12-15``) and ``user_id`` (a
   ``CASCADE`` foreign key to the accounts, indexed: an erased account is owed nothing), the
-  primary key in that order, and ``sent_at`` (the database's ``now()`` too, for a raw insert).
-  Kurvenschmiede's table to the column; keksdose's ``change_key`` is ``VARCHAR(32)`` and
-  kastlan's ``user_id`` has no index of its own, so each either overrides the one attribute in
-  its model or lets its next migration widen the column or add the index.
+  primary key in that order, and ``sent_at`` (the application's ``utc_now``, which the store
+  always writes itself: no default in the database since 0.34.1, so an app that decides every
+  default in its model — Kurvenschmiede's migration ``0025`` — needs no migration and no
+  override). Kurvenschmiede's table to the column; keksdose's ``change_key`` is
+  ``VARCHAR(32)`` and kastlan's ``user_id`` has no index of its own, so each either overrides
+  the one attribute in its model or lets its next migration widen the column or add the
+  index. Their ``DEFAULT now()``, written by their own migrations, may stay: neither compares
+  server defaults, and nothing of the kit's reads it.
 * :class:`SqlLegalChangeMails` — :class:`~eifi1_server_kit.legal.service.LegalChangeMailStore`
   over the app's model and its account model: the recipients (active, never a demo, with an
   address, no deletion pending — the columns the account model has), the ids mailed, the record
@@ -60,7 +64,9 @@ class LegalChangeMailColumns(_PointsAtAccounts):
     def user_id(cls) -> Mapped[int]:
         return mapped_column(ForeignKey(cls._account_id(), ondelete="CASCADE"), primary_key=True, index=True)
 
-    sent_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utc_now, server_default=func.now(), nullable=False)
+    #: When the transport took the mail: the store writes it (and an ORM insert gets
+    #: ``utc_now``); no ``server_default``, so the model alone decides it (0.34.1).
+    sent_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utc_now, nullable=False)
 
 
 def _record(model: type[LegalChangeMailColumns], values: dict[str, Any], dialect: str) -> Insert:

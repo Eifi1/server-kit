@@ -1,6 +1,7 @@
 """The legal change's ``sql`` extra (0.34): ``legal_change_mails`` as a mixin and the store over it,
 on SQLite in memory with foreign keys on. Kurvenschmiede's table to the column — Alembic's
-comparison of its model with the kit's finds nothing to change."""
+comparison of its model with the kit's finds nothing to change, server defaults compared too
+(0.34.1: ``sent_at`` has none)."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from typing import Any, cast
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import DateTime, ForeignKey, MetaData, String, Table, event, select
+from sqlalchemy import DateTime, ForeignKey, MetaData, String, Table, event, inspect, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -135,13 +136,12 @@ def test_the_module_names_its_extra_without_sqlalchemy(monkeypatch: pytest.Monke
 
 
 def test_the_table_is_kurvenschmiedes_to_the_column() -> None:
-    # The kit adds the database's own now() for a raw insert, which no comparison of a database
-    # with its models reads (Alembic compares no server defaults unless asked).
-    kit = _ddl(LegalChangeMail).replace(" DEFAULT now()", "").replace(",", "")
+    kit = _ddl(LegalChangeMail).replace(",", "")
     assert sorted(kit.splitlines()) == sorted(_ddl(_KsLegalChangeMail).replace(",", "").splitlines())
     ddl = _ddl(LegalChangeMail)
     assert "change_key VARCHAR(40) NOT NULL" in ddl
-    assert "sent_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL" in ddl
+    # No DEFAULT (0.34.1): Kurvenschmiede decides every default in its model (its migration 0025).
+    assert "sent_at TIMESTAMP WITH TIME ZONE NOT NULL" in ddl
     assert "PRIMARY KEY (change_key, user_id)" in ddl
     assert "FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE" in ddl
     assert "CREATE INDEX ix_legal_change_mails_user_id ON legal_change_mails (user_id)" in ddl
@@ -153,7 +153,8 @@ def test_alembic_finds_nothing_to_change_between_kurvenschmiede_s_model_and_the_
     engine = create_engine("sqlite://")
     _metadata(_KsUser, _KsLegalChangeMail).create_all(engine)
     with engine.connect() as connection:
-        context = MigrationContext.configure(connection, opts={"compare_type": True})
+        # Kurvenschmiede's env.py compares server defaults, and so does this.
+        context = MigrationContext.configure(connection, opts={"compare_type": True, "compare_server_default": True})
         assert compare_metadata(context, _metadata(_KsUser, LegalChangeMail)) == []
     engine.dispose()
 
@@ -197,6 +198,23 @@ async def test_each_record_is_committed_as_it_goes(engine: AsyncEngine, session:
         rows = (await other.execute(select(LegalChangeMail.user_id, LegalChangeMail.sent_at))).all()
     assert sorted(user_id for user_id, _ in rows) == owed
     assert all(sent_at.tzinfo is not None for _, sent_at in rows)
+
+
+async def test_the_store_writes_sent_at_itself_on_a_table_with_no_database_default(
+    engine: AsyncEngine, session: AsyncSession
+) -> None:
+    """0.34.1: the database has no default for ``sent_at``, so the store's record and an ORM
+    insert naming none are what write it — the moment of the record, in UTC."""
+    async with engine.connect() as connection:
+        columns = await connection.run_sync(lambda sync: inspect(sync).get_columns("legal_change_mails"))
+    assert {column["name"]: column["default"] for column in columns}["sent_at"] is None
+    owed, _ = await _people(session, User)
+    before = datetime.now(UTC)
+    await SqlLegalChangeMails(session, LegalChangeMail, accounts=User).record_sent(TERMS.key, owed[0])
+    session.add(LegalChangeMail(change_key="privacy:2027-01-05", user_id=owed[1]))
+    await session.commit()
+    stamps = (await session.scalars(select(LegalChangeMail.sent_at).order_by(LegalChangeMail.user_id))).all()
+    assert len(stamps) == 2 and all(before <= stamp <= datetime.now(UTC) for stamp in stamps)
 
 
 async def test_the_rows_go_with_the_account(session: AsyncSession) -> None:

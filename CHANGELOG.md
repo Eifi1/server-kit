@@ -10,6 +10,21 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Fixed
+
+* **legal.sql (Kurvenschmiede): `LegalChangeMailColumns.sent_at` puts no default into the
+  database.** 0.34.0 gave it `server_default=now()` "for a raw insert" beside `default=utc_now`, so
+  an app that decides every default in its model and none in the database (Kurvenschmiede since
+  its migration `0025`, with a test over every revision) had to write a migration for it and then
+  override the column to take it off again; the README's "Alembic finds nothing to change" was
+  wrong for it. The store writes `sent_at` itself on every record, and an ORM insert gets
+  `utc_now`, so nothing changes for a kit caller. keksdose's and kastlan's own `DEFAULT now()`,
+  from their migrations, may stay: neither compares server defaults. A test now finds every
+  public column mixin of the kit and holds it to the rule: a database default only where a
+  writer outside the kit needs one — `FeedbackReplyColumns`' `kind` and `created_at`, which
+  keksdose's and kastlan's feedback loops leave out of their raw `INSERT`s. Kurvenschmiede drops
+  its `sent_at` override in `domain/models/legal_change.py`.
+
 ## [0.34.0] (2026-12-02)
 
 ### Changed
