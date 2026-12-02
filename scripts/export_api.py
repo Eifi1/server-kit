@@ -175,10 +175,11 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     ("eifi1_server_kit.dependency_check", None, None),
     ("eifi1_server_kit.database.local_setup", None, None),
     # The help assistant (0.34), keksdose's and kastlan's port of it: no ui-kit contract yet. The
-    # corpus script's helpers and the routes (the `fastapi` extra).
+    # corpus script's helpers, the routes (the `fastapi` extra) and Gemini (the `gemini` extra).
     ("eifi1_server_kit.assistant", None, None),
     ("eifi1_server_kit.assistant.corpus_build", None, None),
     ("eifi1_server_kit.assistant.router", None, None),
+    ("eifi1_server_kit.assistant.gemini", None, None),
 )
 
 Json = dict[str, Any]

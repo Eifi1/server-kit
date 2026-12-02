@@ -7,7 +7,8 @@ the turns stored in the app's tables and their cost in its ledger.
 * the corpus and its search (:class:`HelpCorpus`, :class:`SearchTuning`, :class:`Topic`) and,
   for the app's generator script, :mod:`eifi1_server_kit.assistant.corpus_build`;
 * the model port (:class:`AssistantModel`, :class:`AssistantAnswer`, :class:`Turn`, the
-  errors) with its corpus-only adapter :class:`CorpusAssistant`;
+  errors) with its corpus-only adapter :class:`CorpusAssistant`; the Gemini adapter is
+  ``eifi1_server_kit.assistant.gemini`` (the ``gemini`` extra), not re-exported;
 * the prompt's per-question half and the reply's reading (:func:`build_prompt`,
   :func:`answer_from_reply`); the app's system prompts as :class:`AssistantPrompts`;
 * named data tools (:class:`ToolSpec`, :class:`Toolkit`, :class:`DataAccess`,

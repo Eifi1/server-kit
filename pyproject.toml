@@ -76,6 +76,11 @@ bcrypt = ["bcrypt>=4.0.0"]
 # seals or opens; the errors, the AAD and the two-factor routes need nothing. keksdose's floor,
 # no ceiling.
 seal = ["cryptography>=42"]
+# `assistant.gemini.GeminiAssistant` (0.34), the help assistant's model port on Gemini through
+# Vertex AI with Google's own client (keyless: Application Default Credentials). Imported only by
+# that module; the corpus, the service, the tools, the price book and the routes need nothing.
+# Both apps' floor, no ceiling.
+gemini = ["google-genai>=1.0.0"]
 
 [project.urls]
 Contract = "https://github.com/Eifi1/ui-kit/blob/main/docs/feedback-harmonization.md"
@@ -105,6 +110,9 @@ dev = [
     # the lock below sits at or past the newest version any app runs. Raise it after a
     # green `scripts/check.sh` on the next release, never past one that has not run.
     "fastapi>=0.115.0,<0.158",
+    # The `gemini` extra, so `GeminiAssistant` is tested against the client's own request types
+    # (the config, the function declarations, the parts) through a stub client: no network.
+    "google-genai>=1.0.0",
     # The `gcs` extra, so `GcsObjectStore` is tested against the client's own exceptions and
     # its keyless default construction, through a stub client: no network, no bucket.
     "google-cloud-storage>=3.0.0",
