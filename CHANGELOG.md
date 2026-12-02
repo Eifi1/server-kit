@@ -38,6 +38,16 @@ entry in the Conventional Commit; this file is assembled from them at release.
   seconds). Kurvenschmiede deletes `_limit` and `unsubscribe_limit=None` in
   `adapters/api/notifications_router.py` and passes its window and sentence instead.
 
+* **demo.router (Kurvenschmiede): an app's own answer models type-check.** `DemoSessionDeps`'
+  `token_model` and `me_model` were typed as the kit's `TokenResponse[Any]` and `UserResponse`, so
+  a model the app writes out rather than subclasses (Kurvenschmiede's, for its frontend's mirror
+  test) needed `# type: ignore[arg-type]` on both. They are `type[BaseModel]` now, defaults
+  unchanged; what the narrower type promised is checked when the router is built instead: a
+  `token_model` without `access_token`, `refresh_token`, `user` or `expires_at` (which the route
+  writes, and a model without would silently drop) is a `TypeError`. A test module mypy checks
+  builds the deps from spelled-out models with no ignore. Kurvenschmiede deletes the two
+  `# type: ignore[arg-type]` in `adapters/api/demo_router.py`.
+
 ## [0.34.0] (2026-12-02)
 
 ### Changed

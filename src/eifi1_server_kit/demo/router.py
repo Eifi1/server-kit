@@ -16,7 +16,9 @@ token back — no refresh token: a throwaway account gets no second credential (
     app.state.demo_gate = DemoGate(get_settings())
     install_account_layer(app, auth_deps)  # the session is started on the app's account layer
 
-``201`` with the app's token model (``refresh_token`` ``null``, ``expires_at`` the account's end);
+``201`` with the app's token model (``refresh_token`` ``null``, ``expires_at`` the account's end) —
+any pydantic model with the answer's fields, the kit's ``TokenResponse[...]`` or one the app writes
+out (Kurvenschmiede's, for its frontend's mirror test), as ``me_model`` is any for the ``user`` in it;
 the gate's refusals are its :class:`~eifi1_server_kit.demo.DemoError` (404 ``demo_disabled``, 429
 ``demo_rate_limited`` with ``Retry-After``, 429 ``demo_capacity``, 503 ``demo_not_ready``). The
 caller's address is the window's key: counted from the right of ``X-Forwarded-For``
@@ -57,6 +59,8 @@ logger = logging.getLogger("eifi1_server_kit.demo")
 DEMO_SESSION_PATH = "/demo-session"
 #: The longest user agent a session row keeps.
 _DEVICE_LENGTH = 255
+#: What the route writes into ``token_model``: a model without one of them would drop it.
+_ANSWER_FIELDS = ("access_token", "expires_at", "refresh_token", "user")
 
 
 class DemoSessionRequest(BaseModel):
@@ -99,10 +103,14 @@ class DemoSessionDeps:
     #: The caller's address for the gate's window: the TCP peer by default, the kit's
     #: ``caller_address`` behind a proxy.
     client_address: Callable[[Request], str] = _peer
-    #: The answer: the app's ``TokenResponse[...]``, as its account routes answer a session.
-    token_model: type[TokenResponse[Any]] = TokenResponse
-    #: The ``user`` in it: the app's ``UserResponse``, as ``AuthDeps.me_model``.
-    me_model: type[UserResponse] = UserResponse
+    #: The answer: the app's ``TokenResponse[...]``, as its account routes answer a session, or
+    #: its own model with the same fields (0.34.1: any ``BaseModel``, so a model the app writes
+    #: out type-checks; one without ``access_token``, ``refresh_token``, ``user`` or
+    #: ``expires_at`` is a :class:`TypeError` when the router is built).
+    token_model: type[BaseModel] = TokenResponse
+    #: The ``user`` in it: the app's ``UserResponse``, as ``AuthDeps.me_model``, or its own model
+    #: (0.34.1: any ``BaseModel``), read from the account row.
+    me_model: type[BaseModel] = UserResponse
     #: Awaited after the session started, with the request and the account: keksdose's "Demo
     #: started" event. Its failure is the start's.
     started: Callable[[Request, Any], Awaitable[object]] | None = None
@@ -114,8 +122,11 @@ class DemoSessionDeps:
 def demo_session_router(
     deps: DemoSessionDeps, *, prefix: str = "/auth", tags: tuple[str, ...] = ("auth",)
 ) -> APIRouter:
-    """``POST /demo-session`` on ``DeferredRouter(prefix=prefix, tags=tags)``."""
+    """``POST /demo-session`` on ``DeferredRouter(prefix=prefix, tags=tags)``; a
+    :class:`TypeError` for a ``token_model`` without the answer's fields."""
     token_model = deps.token_model
+    if missing := [name for name in _ANSWER_FIELDS if name not in token_model.model_fields]:
+        raise TypeError(f"{token_model.__name__} has no {', '.join(missing)}: the demo's answer writes them")
     router = DeferredRouter(prefix=prefix, tags=list(tags))
 
     @router.post(DEMO_SESSION_PATH, response_model=token_model, status_code=status.HTTP_201_CREATED)
