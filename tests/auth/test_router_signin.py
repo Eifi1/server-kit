@@ -4,14 +4,20 @@
 No ``from __future__ import annotations``: the hooks below are read at run time.
 """
 
-from datetime import timedelta
+from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
+from fastapi import FastAPI
+from pydantic import BaseModel, ConfigDict
 
-from eifi1_server_kit.auth import SHARED_ACCESS_LIFETIME, AuthError, AuthErrorCode, mint
+from eifi1_server_kit.auth import SHARED_ACCESS_LIFETIME, AuthError, AuthErrorCode, AuthLimiters, mint
+from eifi1_server_kit.auth.router import auth_router
 from eifi1_server_kit.auth.service import AuthHooks
-from tests.auth._world import PASSWORD, World
+from eifi1_server_kit.errors import install_contract_error_handlers
+from tests.auth._world import BASE, PASSWORD, World
 from tests.auth_fakes import MemoryInvitation, MemoryUser
 
 REGISTER = {"password": PASSWORD, "first_name": "Ada", "last_name": "Lovelace", "locale": "en"}
@@ -444,3 +450,72 @@ async def test_the_sign_in_binds_the_account_before_the_challenge_s_hook(world: 
     response = await world.call("POST", "/auth/login", json={"email": user.email, "password": PASSWORD})
     assert response.json()["requires_password_change"] is True
     assert events == ["bind", "challenge_extras"]
+
+
+# --- an app's own answer models, written out (Kurvenschmiede's domain/schemas/auth.py) ---------
+#
+# Not subclasses of the kit's: Kurvenschmiede writes the fields out so its frontend's mirror test
+# can read them. mypy --strict runs over this module (``[tool.mypy] files``, ``warn_unused_ignores``),
+# so the ``replace`` below — checked against ``AuthDeps``' fields like its constructor — needs no
+# ``# type: ignore``: the typed half of this test (0.34.1).
+
+
+class SpelledOutUser(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    first_name: str
+    last_name: str
+    locale: str
+    email_verified: bool = False
+    totp_enabled: bool = False
+
+
+class SpelledOutToken(BaseModel):
+    access_token: str
+    refresh_token: str | None = None
+    token_type: str = "bearer"
+    user: SpelledOutUser
+    expires_at: datetime | None = None
+
+
+class SpelledOutChallenge(BaseModel):
+    requires_password_change: bool = True
+    challenge_token: str
+
+
+async def test_an_app_s_own_answer_models_need_no_ignore() -> None:
+    world = World()
+    deps = replace(
+        world.deps, me_model=SpelledOutUser, token_model=SpelledOutToken, challenge_model=SpelledOutChallenge
+    )
+    app = FastAPI()
+    install_contract_error_handlers(app)
+    app.include_router(auth_router(deps), prefix=BASE)
+    app.state.auth_limiters = AuthLimiters()
+    world.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    async with world.client:
+        user = world.account()
+        body = await world.sign_in(user)
+        assert set(body) == set(SpelledOutToken.model_fields) and set(body["user"]) == set(SpelledOutUser.model_fields)
+        me = await world.call("GET", "/auth/me", token=body["access_token"])
+        assert me.json()["email"] == user.email
+        user.password_change_required_at = world.clock()
+        challenge = (await world.call("POST", "/auth/login", json={"email": user.email, "password": PASSWORD})).json()
+        assert challenge == {"requires_password_change": True, "challenge_token": challenge["challenge_token"]}
+
+
+def test_answer_models_without_the_fields_the_routes_send_are_refused_when_built() -> None:
+    class NoRefresh(BaseModel):
+        access_token: str
+        user: SpelledOutUser
+
+    class NoDiscriminator(BaseModel):
+        challenge_token: str
+
+    deps = World().deps
+    with pytest.raises(TypeError, match=r"^NoRefresh lacks what the session answers write: refresh_token$"):
+        auth_router(replace(deps, token_model=NoRefresh))
+    with pytest.raises(TypeError, match=r"lacks what the forced change's answers write: requires_password_change$"):
+        auth_router(replace(deps, challenge_model=NoDiscriminator))

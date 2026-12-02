@@ -246,11 +246,18 @@ class AuthDeps:
     invitation_create_model: type[InvitationCreate] = InvitationCreate
     passkey_login_model: type[PasskeyLoginFinish] = PasskeyLoginFinish
     # The app's answers (subclasses of the kit's), where a hook's extras ride along.
-    me_model: type[UserResponse] = UserResponse
+    #: The account as ``/auth/me`` and every session answer carry it: the kit's
+    #: ``UserResponse`` subclass, or a model the app writes out (0.34.1: any ``BaseModel``, as
+    #: ``token_model`` and ``challenge_model``: Kurvenschmiede's, for its frontend's mirror test).
+    me_model: type[BaseModel] = UserResponse
     #: ``None``: ``TokenResponse[me_model]``; an app whose ``password_changing`` answers
-    #: extras declares them in its subclass.
-    token_model: type[TokenResponse[Any]] | None = None
-    challenge_model: type[PasswordChangeChallenge] = PasswordChangeChallenge
+    #: extras declares them in its subclass. Without ``access_token``, ``refresh_token`` or
+    #: ``user``, which every session answer writes, a :class:`TypeError` when built.
+    token_model: type[BaseModel] | None = None
+    #: The forced change's challenge: without ``challenge_token`` or the
+    #: ``requires_password_change`` a client narrows ``/auth/login``'s answer on, a
+    #: :class:`TypeError` when built.
+    challenge_model: type[BaseModel] = PasswordChangeChallenge
     reset_state_model: type[PasswordResetState] = PasswordResetState
     invitation_check_model: type[InvitationCheck] = InvitationCheck
     invitation_accepted_model: type[InvitationAccepted] = InvitationAccepted
@@ -286,7 +293,7 @@ class _Built:
     signed_in: Callable[..., Awaitable[SignedIn[Any]]]
     current_user: Callable[..., Awaitable[Any]]
     admin_guard: Callable[..., Awaitable[Any]]
-    token_model: type[TokenResponse[Any]]
+    token_model: type[BaseModel]
     #: The bodies that carry a locale, with ``AuthDeps.offered_locales`` set on them (0.30).
     register_model: type[RegisterRequest]
     profile_model: type[ProfileUpdate]
@@ -295,12 +302,32 @@ class _Built:
 
 _BUILT: weakref.WeakKeyDictionary[AuthDeps, _Built] = weakref.WeakKeyDictionary()
 
+#: What every session answer writes into ``token_model`` (0.34.1): a model without one of them
+#: would drop it.
+_SESSION_FIELDS = ("access_token", "refresh_token", "user")
+#: What the forced change's answers carry in ``challenge_model``: the token the route writes, and
+#: the field a client narrows ``/auth/login``'s answer on (its default ``True``).
+_CHALLENGE_FIELDS = ("challenge_token", "requires_password_change")
+
+
+def _answers(model: type[BaseModel], fields: tuple[str, ...], what: str) -> type[BaseModel]:
+    """``model``, or a :class:`TypeError` naming the ``fields`` it lacks."""
+    if missing := [name for name in fields if name not in model.model_fields]:
+        raise TypeError(f"{model.__name__} lacks what {what} write: {', '.join(missing)}")
+    return model
+
 
 def _build(deps: AuthDeps) -> _Built:
     if (deps.passkeys is None) != (deps.relying_party is None):
         raise ValueError("auth_router: passkeys and relying_party come together, or neither")
     if (deps.two_factor is None) != (deps.secret_seal is None):
         raise ValueError("auth_router: two_factor and secret_seal come together, or neither")
+    token_model = _answers(
+        deps.token_model or TokenResponse[deps.me_model],  # type: ignore[name-defined]
+        _SESSION_FIELDS,
+        "the session answers",
+    )
+    _answers(deps.challenge_model, _CHALLENGE_FIELDS, "the forced change's answers")
     texts = account_mail_texts(deps.mail_texts)
     check_absent = absent_account_check(deps.hasher.hash, deps.hasher.verify)
 
@@ -354,7 +381,6 @@ def _build(deps: AuthDeps) -> _Built:
             raise AuthError(AuthErrorCode.ADMIN_REQUIRED)
         return user
 
-    token_model = deps.token_model or TokenResponse[deps.me_model]  # type: ignore[name-defined]
     offered = deps.offered_locales
     return _Built(
         service,

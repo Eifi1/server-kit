@@ -48,6 +48,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
   builds the deps from spelled-out models with no ignore. Kurvenschmiede deletes the two
   `# type: ignore[arg-type]` in `adapters/api/demo_router.py`.
 
+* **auth.router (Kurvenschmiede): an app's own answer models type-check in `AuthDeps` too.**
+  `me_model`, `token_model` and `challenge_model` were typed as the kit's `UserResponse`,
+  `TokenResponse[Any]` and `PasswordChangeChallenge`, so the models Kurvenschmiede writes out for
+  its mirror test needed `# type: ignore[arg-type]` (or would under mypy, as its `me_model`). They
+  are `type[BaseModel]` now, defaults unchanged, and what the narrower types promised is checked
+  when the router is built: a `token_model` without `access_token`, `refresh_token` or `user`
+  (every session answer writes them), or a `challenge_model` without `challenge_token` or
+  `requires_password_change` (the field a client narrows `/auth/login`'s answer on), is a
+  `TypeError`. A test module mypy checks builds the deps from spelled-out models with no ignore.
+  Kurvenschmiede deletes the two `# type: ignore[arg-type]` in `accounts.py`.
+
 ## [0.34.0] (2026-12-02)
 
 ### Changed

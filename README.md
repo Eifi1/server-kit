@@ -804,8 +804,11 @@ while it is `"console"`), `policy`, `relying_party`, `secret_seal`; `demo_guard`
 never-list routes, as `FeedbackDeps` takes it); the app's bodies `register_model`,
 `profile_model`, `password_change_model`, `set_password_model`, `email_change_model`,
 `deletion_model`, `invitation_create_model`, `passkey_login_model`; the app's answers
-`me_model`, `token_model` (default `TokenResponse[me_model]`), `challenge_model`,
-`reset_state_model`, `invitation_check_model`, `invitation_accepted_model`,
+`me_model`, `token_model` (default `TokenResponse[me_model]`), `challenge_model` (0.34.1: these
+three any pydantic model, the kit's subclass or one the app writes out — Kurvenschmiede's, for its
+mirror test — with no `# type: ignore`; a `token_model` without `access_token`, `refresh_token` or
+`user`, or a `challenge_model` without `challenge_token` or `requires_password_change`, is a
+`TypeError` when the router is built), `reset_state_model`, `invitation_check_model`, `invitation_accepted_model`,
 `invitation_row_model`, `invitation_issued_model`, `deletion_terms_model`,
 `deletion_result_model`; and `mail_texts` (the app's table in place of a kind; checked when
 the router is built), `client_address`, `limiters`, `now`, `sleep` and `timer` (0.31: the
