@@ -83,6 +83,7 @@ __all__ = [
     "read_pyproject",
     "report_updates",
     "run_command",
+    "top_level",
     "version_key",
 ]
 
@@ -484,6 +485,33 @@ def report_updates(
 # --- the run ---------------------------------------------------------------------------------
 
 
+#: The git variables a hook exports that pin the repository's place; dropped to discover it.
+_GIT_PLACE = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+
+
+def top_level(project: Path, *, run: Runner = run_command, environ: Mapping[str, str] | None = None) -> Path:
+    """The repository's top level from ``project``, or ``project`` itself outside a repo.
+
+    git runs a hook with ``GIT_DIR`` exported (a worktree's pre-push among them), and a
+    ``GIT_DIR`` without ``GIT_WORK_TREE`` makes git answer the directory it is asked in as
+    the top level — a uv project in ``backend/`` then finds no ``package-lock.json`` and no
+    alert counts as fixed on the branch (Kurvenschmiede's push, 0.34.2). With ``GIT_DIR``
+    set and no ``GIT_WORK_TREE`` the top level is first discovered with the git place
+    variables unset (``env -u``), the rule shared-workflows' commit check follows."""
+    env = os.environ if environ is None else environ
+    asks: list[list[str]] = []
+    if env.get("GIT_DIR") and not env.get("GIT_WORK_TREE"):
+        asks.append(
+            ["env", *(flag for name in _GIT_PLACE for flag in ("-u", name)), "git", "rev-parse", "--show-toplevel"]
+        )
+    asks.append(["git", "rev-parse", "--show-toplevel"])
+    for argv in asks:
+        code, stdout, _ = run(argv, project)
+        if code == 0 and stdout.strip():
+            return Path(stdout.strip())
+    return project
+
+
 def check(project: Path, *, run: Runner = run_command, out: Callable[[str], None] = print) -> int:
     """The whole check from the uv project ``project``: 0 nothing blocks, 1 an open alert,
     2 the configuration cannot be read."""
@@ -493,8 +521,7 @@ def check(project: Path, *, run: Runner = run_command, out: Callable[[str], None
     except ConfigError as exc:
         out(f"✗ The dependency check cannot run: {exc}")
         return 2
-    code, stdout, _ = run(["git", "rev-parse", "--show-toplevel"], project)
-    top = Path(stdout.strip()) if code == 0 and stdout.strip() else project
+    top = top_level(project, run=run)
     status = check_alerts(config.repo, top, run=run, out=out)
     report_updates(config, project, top, pyproject, run=run, out=out)
     return status

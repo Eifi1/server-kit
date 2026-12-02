@@ -15,6 +15,15 @@ import pytest
 
 from eifi1_server_kit import dependency_check as kit_check
 
+
+@pytest.fixture(autouse=True)
+def _outside_a_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The suite may itself run from a pre-push hook, which exports GIT_DIR; each test sets
+    the git place variables it means."""
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 
 #: gh's alert, as the API answers it (the advisory's description dropped).
@@ -748,3 +757,74 @@ def test_a_bad_flag_is_a_broken_call(capsys: pytest.CaptureFixture[str]) -> None
         kit_check.main(["--repo", "Eifi1/app"])
     assert stopped.value.code == 2
     assert "unrecognized arguments" in capsys.readouterr().err
+
+
+# --- the top level from a hook (0.34.2) -----------------------------------------------------
+
+
+def test_a_hooks_git_dir_without_a_work_tree_discovers_the_top_first(tmp_path: Path) -> None:
+    backend = tmp_path / "backend"
+    tools = Tools({"env -u": (0, f"{tmp_path}\n", "")})
+    environ = {"GIT_DIR": "/repo/.git/worktrees/kit"}
+    assert kit_check.top_level(backend, run=tools, environ=environ) == tmp_path
+    assert tools.calls == [
+        (
+            [
+                "env",
+                "-u",
+                "GIT_DIR",
+                "-u",
+                "GIT_WORK_TREE",
+                "-u",
+                "GIT_INDEX_FILE",
+                "git",
+                "rev-parse",
+                "--show-toplevel",
+            ],
+            backend,
+        )
+    ]
+
+
+def test_without_env_the_plain_ask_still_answers(tmp_path: Path) -> None:
+    tools = Tools({"env -u": (127, "", "env is not installed"), "git rev-parse": (0, f"{tmp_path}\n", "")})
+    assert kit_check.top_level(tmp_path / "backend", run=tools, environ={"GIT_DIR": ".git"}) == tmp_path
+    assert [argv[0] for argv, _ in tools.calls] == ["env", "git"]
+
+
+@pytest.mark.parametrize("environ", [{}, {"GIT_DIR": "/r/.git", "GIT_WORK_TREE": "/r"}])
+def test_a_set_work_tree_or_no_git_dir_asks_git_as_it_is(tmp_path: Path, environ: dict[str, str]) -> None:
+    tools = Tools({"git rev-parse": (0, f"{tmp_path}\n", "")})
+    assert kit_check.top_level(tmp_path / "backend", run=tools, environ=environ) == tmp_path
+    assert [argv[:2] for argv, _ in tools.calls] == [["git", "rev-parse"]]
+
+
+def test_outside_a_repo_the_project_is_the_top(tmp_path: Path) -> None:
+    tools = Tools({"env -u": (128, "", "not a git repository"), "git rev-parse": (128, "", "not a git repository")})
+    assert kit_check.top_level(tmp_path, run=tools, environ={"GIT_DIR": ".git"}) == tmp_path
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+def test_a_worktrees_pre_push_finds_the_worktree_from_its_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kurvenschmiede's push: git hands a worktree's pre-push its GIT_DIR, the check runs in
+    backend/; before 0.34.2 the top level came back as backend/ and the lock was not found."""
+    main = tmp_path / "main"
+    (main / "backend").mkdir(parents=True)
+    _git(tmp_path, "init", "-q", "-b", "main", str(main))
+    (main / "package-lock.json").write_text("{}")
+    (main / "backend" / "pyproject.toml").write_text("[project]\nname = 'app'\n")
+    _git(main, "add", "-A")
+    _git(main, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "init")
+    tree = tmp_path / "wt"
+    _git(main, "worktree", "add", "-q", str(tree), "-b", "feature")
+    monkeypatch.setenv("GIT_DIR", _git(tree, "rev-parse", "--absolute-git-dir"))
+    backend = tree / "backend"
+    plain = kit_check.run_command(["git", "rev-parse", "--show-toplevel"], backend)
+    assert Path(plain[1].strip()).resolve() == backend.resolve()  # the bug, as git answers it
+    assert kit_check.top_level(backend).resolve() == tree.resolve()
