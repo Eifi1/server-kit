@@ -117,6 +117,12 @@ MODULES: tuple[tuple[str, str | None, str | None], ...] = (
     # a `DevSwitcher`.
     ("eifi1_server_kit.dev_switch.router", "docs/top-bar-harmonization.md", "§2.7, §6.1, §6.2, §6.3"),
     ("eifi1_server_kit.billing", "docs/billing-harmonization.md", "§10, §14"),
+    # Billing layer 2 (0.34): the ports and the service over them, the routes (behind the
+    # `fastapi` extra) and the tables as column mixins (behind `sql`).
+    ("eifi1_server_kit.billing.ports", "docs/billing-harmonization.md", "§4, §5, §6, §14.7"),
+    ("eifi1_server_kit.billing.service", "docs/billing-harmonization.md", "§4, §5, §6, §14.7"),
+    ("eifi1_server_kit.billing.router", "docs/billing-harmonization.md", "§4, §5, §6"),
+    ("eifi1_server_kit.billing.sql", "docs/billing-harmonization.md", "§3.2, §5, §14.7"),
     ("eifi1_server_kit.jobs", "docs/billing-harmonization.md", "§14.7"),
     ("eifi1_server_kit.mail", "docs/auth-harmonization.md", "§8"),
     # A change to the terms or the privacy policy, announced by mail and in the app (0.22):
