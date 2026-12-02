@@ -2633,6 +2633,179 @@ included: the privacy policy names what the log holds, and the per-address budge
 limiter's. The error handlers (`errors`, `unhandled_errors=True`) name a crash's route by the same
 template.
 
+### `eifi1_server_kit.metrics`
+
+OpenTelemetry metrics, **pushed** over OTLP/HTTP (0.34, round C of the kit inventory): keksdose's
+`infrastructure/metrics.py`, its generic part — the request, job and database instruments every
+app has, and the hooks for an app's own. The `otel` extra (`eifi1-server-kit[otel]`: the SDK and
+its OTLP/HTTP exporter); without it the module's import names the extra. Push, not a `/metrics`
+endpoint: a Cloud Run instance has no address to scrape and scales to zero, so the SDK exports
+every `metrics_export_interval_seconds` — to the local collector (`127.0.0.1:4318`, keksdose's
+`dev-obs.sh`, or a collector sidecar), to Grafana Cloud's gateway with a token header, to a VPS.
+
+**Off by default, and in tests**: nothing starts unless `<APP>_METRICS_ENABLED=true` and an
+exporter is set, so a checkout and a test suite never start an exporter thread or reach the
+network. Every recording is a no-op while off and **never raises**.
+
+```python
+class Settings(BaseSettings, DatabaseSettings, MetricsSettings):  # KEKSDOSE_METRICS_ENABLED, …
+    model_config = SettingsConfigDict(env_prefix="KEKSDOSE_")
+
+def create_app() -> FastAPI:
+    app = FastAPI(lifespan=lifespan)
+    app.state.database = Database(settings, hide_parameters=deployed)
+    instrument_engine(app.state.database.engine)  # timed once metrics are live; free while off
+    app.add_middleware(RequestLogMiddleware)
+    app.add_middleware(MetricsMiddleware)  # last: the outermost, it times everything
+    return app
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    setup_metrics(settings, namespace="keksdose")
+    scheduler.start()
+    register_scheduler(scheduler)  # an in-process scheduler only (APScheduler on a laptop or VPS)
+    try:
+        yield
+    finally:
+        register_scheduler(None)
+        await asyncio.to_thread(shutdown_metrics)  # the last export blocks; Cloud Run allows ~10 s
+```
+
+| Setting (`MetricsSettings`) | Default | What |
+|---|---|---|
+| `metrics_enabled` | `False` | The switch |
+| `metrics_otlp_endpoint` | `http://127.0.0.1:4318/v1/metrics` | The whole URL, `/v1/metrics` included (Grafana Cloud: `https://otlp-gateway-<region>.grafana.net/otlp/v1/metrics`); blank exports nowhere |
+| `metrics_otlp_headers` | `""` | `k=v,k2=v2`, a `SecretStr` from Secret Manager; each value percent-decoded (`parse_otlp_headers`: Grafana Cloud's `Authorization=Basic%20…` sent literally is a 401 that looks like a bad token) |
+| `metrics_export_interval_seconds` | `30` | How often it pushes |
+| `metrics_console_export` | `False` | Every export on standard output too: a look without a collector |
+| `metrics_service_name` | `""` | `service.name`; blank is `<namespace>-api` (a one-shot job's `<namespace>-jobs`); set, it wins |
+| `metrics_environment` | `"dev"` | `deployment.environment` |
+| `metrics_db_enabled` | `True` | `instrument_engine`'s timing and pool gauges |
+
+`setup_metrics(settings, *, namespace, service_name=None, instance_id=None, reader=None)` answers
+whether metrics are live (idempotent). `namespace` (`[a-z][a-z0-9_]*`) is `service.namespace` and
+the prefix of the kit's job and database names, so keksdose's keep theirs; `service.instance.id`
+is `<hostname>-<pid>` (N instances push the same series; without distinct ids the backend rejects
+them as duplicates); `reader` replaces the exporters (a test's). `flush_metrics()` exports now,
+`metrics_enabled()` asks, `shutdown_metrics()` exports a last time and forgets the engine and the
+scheduler it was handed. **The kit's provider is not OpenTelemetry's global one** (keksdose set
+it): FastAPI 0.15x records its own `http.server.request.duration` and `http.server.active_requests`
+through a configured global provider — the same names in other buckets and units, every request
+counted twice. An app that configures the global provider for something else switches FastAPI's
+on as well: then `FastAPI(telemetry={"metrics": False})`.
+
+| Metric | Kind | Labels | From |
+|---|---|---|---|
+| `http.server.request.duration` | histogram, s (`HTTP_BUCKETS`, six boundaries) | `http.request.method`, `http.route` | `MetricsMiddleware` |
+| `http.server.requests` | counter | the same, `http.response.status_code` | `MetricsMiddleware` |
+| `http.server.active_requests` | up-down counter | `http.request.method` | `MetricsMiddleware` |
+| `http.server.exceptions` | counter | `exception.type` | `MetricsMiddleware` |
+| `<ns>.job.runs` | counter | `job_name`, `outcome` (`ok`, `error`) | `track_job` |
+| `<ns>.job.duration` | histogram, s (`JOB_BUCKETS`) | `job_name` | `track_job` |
+| `<ns>.job.last_success.timestamp` | gauge, s | `job_name` | `track_job`: alert on its AGE — nothing else notices work that stopped |
+| `<ns>.scheduler.up`, `<ns>.scheduler.next_run.timestamp` | gauges | —, `job_name` | `register_scheduler` |
+| `<ns>.db.query.duration` | histogram, s (`DB_BUCKETS`) | `operation` (`select`, `insert`, `update`, `delete`, `other`) | `instrument_engine` |
+| `<ns>.db.pool.connections` | gauge | `state` (`in_use`, `idle`, `overflow`, never below 0) | `instrument_engine` |
+
+**The route label** is the matched TEMPLATE, read as the request log reads it (`route_template`,
+so an included router's prefix is there on FastAPI 0.15x too), `unmatched` when no route matched,
+and the method `OTHER` for one no route can have (`request_log.method_label`): a scanner moves the
+counts, never the number of series. Latency is not split by status (that multiplies the
+histogram's series for a percentile nobody reads); the status is on the counter. A client gone
+before the answer is `CLIENT_CLOSED_REQUEST` (499), not a 5xx; a cancel after the answer started
+keeps its status.
+
+**Jobs**: `async with track_job("fx_refresh") as run:` measures one run and raises what it
+raises; afterwards `run` (`TrackedJob`) holds `outcome`, `seconds` and `error` for the app's own
+receipt (keksdose's `job_runs`). A cancelled run is not counted. **A process that runs one job and
+exits** (a Cloud Run Job) runs inside `with one_shot_metrics(settings, namespace=…, job=name):` —
+`<namespace>-jobs`, a STABLE `service.instance.id` `job:<name>` (a fresh one per run would mint a
+series per run), and the last export on the way out, raised or not: the run is over long before
+the periodic export fires. Such a counter reads `1 … 1 … 1`: query it with `max_over_time`, never
+`increase`.
+
+**An app's own metrics** are declared once, in its metrics module, with their whole names — the
+domain stays in the app:
+
+```python
+AI_CALLS = Counter("keksdose.ai.calls", description="Model calls by kind and outcome")
+AI_DURATION = Histogram("keksdose.ai.duration", unit="s", buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120))
+QUEUED = UpDownCounter("keksdose.push.queued")
+FX_AGE = Gauge("keksdose.fx_rates.age", lambda: [({}, rates_age_seconds())], unit="s")
+PRODUCT = SnapshotGauges({"keksdose.users.total": ("", "Registered users (excl. demo)")})
+
+AI_CALLS.add(1, {"kind": "invoice", "outcome": "ok"})  # a no-op while off; never raises
+PRODUCT.publish({"keksdose.users.total": [({"verified": "true"}, 12.0)]})  # the product job's
+```
+
+Each is created on the meter when metrics go live. A `Gauge`'s callback runs on the exporter's
+thread and one that raises reports nothing that time; `SnapshotGauges.publish` replaces the whole
+snapshot in one swap (never an empty one between) and drops a name outside its catalogue with a
+warning. A name declared twice, or a count's unit `"1"`, is a `ValueError`. The sign-in funnel is
+three lines on the account layer's hook (`AuthHooks.observe`, 0.32):
+
+```python
+AUTH_EVENTS = Counter("keksdose.auth.events", description="Sign-in funnel by event and outcome")
+
+def observe(event: AuthEvent, outcome: str) -> None:
+    AUTH_EVENTS.add(1, {"event": str(event), "outcome": outcome})
+```
+
+**Cardinality and the two traps.** Label with the route template, never the path; never with a
+user, an address, a tenant or an invoice; every label a small, enumerable set. A count's unit is
+`""`, never `"1"` (Prometheus appends `_ratio` to a unit-"1" gauge); no label is named `job` or
+`instance` — Prometheus's target labels, from the resource, win the collision (hence `job_name`).
+**On Cloud Run with CPU throttling** the exporter's thread has CPU only while a request is in
+flight: a quiet service's series show gaps, not zeros.
+
+**In an app's tests**, `capture_metrics(namespace)` sets metrics up on an in-memory reader (no
+thread, no network) and shuts them down after; `points(name, attributes)` answers the matching
+data points (`value`, or a histogram's `count` and `sum`), `names()` every metric with one:
+
+```python
+with capture_metrics("keksdose") as captured:
+    await client.get("/api/v1/budgets")
+assert captured.points("http.server.requests", {"http.route": "/api/v1/budgets"})[0].value == 1
+```
+
+**Per app** (round C; Marcel's rule: every app runs on Cloud Run, so the generic part is for all):
+
+* **keksdose** deletes from `infrastructure/metrics.py` the setup (`_build_readers`,
+  `_parse_headers`, `setup_metrics`, `flush_metrics`, `shutdown_metrics`, `enabled`,
+  `_never_raises`), `MetricsMiddleware` and `_HTTP_METHODS`, the job, scheduler and database
+  instruments with their callbacks (`_record_job`, `register_scheduler`, `instrument_engine`,
+  `_record_query`, `_observe_*`, `_POOL_STATES`) and the snapshot mechanism
+  (`publish_product_snapshot`), and its eight `metrics_*` settings (`MetricsSettings` reads the
+  same `KEKSDOSE_METRICS_*` variables; `email.py` and `dev_switch.py` keep reading
+  `metrics_environment`). It keeps the domain: `PRICE_BOOK`, `ai_cost_usd`, the `record_ai_call`,
+  `record_import`, `record_sync`, `record_auth_event`, `record_email`, `record_share_event`,
+  `record_bot_visit`, `record_push_send`, `record_ui_usage` and `record_product_collect` helpers
+  over `Counter`/`Histogram` declarations of the same names, and `PRODUCT_GAUGES` as a
+  `SnapshotGauges`. It calls `setup_metrics(settings, namespace="keksdose")` in the lifespan,
+  `app.add_middleware(MetricsMiddleware)`, `instrument_engine(_engine)` in `database.py`,
+  `register_scheduler`, `async with track_job(job_id) as run:` inside its own `track_job` (the
+  durable receipt from `run`) and `with one_shot_metrics(settings, namespace="keksdose",
+  job=args.name):` in `jobs.py` (its `_job_settings` override goes: `keksdose-jobs` is the
+  default). Its tests' reader fixtures become `capture_metrics("keksdose")`. Changes it sees: the
+  route label comes from `route_template`, so FastAPI 0.137+'s included routers keep their prefix
+  — the reason for its FastAPI ceiling (the `http.route` label) is gone; the global provider is
+  no longer set; a statement's operation is its first word after any whitespace (`SELECT\n…` was
+  `other`); `metrics_otlp_headers` is a `SecretStr`. The metric names, labels, units and buckets
+  are its own, so its dashboards and alerts read on unchanged.
+* **Kurvenschmiede** has no metrics today and deletes nothing. It adds the `otel` extra and
+  `MetricsSettings`, calls `setup_metrics(settings, namespace="kurvenschmiede")`,
+  `MetricsMiddleware`, `instrument_engine` on its engine and `track_job` around each ops route's
+  job, and points `KURVENSCHMIEDE_METRICS_OTLP_ENDPOINT` at an OTLP backend (Grafana Cloud as
+  keksdose, or a collector sidecar).
+* **Staunlabor** counts its API from the request log's lines with Cloud Logging's log-based
+  metrics (`deploy/grafana/create-log-metrics.sh`): latency and requests by route, CPU share,
+  cold starts. It needs nothing of this to keep them. With an OTLP backend it would call the same
+  four as Kurvenschmiede (`namespace="staunlabor"`) and could drop `staunlabor_api_latency` and
+  `staunlabor_api_requests`; the CPU share, the cold start and Cloud Run's own refusals stay
+  log-based.
+* **kastlan** (paused) would add `register_scheduler` for its local APScheduler and `track_job`
+  in its job registry.
+
 ## Installing it in an app
 
 Apps depend on a **published** version — the wheel attached to a tagged GitHub Release, whose hash `uv.lock` pins —
