@@ -10,6 +10,166 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.34.0] (2026-12-02)
+
+### Changed
+
+* **database.schema (Kurvenschmiede): a refusing `check_schema` waits as long as the database
+  takes, and says when there is none to reach.** `timeout` defaults to unbounded with
+  `refuse=True` (5 s advisory, as before): a cold database that answers slowly is the very case a
+  refusing check is for, and 5 s let such a boot go on and serve it stale. A database it cannot
+  reach is still not knowing — the boot goes on (Marcel: the app works on without its database) —
+  but is said at WARNING when refusing, by the error's class only (its text may carry the URL);
+  before, it was skipped without a word. Kurvenschmiede's own probe in front of the check goes.
+
+* **app_routes: the kit's own routers are `DeferredRouter`s, so an app that mounts them builds
+  each of their routes once.** `auth_router`, `invitations_admin_router`, `account_jobs_router`,
+  `user_admin_router`, `teams_router`, `teams_admin_router`, `feedback_router`,
+  `translation_review_router`, `inbox_router`, `notifications_jobs_router`,
+  `tour_progress_router`, `health_router`, `version_router` and `dev_switch_router` make one
+  (still annotated `-> APIRouter`). An app opts in with `mount(app, router, prefix=)` in place of
+  `app.include_router(router, prefix=)`. Included the ordinary way — into the app, or into the
+  app's own router first — a kit router is built on that inclusion and is the router it was: a
+  test builds every factory's app each way and compares it with the plain router's, route for
+  route and in the OpenAPI schema. A route FastAPI refuses to build is refused at the inclusion
+  or the mount, no longer at the factory's call.
+
+### Added
+
+* **billing layer 2 (Marcel, 2026-12-01; round C of the kit inventory): the routes, the tables and
+  the notice job the three apps each wrote.** Opt-in; layer 1 is unchanged.
+  `billing.ports` (`BillingPayer`, `SubscriptionStore`, `BillingEventStore`,
+  `BillingNoticeStore`, `NoticeRow`, `NoticePayer`, `BillingHooks`, `PlanTarget`,
+  `NewSubscription`) and `billing.service` (`BillingService`, `PlanGrant`, `PlanState`,
+  `send_billing_notices` → `NoticeRun`, `billing_writes`, `BUYER_PREFIX`) need neither FastAPI
+  nor SQLAlchemy. `billing.router` (the `fastapi` extra): `billing_router(BillingDeps(…))` with
+  the seven `/billing` routes and, with `in_app_cancel`, kastlan's `POST /billing/cancel` and
+  `POST /billing/resume`; `billing_webhook_router` (`POST /webhooks/{provider}`, one
+  transaction); `billing_admin_router` (`GET /admin/plans`, and with `plan_target` the plan
+  change). Each a `DeferredRouter`, with the apps' paths, shapes, codes and endpoint names; one
+  order of refusals (the demo, the app's payer, the switch before the body, then the
+  service's); a payer without a row is 503 `billing_not_configured`; the overview's currency is
+  the subscription's first. `billing.sql` (the `sql` extra): `SubscriptionColumns`,
+  `UserPayerColumn`, `BuyerColumn`, `BillingEventColumns` as column mixins whose tables the app
+  names (keksdose's columns: Alembic finds no change; Kurvenschmiede widens three words), and
+  `SqlSubscriptionStore`, `SqlBillingEventStore`, `SqlBillingNoticeStore` (the claim is
+  `FOR UPDATE SKIP LOCKED`). `billing.testing` gains in-memory stores and the three ports'
+  contract suites; `billing` gains kastlan's two shapes, `PayerPlanOut` (`current`) and
+  `BillingStatusWithStanding`. The README says per app what it deletes and calls instead.
+
+* **metrics (round C of the kit inventory): OpenTelemetry metrics pushed over OTLP/HTTP, the
+  `otel` extra.** keksdose's `infrastructure/metrics.py`, its generic part. `MetricsSettings`
+  (keksdose's eight `metrics_*` settings, the headers a `SecretStr`, percent-decoded by
+  `parse_otlp_headers`), `setup_metrics(settings, namespace=…)` (off by default and without an
+  exporter; a test's `reader`; not OpenTelemetry's global provider, so FastAPI 0.15x's own HTTP
+  metrics stay off instead of counting every request twice), `flush_metrics`, `shutdown_metrics`,
+  `one_shot_metrics` (a Cloud Run Job: `<namespace>-jobs`, a stable instance id, the last export on
+  the way out). `MetricsMiddleware` (pure ASGI: duration by method and route template — the request
+  log's `route_template` — requests by status, in flight, exceptions; `OTHER`, `unmatched`, 499 for
+  a client gone first), `track_job` (runs, duration, last success; a `TrackedJob` for the app's
+  receipt), `register_scheduler` and `instrument_engine` (query duration by operation, pool
+  connections; free while off, timed once metrics go live). The hooks for an app's own: `Counter`,
+  `UpDownCounter`, `Histogram`, `Gauge`, `SnapshotGauges` — declared at import, no-ops while off,
+  never raising. `capture_metrics` for an app's tests: an in-memory reader, no thread, no network.
+* **request_log: `method_label`**, the method as a label (`OTHER` for one no route can have),
+  shared by the request log and the metrics.
+
+* **at_rest (round C of the kit inventory, Marcel's decision of 2026-12-01): encryption at rest,
+  Kurvenschmiede's key ring with ids and rotation.** `KeyRing` / `parse_key_ring` seal with the
+  first key and open with any, AES-256-GCM with the key id and a context (`table.column`, or a
+  row's own) in the associated data, in Kurvenschmiede's bytes envelope or the same as text
+  (`ring:v1:<kid>:…`); its stored values and `KURVENSCHMIEDE_DATA_KEYS` read unchanged.
+  `AtRestSettings`, `key_ring_spec`, `key_ring_problems` (for `check_startup`: a deployment on a
+  shipped, patterned or reused key does not start) and `key_ring_is_shipped`. The ways onto it,
+  `at_rest.formats`: `PrefixedAesGcm` and `derive_key` (kastlan's `enc1:` values and `KENC1`
+  files), `SecretBoxFormat` (the seal's `enc:v1:`), `RingSeal` (the ring as the account layer's
+  `SecretSeal`). With the `sql` extra: `at_rest.sql` — `EncryptedText`, `EncryptedJson`,
+  `EncryptedBytes` on `bytea` or `text`, SQL comparison refused, `sealed_columns`,
+  `alembic_render_item` — and `at_rest.rotation` — `rotate` (paged, compare-and-set, legacy
+  values moved onto the ring in the same run), `key_status`, `stored_key_problems` and
+  `rotation_command` (`--new-key`, `--status`, `--dry-run`). The `seal` extra carries the crypto;
+  `auth.seal` is unchanged.
+
+* **database.testing: `postgres_database` drops the tables a test built, and empties on one
+  engine per worker.** A table the models do not declare is dropped before the emptying:
+  Kurvenschmiede's `test_errors` builds an `alembic_version`, and the next test in the worker
+  booted against it (an EMPTIED one would be no better: it reads as "never migrated", which the
+  refusing schema check refuses). A table a suite builds on purpose belongs in
+  `postgres_metadata`. And the emptying no longer opens an engine, a connection and an event loop
+  per test (Kurvenschmiede measured 91 ms a test against 82 with its own fixture): one engine and
+  one connection per worker, on an `asyncio.Runner` of the plugin's own that runs only between
+  tests and is never the thread's current loop — an asyncpg connection belongs to the loop that
+  opened it, and no test's loop ever touches this one. One idle connection per worker for the
+  run, pinged before each use, disposed before the database is dropped.
+* **dev_switch, settings: a machine's name without a dot is a local origin.** `origin_is_local`
+  (and so `is_deployed`) counted `http://bench-laptop:5175` as a public origin, so a developer
+  reaching the dev server by the machine's name booted as a deployment; Kurvenschmiede keeps it a
+  laptop's (its `app_base_url_is_public`) and asked the kit to. Only a LAN resolves such a name
+  (the hosts file, mDNS, the search domain), as only a LAN reaches a private address, which was
+  local already. Still not local, because the internet may answer for them: a number (a browser
+  reads `http://134744072` as 8.8.8.8), two letters (a country's top-level domain, some of which
+  answer at their apex), `xn--…`, and anything but letters, digits and hyphens (`evil%2ecom` is
+  `evil.com` to a browser). Every app's deployment is a dotted public domain, and the Cloud Run
+  signal and an app's own one are ORed in as before.
+* **limiter: `EdgeSettings.edge_token`, set, is 32 or more URL-safe characters, or the settings
+  refuse to load.** Caddy sets the edge header from the secret and reads `{…}` in it as a
+  placeholder, and a trailing newline makes every proxied request an invalid one; either way the
+  header stops matching and every caller shares the edge's window. keksdose and Kurvenschmiede
+  declared their own two fields for this pattern alone (`^(|[A-Za-z0-9_-]{32,})$`); with it on the
+  mixin they can inherit it (Kurvenschmiede's ask). `EDGE_TOKEN_PATTERN` is the rule. The refusal
+  shows `SecretStr('**********')`, never the value. Unset and empty load as before. Every app's
+  token is `secrets.token_urlsafe` (32 or 48 bytes) today, and no app inherits the mixin yet.
+
+* **database.testing: `empty_tables(url_or_engine, metadata, *, drop_stray_tables=False)`.** An
+  engine instead of the URL empties on it and leaves it open (Kurvenschmiede's harness empties on
+  the engine the test then uses). `drop_stray_tables=True` drops the default schema's tables
+  `metadata` does not declare, CASCADE on PostgreSQL, before the sequences restart — only in a
+  test worker's database (`WORKER_DATABASE`'s shape, any stem); another PostgreSQL database is
+  refused with `ForeignDatabaseError` before anything opens. With both, Kurvenschmiede's
+  `app_database` fixture can drop its own stray-table and sequence code.
+
+* **database: `owe_before_commit(session, step, *items)`, the step that asks the database last.**
+  Kurvenschmiede's object store must ask, after the transaction's last write and before its
+  commit, which of the keys it let go a row still names (its earlier ask: "a before-commit step
+  on `SqlAfterCommit`"). Its own `before_commit` listener asked at a SAVEPOINT's release too —
+  SQLAlchemy fires the event there — and deleted, after the outer commit, a file under the row an
+  enclosing savepoint's rollback restored. The kit's step runs at the outermost commit only,
+  after a flush, with every item owed to it as one list; a savepoint's rollback drops the steps
+  owed inside it, the outermost end without a commit drops them all, as for `owe`. A step may run
+  SQL and `owe` the deletes; one that raises fails the commit and stays owed with those after it.
+  An outermost transaction committed over a still-open savepoint cannot run them and logs an
+  ERROR naming them. `Step[T]` is its type. Not on `SqlAfterCommit`: the `AfterCommit` port is
+  the account layer's, which needs no before-commit step.
+
+* **database.schema: the command that steps a database ahead of the code back down
+  (`downgrade_hint=`).** `describe_drift` and `check_schema` take the app's downgrade command,
+  `{head}` in it this build's head, and end the "ahead" sentence with it ("… Run there: cd backend
+  && uv run alembic downgrade 0048"); without one the advice stays in words, as in 0.33, since a
+  downgrade drops what the newer revisions added. Kurvenschmiede's local text named it before
+  0.33.
+
+* **assistant (round C of the kit inventory, B9): the help assistant, keksdose's and kastlan's
+  port of it as one package.** The corpus and its search (`HelpCorpus`, `SearchTuning`: keksdose's
+  weights the default, kastlan's word-start, common-token, `qr` and tour rules as options; locales
+  resolved both ways, `?focus=` and an optional `?tour=` link, role-gated links) and the corpus
+  script's helpers (`assistant.corpus_build`: `lookup`, `prose_for`, `corpus_document`'s checks,
+  `corpus_main`'s write and `--check`); the model port (`AssistantModel`, `AssistantAnswer`,
+  `AssistantModelError` with the tokens a failure was billed, `ToolsRanError`) and its corpus-only
+  adapter `CorpusAssistant`; the prompt's per-question half and the reply's reading; named data
+  tools (`ToolSpec`, `Toolkit.granted`, `coerce_arguments`: only declared, coerced arguments, a
+  failed tool a result); the token and cost book (`ModelCall`, `PriceBook` of `ModelPrice` steps:
+  each call at its model on its day — the prices stay the app's); the ports (`AssistantStore`,
+  `AssistantLedger`: the usage ledger every ceiling counts, which a deleted conversation does not
+  give back), `AssistantService` (the install switch, a per-account, a demo and a demo-population
+  ceiling a UTC day, the question stored before the model is asked, any model failure answered from
+  the corpus with its tokens kept), keksdose's wire shapes (`AssistantWire` for an app's narrowed
+  ids and status fields) and the coded refusals (`AssistantError`, in `CONTRACT_ERRORS`).
+  `assistant.router.assistant_router(AssistantDeps(...))`: the five routes as a `DeferredRouter`
+  (the `fastapi` extra). `assistant.gemini.GeminiAssistant`: Gemini on Vertex AI, one JSON request
+  without tools, the function-calling loop with them, one `ModelCall` per request — the new
+  **`gemini` extra** (`google-genai>=1.0`), the model id and region the app's. `assistant.testing`:
+  `InMemoryAssistantStore`, `ScriptedAssistant`.
+
 ## [0.33.1] (2026-12-01)
 
 ### Fixed
@@ -22,6 +182,86 @@ entry in the Conventional Commit; this file is assembled from them at release.
   (GitHub's comma-separated comparators, one syntax for npm and pip; `in_vulnerable_range`); a range
   it cannot read falls back to the first patched version, and an unreadable lockfile stays unfixed
   as before. Inherited from keksdose's `check-dependencies.py`; found by keksdose's adoption.
+
+### Added
+
+* **demo (round B of the kit inventory): the demo's accounts and the start's route.** `demo` is a
+  package now (its names unchanged). `DemoAccounts`, the port the start runs on;
+  `demo.sql.SqlDemoAccounts` over the account table — `count_live`, `reap` (the oldest first, a
+  savepoint each, committed when any went) and `mint` (§5.1's account, then the app's `prepare`),
+  with the app's readiness, its steps for a fresh account and its deletion as hooks;
+  `demo.router.demo_session_router(DemoSessionDeps(...))` — `POST /auth/demo-session`: the gate,
+  the mint, one session on the account layer to the account's end, the app's token model back.
+  keksdose's, Kurvenschmiede's and kastlan's copies as one.
+
+* **notifications (round B of the kit inventory): the switches' table, the settings and the
+  one-click unsubscribe routes.** `notifications.switches` (re-exported):
+  `NotificationSwitchStore`, the port, and `NotificationSwitches(store, registry)` — `switches`,
+  `update`, `stop_emails`, `unsubscribe` → `Unsubscribed {stopped}`. `notifications.sql`:
+  `NotificationSwitchColumns` (the type's column named by `__type_column__`, so kastlan's
+  `type_id` fits), `InAppSwitchColumn`, `PushSwitchColumn` — Kurvenschmiede's and kastlan's tables
+  to the column — and `SqlNotificationSwitchStore` (a type with every switch unset loses its row;
+  `stored_for` for a fan-out). `notifications.settings_router.notification_settings_router`:
+  `GET`/`PATCH /notifications/settings` (with the app's knobs through `NotificationKnobStore`) and
+  `POST /notifications/unsubscribe/{token}` and `…/all` behind a per-caller window
+  (`UNSUBSCRIBE_LIMIT`). `notifications.testing`: `InMemoryNotificationSwitchStore` and
+  `check_notification_switch_store`. The four routes keksdose, Kurvenschmiede and kastlan each
+  wrote.
+
+* **legal (round B of the kit inventory): the record of who was mailed, the admin's send and the
+  daily send.** `legal` is a package now (its 0.22 names unchanged). `legal.service`:
+  `LegalChanges(changes, *, mailer, app_name, app_base_url, today, …)` — `announcements()`,
+  `standing(store)` (the admin's card: each change not yet in effect, `send_state`, its progress),
+  `send(store, key)` (one batch; `LegalChangeSendResult` with why it `stopped`) and
+  `send_due(store)` (the daily job's: one batch of every change open today) — over the port
+  `LegalChangeMailStore`; `LegalChangeError` (`legal_change_unknown` 404, `legal_change_sending`
+  409), answered by `install_contract_error_handlers`. `legal.sql`: `LegalChangeMailColumns`
+  (Kurvenschmiede's `legal_change_mails` to the column) and `SqlLegalChangeMails` (recipients,
+  the record committed as it goes, the progress in one statement). `legal.router`:
+  `legal_router` (`GET /legal/changes`) and `legal_admin_router` (`GET /admin/legal-changes`,
+  `POST /admin/legal-changes/send`). `legal.testing`: the fake and the contract suite. The table,
+  the service and the routes keksdose, Kurvenschmiede and kastlan each wrote.
+
+* **feedback (round B of the kit inventory): the feedback loop as a command.** `feedback.loop`:
+  `FeedbackLoopDeps` (the app's session, its `FeedbackService` without alerts, whom it acts as,
+  its attachment storage, its mail guard) and `run_feedback_loop(deps)` — the queue
+  (`QUEUE_STATUSES`, the app's own with `queue=`), `--all`, `--show` with `--save-attachments`,
+  `--resolve` (a reply as the first admin through `FeedbackService.reply`, IN_EVALUATION by
+  default, `--page` correcting where it is about) and `--file` (through `FeedbackService.create`,
+  `"ua": "feedback-loop"`), committed once; `mail_reaches_nobody` refuses `--resolve` while the
+  mail goes to the console against a database that is not this machine's; never an address on the
+  screen. `feedback.sql.first_admin_actor(session, accounts, *, role)`: the active admin with the
+  lowest id as a `FeedbackActor`. Kurvenschmiede's `feedback_loop.py`, in place of keksdose's
+  `feedback-live-*.sh` SQL and kastlan's `feedback-db.sh`. No FastAPI; no SQLAlchemy but the app's.
+
+* **jobs (round B of the kit inventory): the job registry and its one route.** `jobs` is a package
+  now (its 0.8 names unchanged). `Job(name, run, description, schedule)`, `JobRegistry` (a
+  mapping in its order; `run(name)` → `JobOutcome {job, done, complete}`, shielded from a caller
+  that goes away; `run_logged(name)` never raises), `JobResult(done, complete)` for a batch that
+  left work, and `JobError` — `job_unknown` 404, `job_running` 409 for a second run beside a first
+  in one process — answered by `install_contract_error_handlers`. `jobs.router.jobs_router(registry,
+  *, guards, prefix="/ops")`: `POST /ops/jobs/{name}`, refusing to be built without a guard —
+  kastlan's `ops_router.py` and keksdose's admin "run now" as one, in place of Kurvenschmiede's
+  route per job.
+
+* **mail (round B of the kit inventory): the transport from the app's settings.** `MailSettings`
+  (`email_backend`, `resend_api_key` as a `SecretStr`, `email_from`, `email_reply_to`) for the
+  app's settings to inherit, `MailConfig` for its own, and `SettingsMailer(settings, *,
+  show_content, refuse_console, skip_demo, demo_domain, log, console_level, client)`: `resend`
+  only when named (`mail_backend`), `ResendClient` with `reply_to_address(settings)`, an
+  `UnsentMailer` that fails every mail by its kind when the key or the sender is missing, the
+  console showing the content only where asked, refused where a deployment must send
+  (`backend_name` then `CONSOLE_REFUSED`), and a demo address skipped as sent — Kurvenschmiede's
+  `mailer()`, keksdose's `send_email`, kastlan's `account_mailer` and Staunlabor's `mailer_for`
+  as one.
+
+* **tours (round B of the kit inventory): the table and its store, the `sql` extra.**
+  `tours.sql.TourCompletionColumns` is Kurvenschmiede's and kastlan's `tour_completions` to the
+  column (`user_id` CASCADE, `tour_id` `VARCHAR(64)`, `completed_at` `timestamptz` NULL, primary key
+  `(user_id, tour_id)` in that order), so either swaps its model with no migration;
+  `SqlTourProgressStore(session, model)` is the upsert both wrote (one `INSERT … ON CONFLICT DO
+  UPDATE`, one `DELETE`; flushes, never commits). `tours.testing.check_tour_progress_store` holds
+  any store to the port.
 
 ## [0.33.0] (2026-12-01)
 

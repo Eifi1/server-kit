@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import MetaData
 
+import tests.billing._tables  # noqa: F401 - billing's tables join both schemas
 from tests.sql_tables import Base, OtherBase
 
 pytest_plugins = ["eifi1_server_kit.database.testing", "pytester"]

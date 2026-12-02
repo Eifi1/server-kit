@@ -34,6 +34,8 @@ from eifi1_server_kit.tours.service import TourProgressService
 
 try:
     from fastapi import APIRouter, Depends
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.tours.router needs FastAPI: install the kit with its fastapi extra, eifi1-server-kit[fastapi]."
@@ -60,10 +62,10 @@ class TourProgressDeps:
 def tour_progress_router(
     deps: TourProgressDeps, *, prefix: str = "/tours", tags: Sequence[str] = ("tours",)
 ) -> APIRouter:
-    """``GET /progress`` and ``PATCH /progress`` on ``APIRouter(prefix=prefix, tags=tags)``,
+    """``GET /progress`` and ``PATCH /progress`` on ``DeferredRouter(prefix=prefix, tags=tags)``,
     with ``deps.guards`` as the router's dependencies."""
 
-    router = APIRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(guard) for guard in deps.guards])
+    router = DeferredRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(guard) for guard in deps.guards])
 
     @router.get("/progress", response_model=TourProgressResponse)
     async def read_tour_progress(

@@ -44,6 +44,7 @@ __all__ = [
     "RequestLogMiddleware",
     "json_lines",
     "log_lines",
+    "method_label",
     "redact_body",
     "redact_query",
     "route_template",
@@ -94,6 +95,13 @@ FREE_TEXT_QUERY_KEYS = frozenset({"q", "search"})
 _MAX_BODY = 1000
 _MAX_READ = 1024 * 1024
 _SECRET_SUBSTRINGS = ("password", "secret")
+
+
+def method_label(method: str) -> str:
+    """A request's method as a label: one a route can have, else ``OTHER`` — the parser takes
+    every verb a WebDAV scanner invents, and a passed-through label would be bounded by nothing.
+    The request log's and :class:`~eifi1_server_kit.metrics.MetricsMiddleware`'s (0.34)."""
+    return method if method in _METHODS else "OTHER"
 
 
 def route_template(scope: Scope) -> str | None:
@@ -368,7 +376,7 @@ class RequestLogMiddleware:
         body: _BodyNote | None,
     ) -> RequestLogLine:
         route = route_template(scope) or UNMATCHED
-        method = scope["method"] if scope["method"] in _METHODS else "OTHER"
+        method = method_label(scope["method"])
         duration_ms = round(seconds * 1000, 1)
         line: RequestLogLine = {
             "severity": _severity(status),

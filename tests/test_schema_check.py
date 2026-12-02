@@ -101,6 +101,22 @@ def test_ahead_is_told_apart_because_the_advice_is_the_opposite() -> None:
     assert "Upgrading cannot help" in drift and MIGRATE_HINT not in drift
 
 
+def test_ahead_names_the_app_s_downgrade_to_this_build_s_head() -> None:
+    """Kurvenschmiede's ``alembic downgrade <head>`` (0.34): ``{head}`` is the revision only
+    this checkout knows to step down to. Behind never names it, and without one the advice
+    stays in words."""
+    downgrade = "cd backend && uv run alembic downgrade {head}"
+    drift = describe_drift({"0003"}, {"0049"}, unknown={"0049"}, downgrade_hint=downgrade)
+    assert drift is not None
+    assert drift.endswith(
+        "step the database back down from that checkout. Run there: cd backend && uv run alembic downgrade 0003"
+    )
+    behind = describe_drift({"0003"}, {"0001"}, ["0002", "0003"], downgrade_hint=downgrade)
+    assert behind is not None and "downgrade" not in behind
+    unnamed = describe_drift({"0003"}, {"0049"}, unknown={"0049"})
+    assert unnamed is not None and unnamed.endswith("from that checkout.") and "downgrade" not in unnamed
+
+
 def test_never_migrated_says_so() -> None:
     assert describe_drift({"0003"}, set()) == (
         f"the schema has never been migrated: alembic_version is empty and the code expects 0003. Run: {MIGRATE_HINT}"
@@ -158,6 +174,8 @@ async def test_refusing_raises_for_behind_and_for_ahead(engine: AsyncEngine, mig
         await connection.execute(text("UPDATE alembic_version SET version_num = '0049'"))
     with pytest.raises(SchemaOutOfDateError, match="Upgrading cannot help"):
         await check_schema(engine, migrations, refuse=True)
+    with pytest.raises(SchemaOutOfDateError, match=r"Run there: alembic downgrade 0003$"):
+        await check_schema(engine, migrations, refuse=True, downgrade_hint="alembic downgrade {head}")
 
 
 async def test_current_and_not_knowing_stay_quiet_either_way(
@@ -187,6 +205,45 @@ async def test_a_check_out_of_time_is_not_knowing(
     assert [(r.name, r.getMessage()) for r in warnings] == [
         ("demoapp", "schema check skipped: it took longer than 0.01 s")
     ]
+
+
+async def test_refusing_waits_as_long_as_it_takes_advisory_five_seconds(
+    engine: AsyncEngine, migrations: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kurvenschmiede (0.34): a cold database that answers slowly is the very case a refusing
+    check is for, and 5 s let such a boot go on and serve it stale."""
+    seen: list[float | None] = []
+    real = asyncio.wait_for
+
+    async def spy(awaitable: object, timeout: float | None) -> object:
+        seen.append(timeout)
+        return await real(awaitable, timeout=timeout)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(asyncio, "wait_for", spy)
+    await check_schema(engine, migrations, refuse=True)
+    await check_schema(engine, migrations)
+    await check_schema(engine, migrations, refuse=True, timeout=2.5)
+    assert seen == [None, 5.0, 2.5]
+
+
+async def test_no_database_to_reach_is_said_when_refusing_and_the_boot_goes_on(
+    migrations: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Marcel's rule: the app works on without its database; Kurvenschmiede (0.34) wants to
+    read that it did. The error's class only — its text may carry the URL."""
+    nowhere = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'no-such-dir' / 'app.db'}")
+    try:
+        with caplog.at_level(logging.DEBUG, logger="eifi1_server_kit.database"):
+            assert await check_schema(nowhere, migrations, refuse=True) is None
+            assert await check_schema(nowhere, migrations) is None
+    finally:
+        await nowhere.dispose()
+    said = [(r.levelno, r.getMessage()) for r in caplog.records if "unreachable" in r.getMessage()]
+    assert said == [
+        (logging.WARNING, "schema check skipped: the database is unreachable (OperationalError)"),
+        (logging.DEBUG, "schema check skipped: the database is unreachable (OperationalError)"),
+    ]
+    assert "no-such-dir" not in caplog.text
 
 
 async def test_a_broken_migration_tree_is_not_this_check_s_to_report(

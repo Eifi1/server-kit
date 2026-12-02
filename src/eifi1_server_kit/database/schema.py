@@ -24,7 +24,8 @@ built — the test suite's), no database yet, no migration files, a check that r
 (``timeout``, so a diagnostic is never why a container fails its health check). A check that
 guesses is worse than none. **Behind** and **ahead** are told apart, because the advice is the
 opposite: a database migrated by a checkout this one is not (a branch with a newer revision)
-cannot be upgraded here, only stepped back down from that checkout.
+cannot be upgraded here, only stepped back down from that checkout — with the command the app
+names (``downgrade_hint``, Kurvenschmiede's ``alembic downgrade <head>``), or in words without one.
 
 Alembic is not a kit dependency: the app has it, and this module imports it only when it
 reads the migration files. The migrations are named by their directory (``backend/alembic``,
@@ -38,7 +39,7 @@ import logging
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -102,6 +103,7 @@ def describe_drift(
     unknown: Collection[str] = (),
     *,
     hint: str = MIGRATE_HINT,
+    downgrade_hint: str | None = None,
 ) -> str | None:
     """What to say about this pair, or ``None`` when they agree (keksdose's, with
     Kurvenschmiede's advice for a database ahead of the code).
@@ -110,6 +112,15 @@ def describe_drift(
     told, not inferred: being behind also puts the applied revision outside ``heads``, so a set
     difference cannot tell the two apart. ``hint`` is the command that migrates
     (``npm run dev:migrate``); it ends the sentences that advise it.
+
+    ``downgrade_hint`` is the command that steps a database AHEAD of the code back down, run in
+    the checkout that migrated it (0.34, Kurvenschmiede's)::
+
+        downgrade_hint="cd backend && uv run alembic downgrade {head}"
+
+    ``{head}`` becomes this build's head — the revision to step down to, which only this
+    checkout knows. Without one, the sentence says it in words: a downgrade drops what the newer
+    revisions added, so the kit never volunteers the command.
     """
     if set(applied) == set(heads):
         return None
@@ -125,6 +136,7 @@ def describe_drift(
             f"or a deployment rolled back under a migrated database. Upgrading cannot help, because "
             f"Alembic cannot find that revision here: run the code that migrated it, or step the "
             f"database back down from that checkout."
+            + (f" Run there: {downgrade_hint.replace('{head}', _join(heads))}" if downgrade_hint else "")
         )
     listed = list(pending[:MAX_LISTED])
     if len(pending) > MAX_LISTED:
@@ -188,8 +200,9 @@ async def check_schema(
     migrations: Path | str,
     *,
     refuse: bool = False,
-    timeout: float | None = 5.0,
+    timeout: float | Literal["default"] | None = "default",
     hint: str = MIGRATE_HINT,
+    downgrade_hint: str | None = None,
     log: logging.Logger | None = None,
 ) -> str | None:
     """Say so once if the database is not at the migrations' head; refuse to boot on it with
@@ -201,28 +214,52 @@ async def check_schema(
 
     Kurvenschmiede's, refusing, awaited in the lifespan before the first request::
 
-        await check_schema(engine, BACKEND / "alembic", refuse=True, hint="npm run dev:migrate")
+        await check_schema(engine, BACKEND / "alembic", refuse=True, hint="npm run dev:migrate",
+                           downgrade_hint="cd backend && uv run alembic downgrade {head}")
 
     * **Advisory** — the sentence at ERROR on ``log`` (the kit's ``eifi1_server_kit.database``
       unless given), as ``"Database schema is out of date: …"``; never raises.
     * **Refusing** — :class:`SchemaOutOfDateError` with the sentence.
+    * ``hint`` and ``downgrade_hint`` are :func:`describe_drift`'s: the command for a database
+      behind the code, and the one (``{head}`` in it this build's head) for one ahead of it.
     * **Bounded** by ``timeout`` seconds, connection included (``None``: unbounded). Out of time
       is not knowing: quiet when advisory, a WARNING when refusing, which then lets the boot go
-      on — a check that guesses is worse than none.
+      on — a check that guesses is worse than none. The default is 5 s when advisory and
+      unbounded when refusing (0.34, Kurvenschmiede): a cold database that answers slowly is
+      the very case a refusing check exists for, and 5 s let such a boot serve it stale.
+    * **No database to reach** is not knowing either: the boot goes on (Marcel: an app works on
+      without its database), said at WARNING when refusing, by the error's class only — its
+      text may carry the URL (0.34; before, it was skipped without a word).
     """
     out = log or logger
+    seconds = (None if refuse else 5.0) if timeout == "default" else timeout
+
+    async def read() -> SchemaState | Literal["unreachable"] | None:
+        try:
+            async with engine.connect():
+                pass
+        except Exception as error:
+            (out.warning if refuse else out.debug)(
+                "schema check skipped: the database is unreachable (%s)", type(error).__name__
+            )
+            return "unreachable"
+        return await read_schema_state(engine, migrations)
+
     try:
-        state = await asyncio.wait_for(read_schema_state(engine, migrations), timeout=timeout)
+        found = await asyncio.wait_for(read(), timeout=seconds)
     except TimeoutError:
-        (out.warning if refuse else out.debug)("schema check skipped: it took longer than %s s", timeout)
+        (out.warning if refuse else out.debug)("schema check skipped: it took longer than %s s", seconds)
         return None
     except Exception:
         # A broken migration tree, or alembic not installed: not this check's to report.
         out.debug("schema check skipped", exc_info=True)
         return None
-    if state is None:
+    if found is None or found == "unreachable":
         return None
-    drift = describe_drift(state.heads, state.applied, state.pending, state.unknown, hint=hint)
+    state = found
+    drift = describe_drift(
+        state.heads, state.applied, state.pending, state.unknown, hint=hint, downgrade_hint=downgrade_hint
+    )
     if drift is None:
         return None
     if refuse:

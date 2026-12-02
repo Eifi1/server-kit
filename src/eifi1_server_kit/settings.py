@@ -439,8 +439,9 @@ def is_deployed(app_base_url: str, *, environ: Mapping[str, str] | None = None) 
     * **Cloud Run** — :data:`CLOUD_RUN_VARIABLES` in ``environ`` (the process's own unless
       given): a service or a job there is a deployment, whatever its URL;
     * **the origin** — not :func:`~eifi1_server_kit.dev_switch.origin_is_local`: a public host,
-      and anything unreadable. ``localhost``, a ``.local`` or ``.test`` name and a private
-      address (a phone on the desk opening the dev server over the LAN) are a laptop.
+      and anything unreadable. ``localhost``, a ``.local`` or ``.test`` name, a private
+      address (a phone on the desk opening the dev server over the LAN) and, since 0.34, a
+      machine's name without a dot (``http://bench-laptop:5175``) are a laptop.
 
     Both signals fail towards "deployed", so an instance that forgot a variable is still
     treated as the one the internet reaches. An app with an explicit signal of its own

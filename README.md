@@ -26,7 +26,7 @@ from the `server-kit-api.json` each release carries ([Developing](#developing)).
 - Distribution `eifi1-server-kit`, import package `eifi1_server_kit`, Python ≥ 3.14.
 - Dependencies: `pydantic>=2.10`, `starlette>=0.40` — both already in every app through
   FastAPI, with no ceilings to fight an app's own pins (keksdose holds FastAPI < 0.137).
-  Twelve optional extras: `images` (`pillow>=11`) for `uploads.ensure_decodable_image` only,
+  Fourteen optional extras: `images` (`pillow>=11`) for `uploads.ensure_decodable_image` only,
   `mail` (`httpx>=0.28`) for `mail.ResendClient` only, `billing` (`httpx>=0.28`) for
   `billing.PaddleClient` only, `fastapi` (`fastapi>=0.115`, `python-multipart>=0.0.18`)
   for the routers, `app_routes` and `database.dependencies` only, `sync` (`sqlalchemy>=2.0`) for `sync.mixin` only, `gcs`
@@ -37,16 +37,20 @@ from the `server-kit-api.json` each release carries ([Developing](#developing)).
   `passkeys` (`webauthn>=2.0`) for `auth.passkeys`' ceremonies (0.29), and `jwt`
   (`pyjwt>=2.10`) for `auth.jwt_signer` and `bcrypt` (`bcrypt>=4.0`) for
   `auth.bcrypt_hasher` only (0.30), and `seal` (`cryptography>=42`) for `auth.seal.SecretBox`
-  only (0.32). No JWT library in the core: the kit builds and checks
+  (0.32) and encryption at rest, `at_rest` (0.34; its columns and rotation with `sql`), `otel`
+  (`opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http`) for `metrics` only (0.34), and `gemini`
+  (`google-genai>=1.0.0`) for `assistant.gemini` only (0.34). No JWT library in the core: the kit builds and checks
   claims, and each app signs with its own or with the `jwt` extra's `JwtSigner`.
 - Typed (`py.typed`, mypy `--strict`), 100 % line and branch coverage.
 
 ## Compatibility with ui-kit
 
 The frontend half, [`@eifi1/ui-kit`](https://github.com/Eifi1/ui-kit), is a separate
-package with its own version and changelog. **server-kit 0.33 ↔ ui-kit 0.67**, released together as
-round A of the kit inventory: ui-kit 0.67's `describeApiFailure` reads 0.33's `error_id`, and its
-showcase still documents server-kit 0.32's API export until its next sync. ui-kit 0.65 was
+package with its own version and changelog. **server-kit 0.34 ↔ ui-kit 0.68**, released together as
+round B and the chosen round-C parts of the kit inventory: ui-kit 0.68's `/accounts` hooks read 0.34's
+billing layer 2, notification settings, legal changes, demo start and tour routes, and its showcase
+documents server-kit 0.33's API export until its next sync. server-kit 0.33 ↔ ui-kit 0.67 was
+round A: ui-kit 0.67's `describeApiFailure` reads 0.33's `error_id`. ui-kit 0.65 was
 tested against server-kit 0.32's API export, and its `@eifi1/ui-kit/accounts` reads
 the account routes (0.29), the admin half (`user_admin_router`, 0.30), the daily jobs and the
 feedback tables (0.31), and the two-factor sign-in with its backup codes and the opt-in teams
@@ -187,6 +191,68 @@ written once (server-services §2, §4.1). The ports and the service come with
   page; an app that gives none answers them `null`. A reply with a status adds the reply,
   then applies the row (one write per store, the report last); a status `PATCH` alone
   writes no reply and sends nothing. `outcome` is frozen for this release.
+
+### `eifi1_server_kit.feedback.loop` — the feedback loop as a command
+
+Kurvenschmiede's `feedback_loop.py` (0.34, round B of the kit inventory) on the kit's
+`FeedbackService` and the app's stores: read what people reported, then write back what was done,
+as a command rather than SQL typed by hand. keksdose's `scripts/feedback-live-*.sh` and kastlan's
+`scripts/feedback-db.sh` typed that SQL over a Cloud SQL proxy; the proxy, the role and the
+password stay the app's operations, and the command runs on whatever database the app's session
+factory opens. No FastAPI, no SQLAlchemy of its own.
+
+```text
+python -m <app>.feedback_loop                         # the queue
+python -m <app>.feedback_loop --all                   # every report
+python -m <app>.feedback_loop --show 13 [--save-attachments /tmp]
+python -m <app>.feedback_loop --resolve 13 --outcome "…" [--status POSTPONED] [--page /path]
+python -m <app>.feedback_loop --file --title "…" [--body "…"] [--category BUG] [--page /path]
+```
+
+The app's module is its binding and one call:
+
+```python
+from eifi1_server_kit.dev_switch import database_is_local
+from eifi1_server_kit.feedback.loop import FeedbackLoopDeps, mail_reaches_nobody, run_feedback_loop
+from eifi1_server_kit.feedback.sql import first_admin_actor
+
+DEPS = FeedbackLoopDeps(
+    session=database.sessions,
+    ready=lambda: database.ensure_reachable(hint="Run once: npm run db:setup"),
+    close=database.dispose,
+    service=loop_feedback_service,  # its FeedbackService on the session, WITHOUT alerts
+    acting_admin=lambda session: first_admin_actor(session, User, role="ADMIN"),
+    files=lambda session: feedback_storage(session),  # its SqlAttachmentStorage
+    mail_guard=lambda: mail_reaches_nobody(
+        mailer.backend,
+        database_url=settings.database_url,
+        database_is_local=database_is_local(settings.database_url),
+        app="kurvenschmiede",
+    ),
+    mails_sent=sent_after_commit,  # optional: [(kind, sent)] for --resolve's line
+    queue=QUEUE_STATUSES | {FeedbackStatus.OPEN},  # Kurvenschmiede's documented difference
+)
+
+if __name__ == "__main__":
+    run_feedback_loop(DEPS)
+```
+
+| Rule | What |
+|---|---|
+| Whom it acts as | `acting_admin`; `feedback.sql.first_admin_actor(session, accounts, *, role)` is the active account holding `role` with the lowest id, as a `FeedbackActor`. No sign-in, no token in a script |
+| The queue | `queue`, by default the contract's `QUEUE_STATUSES` (released for work or being worked on); Kurvenschmiede adds OPEN. `--all` lists every report |
+| `--resolve` | A reply through `FeedbackService.reply`: the kit's bounds (1–8000 characters after trimming, checked before anything is read), its status plan (`resolved_at` too), the reply store's `feedback_answered` armed for the commit. **IN_EVALUATION by default**: the reporter looks next; DONE is never the loop's. `--page` corrects the context's `url` and `route` through the repository |
+| The mail guard | `mail_reaches_nobody(backend, *, database_url, database_is_local, app)`: while the mail goes to the console and the database is not this machine's own, `--resolve` refuses with a sentence naming `<APP>_EMAIL_BACKEND` and the database without its user or password |
+| `--file` | Under the first admin through `FeedbackService.create`, with `{"url": page, "route": page without its query, "ua": "feedback-loop"}` (`LOOP_USER_AGENT`) as its context |
+| `--show` | The head (browser, build, a crash's count), the body, the replies, reworks and comments merged oldest first (`[hidden]` marked), and the report's files with their sizes, read through the app's `AttachmentStorage` as the admin; `--save-attachments DIR` writes them as `feedback-<id>-<n><suffix>` (the suffix only up to 8 characters), a file whose bytes are gone as `(missing)`. Without `files` they are listed "not read" |
+| The screen | Never an address: names through the app's `PeopleLookup`, `?` for one it does not name, "a deleted user" for an erased one |
+| The rest | One commit, at the end of a write (`commit`); every refusal a `SystemExit` with its sentence before anything is written; `ready`'s `DatabaseUnreachableError` printed as its sentence. `feedback_loop(deps, args)` is the async core, `feedback_loop_parser()` the command line; `page_of`, `queue_line`, `report_text`, `save_attachments`, `mail_line`, `LoopThread`, `LoopFile` are public for an app's own command |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `backend/kurvenschmiede/feedback_loop.py` down to its binding: `_rows`, `_authors`, `page_of`, `rework_counts`, `Thread`/`thread_of`, `_line`, `_full`, `save_attachments`, `mail_reaches_nobody`, `_mail_line`, `_first_admin`, `resolve`, `file_report`, `main`, `_parser` | the binding above (`queue=QUEUE_STATUSES \| {OPEN}`); `read_files` stays only while its pre-0061 sealed column holds bytes the object store does not |
+| keksdose | the SQL in `scripts/feedback-live-read.sh` and `feedback-live-write.sh` | a `keksdose/feedback_loop.py` binding, run over the proxy that `feedback-live-lib.sh` and `-setup.sh` keep starting (with the least-privilege `keksdose_feedback` role); its `KeksdoseMailer`'s backend in the guard |
+| kastlan (after its pause) | `scripts/feedback-db.sh`'s raw SQL | the same binding, the script still starting its proxy and reading the password from Secret Manager, the RLS bypass on the session (`session.info`) |
 
 ### `eifi1_server_kit.uploads`
 
@@ -347,7 +413,8 @@ function `AuthDeps.client_address` and an app's own windows take — the wrapper
 (keksdose `rate_limit.client_ip`, Kurvenschmiede and Staunlabor `security.caller_address`,
 kastlan `auth_helpers.client_ip`). The settings are the **`EdgeSettings`** mixin:
 `trusted_proxy_hops` (0, the TCP peer; 0–10) and `edge_token` (a `SecretStr`, unset by
-default); an app's own settings with the same two names work too (`EdgeConfig`, a plain `str`
+default; set, 32 or more URL-safe characters, `EDGE_TOKEN_PATTERN`, or the settings refuse to
+load without quoting it — 0.34, the token Caddy would mangle); an app's own settings with the same two names work too (`EdgeConfig`, a plain `str`
 token included). `settings` may be a function answering them (`get_settings`), asked at every
 request, so a test that changes them is heard:
 
@@ -1449,6 +1516,57 @@ included**: layer 1 catches only writes, and the account export is a GET. Mail t
 address is skipped silently (`is_demo_address`). Every app passes `is_demo` to
 `name_incomplete`, or each demo is asked for a last name it doesn't have.
 
+**The demo's accounts and the start's route** (0.34, round B of the kit inventory). keksdose,
+Kurvenschmiede and kastlan each wrote `count_live`, the reap and the mint over the account table
+and the same `POST /auth/demo-session` around `DemoGate`. `DemoAccounts` is the port the start
+runs on (`is_ready`, `count_live`, `reap`, `mint`); `demo.sql` the store, `demo.router` the route:
+
+```python
+from eifi1_server_kit.demo import DemoGate
+from eifi1_server_kit.demo.router import DemoSessionDeps, demo_session_router
+from eifi1_server_kit.demo.sql import SqlDemoAccounts
+
+
+async def demo_accounts(session: RequestSession) -> SqlDemoAccounts[User]:
+    return SqlDemoAccounts(
+        session,
+        User,
+        domain="kurvenschmiede.app",
+        hasher=password_hasher(),
+        role=UserRole.MEMBER,
+        ready=demo_service.is_ready,
+        prepare=demo_service.join_demo_team,
+    )
+
+
+mount(
+    app,
+    demo_session_router(
+        DemoSessionDeps(
+            accounts=demo_accounts,
+            locale=language_of,
+            client_address=caller_address(get_settings, edge_header="x-…-edge"),
+            token_model=TokenResponse[UserResponse],
+            me_model=UserResponse,
+        )
+    ),
+    prefix="/api/v1",
+)
+app.state.demo_gate = DemoGate(get_settings())
+install_account_layer(app, auth_deps)
+```
+
+| Part | What |
+|---|---|
+| The store (`demo.sql`) | `SqlDemoAccounts(session, users, *, domain, hasher, role, ready, prepare=None, delete=<the row>, extra=None)` over an account model with `is_demo` and `created_at`: `count_live(cutoff=)` (made at or after it); `reap(cutoff=, limit=)` — the oldest first, each in a savepoint of its own (one that cannot go stays and is logged as a count), then a commit when any went, so a refusal later in the start never undoes it (`DemoReaper`'s rule); `mint(created_at=, locale=)` — `demo_address(domain)`, `hasher.hash(demo_password())`, `DEMO_FIRST_NAME` and no last name, `is_demo`, verified, `created_at` and (where the model has it) `last_login_at` at the gate's instant, `extra` the app's own columns, then `prepare(session, user)`. Flushed, never committed. `ready(session)` answers whether the demo data is there; `delete(session, user)` is keksdose's foreign-key plan |
+| The route (`demo.router`) | `DemoSessionDeps(accounts=, locale=, gate=app_demo_gate, service=app_account_service, client_address=<the TCP peer>, token_model=TokenResponse, me_model=UserResponse, started=None, now=utc_now)`, `demo_session_router(deps, *, prefix="/auth")`: `POST /demo-session` (`DEMO_SESSION_PATH`) with `DemoSessionRequest {locale?}` → 201 `token_model` (`refresh_token` null, `expires_at` the account's end): the gate in §5.1's order at `now()`, the mint, `AccountService.start_session(user, expires_at=demo_expires_at(...), ip, device)`, `started(request, user)` (keksdose's analytics event), `me`. `app_demo_gate` reads `app.state.demo_gate`; the default `service` needs `install_account_layer` |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `demo_service.count_live`, `reap`, `mint`'s row; `adapters/api/demo_router.py` | `SqlDemoAccounts(…, ready=demo_service.is_ready, prepare=` its join of the demo team`)`, `demo_session_router`; `converge`, `is_ready` and the demo's addresses stay |
+| keksdose | `demo_session_service.count_live`, `reap_stale`'s loop, `create_demo_session`'s row, `demo_end`; `auth_router.demo_session` | `SqlDemoAccounts(…, ready=preview_service.is_ready, prepare=` its `set_current_user` and `enter_preview`, `delete=` its `_delete_demo_user`)`, `demo_session_router(…, token_model=KeksdoseTokenResponse, started=` its Plausible event`)`; its RLS bypass in the store's dependency; the daily `demo_cleanup` job calls `reap` with `stale_cutoff` |
+| kastlan (after its pause) | `demo_session_service.count_live`, `reap`, `mint`'s row; `auth_router.demo_session` | the same, `prepare=` its demo company's membership, `now=` its clock, on its system session |
+
 ### `eifi1_server_kit.dev_switch`
 
 The dev switch (top-bar contract §2.7, §6.1–§6.3; §6 wins), 0.14: in local development
@@ -1463,7 +1581,7 @@ Layer 1: the gate, the startup check, the body and its validator; the two routes
 | Settings | `DevSwitchSettings`: `dev_switch_enabled` (**False**; `<APP>_DEV_SWITCH_ENABLED`, set only in the local `.env`) |
 | The gate | `dev_switch_enabled(*, flag, local_run, production)` (true only for the flag AND the app's proof of a local run — a bool or a callable, asked only when it matters — AND not production; anything but real booleans shuts it), `assert_dev_switch_safe(*, flag, production)` → `DevSwitchUnsafeError` (a `RuntimeError`, at start), `require_dev_switch(gate)` (the route dependency: 404 unless `gate()` is `True`, the second lock behind the mount) |
 | The database proof (0.21) | `database_is_local(url, *, ports=LOCAL_DATABASE_PORTS, socket_dirs=LOCAL_SOCKET_DIRS)`: a Postgres URL whose every host is a loopback host (`localhost`, 127.0.0.0/8, `::1`) on one of `ports` (5432; no port is 5432), or a unix socket in one of `socket_dirs` (`/run/postgresql`, `/var/run/postgresql`, `/tmp`). Never the host alone: the apps' `cloud-sql-proxy` tunnels to their live databases listen on 127.0.0.1 too (kastlan 5433–5436, keksdose 5433, Kurvenschmiede 55432). False for no host (the driver's pick, keksdose's Cloud Run URL), several hosts or ports, `0.0.0.0`, SQLite, anything unparsable. An app whose local Postgres is elsewhere passes `ports=` — once no tunnel of its own uses that port |
-| The origin (0.30) | `origin_is_local(url)`: is the site served where the internet cannot reach it? Its host is `localhost`, `0.0.0.0`, a name under `.localhost`, `.local`, `.test`, `.home.arpa` or `.internal`, or a loopback, private or link-local address (a phone on the desk opens the dev server over the LAN). False for anything else and anything unreadable: the doubt is a deployment. An app's boot asks it before it refuses a deployment's mistakes or only warns on a laptop (Staunlabor's); not the dev switch's proof, which is stricter |
+| The origin (0.30) | `origin_is_local(url)`: is the site served where the internet cannot reach it? Its host is `localhost`, `0.0.0.0`, a name under `.localhost`, `.local`, `.test`, `.home.arpa` or `.internal`, a loopback, private or link-local address (a phone on the desk opens the dev server over the LAN), or (0.34) a machine's name without a dot, `http://bench-laptop:5175` — letters, digits and hyphens, not a number (a browser's IPv4 address), not two letters (a country's TLD), not `xn--`. False for anything else and anything unreadable: the doubt is a deployment. An app's boot asks it before it refuses a deployment's mistakes or only warns on a laptop (Staunlabor's); not the dev switch's proof, which is stricter |
 | The wire | `DevSwitchRequest` (`role`, `plan`, `today`, at least one; extra fields refused; `today: null` clears the override, left out it is unchanged — `sets_today` tells them apart), `DevSwitchAnswer(role, plan, today)`, `validate_dev_switch(request, *, roles, plans=(), clock=False)` (the app's spelling back, compared without case; 422 otherwise; `today` kept as sent with `clock=True`, refused without it), `DEV_SWITCH_PATH` (`/dev/switch`), `DEV_SWITCH_LOG_TAG` (`dev_switch`) |
 | The dev clock (0.20) | `effective_today(override, *, gate, today)`: the override while `gate` (the route's own predicate, or a callable) is exactly `True`, else the app's real `today()` — required, in the app's time zone (the server's own date is UTC on Cloud Run) — so an override left in a local database never applies in a deployment. The route passes `clock=True` to `validate_dev_switch`. Every path that asks for today asks this; the client takes today from `DevSwitchAnswer.today` while one is set (ui-kit's `DevMenu` "Time" section) |
 | Refusals | `DevSwitchError`, `DevSwitchErrorCode`: `dev_switch_disabled` 404, `dev_switch_unknown_role` / `dev_switch_unknown_plan` 422, `dev_switch_refused` 409 (the app's own invariant), `dev_switch_no_clock` 422 (a `today` for an app without `clock=True`); `DEV_SWITCH_ERROR_STATUS`, `DEV_SWITCH_ERROR_DETAIL` |
@@ -1589,7 +1707,9 @@ above it, and §14.16 over the rest of §14). All three apps charge through a Me
 Record — Paddle (decision 16), one account for the three apps — in CHF and EUR, with
 Paddle's checkout and a hosted portal only. A lapsed payer is read-only, never locked.
 Layer 1: the subscription row and `billing_events`, the routes, the gate's allow-list, the
-notice job's query, mail and trigger, and the provider seam stay in the app. The kit sends
+notice job's query, mail and trigger, and the provider seam stay in the app — unless it
+adopts layer 2 (0.34, the next section), which ships the routes, the tables and the job's
+loop. The kit sends
 one request each for checkout, portal, cancel and undoing a cancel, through
 `billing.PaddleClient`, only with the **`billing` extra** (httpx, imported lazily: `import
 eifi1_server_kit.billing` never needs it). **Lemon Squeezy is gone** since 0.8 (deprecated
@@ -1896,6 +2016,143 @@ localhost only; `FakeBillingProvider` records the port's calls (and fails on dem
 `PaddleApiFake` is Paddle's API as an `httpx.MockTransport` answering Paddle's documented
 examples.
 
+### `eifi1_server_kit.billing` — layer 2: the routes, the tables and the notice job
+
+The three apps' billing layer 2, lifted (0.34, Marcel 2026-12-01, round C of the kit
+inventory): the same seven `/billing` routes in keksdose, Kurvenschmiede and kastlan, over
+different table names, plus kastlan's in-app cancel and resume, the webhook, the operator's
+plans and the trial and grant end notices' job. **Opt-in**: layer 1 is unchanged, and an app
+that mounts none of these routers keeps its own. `billing.ports` and `billing.service` need
+no FastAPI or SQLAlchemy; the routes are `billing.router` (the `fastapi` extra), the tables
+`billing.sql` (the `sql` extra), the in-memory stores and the ports' contract suites
+`billing.testing`.
+
+**Mounting it** (keksdose's shape; every name is the app's own dependency):
+
+```python
+from eifi1_server_kit.app_routes import mount
+from eifi1_server_kit.billing.ports import BillingHooks, BillingPayer
+from eifi1_server_kit.billing.router import BillingDeps, billing_admin_router, billing_router, billing_webhook_router
+from eifi1_server_kit.billing.sql import SqlBillingEventStore, SqlSubscriptionStore
+
+
+async def billing_payer(user: User = Depends(get_current_user)) -> BillingPayer:
+    # whoever is no payer is refused here, with the app's own answer (a reviewer's 404)
+    return BillingPayer(payer_id=user.id, user_id=user.id, email=user.email, locale=user.locale, account=user)
+
+
+async def billing_hooks(session: AsyncSession = Depends(db_session)) -> BillingHooks:
+    return BillingHooks(usage=lambda payer_id: billing_service.usage(session, payer_id))
+
+
+async def subscriptions(session: AsyncSession = Depends(db_session)) -> SqlSubscriptionStore[Subscription]:
+    return SqlSubscriptionStore(session, Subscription)
+
+
+async def billing_events(session: AsyncSession = Depends(db_session)) -> SqlBillingEventStore[BillingEvent]:
+    return SqlBillingEventStore(session, BillingEvent)  # the same session: one transaction
+
+
+deps = BillingDeps(
+    settings=get_settings,
+    viewer=get_current_user,  # GET /billing/status: everyone signed in
+    payer=billing_payer,
+    subscriptions=subscriptions,
+    events=billing_events,
+    client=lambda: billing_client(),  # the module-level seam, looked up per call (§14.8)
+    catalogue=PLANS,
+    sold=SOLD,
+    hooks=billing_hooks,
+    demo_guard=not_in_the_demo,
+    admin=require_role(UserRole.ADMIN),
+    plan_target=plan_target,  # (user_id) -> PlanTarget(payer_id, email, answer={"user_id": …})
+)
+mount(app, billing_router(deps), prefix="/api/v1")
+mount(app, billing_webhook_router(deps), prefix="/api/v1")
+mount(app, billing_admin_router(deps), prefix="/api/v1")
+install_contract_error_handlers(app)
+```
+
+| Route | Answer | Codes | Who |
+|---|---|---|---|
+| `GET /billing/status` | `BillingStatus` `{billing_enabled}`; with `deps.standing`, `BillingStatusWithStanding` `{billing_enabled, standing}` (`BillingStanding`, `null` while off, for a demo, without a row) | — | `viewer` (signed in), billing on or off, a demo too |
+| `GET /billing/overview` | `BillingOverview` | 503 `billing_not_configured` (no row, or a plan the catalogue lost) | `payer` |
+| `GET /billing/plans` | `list[PlanOut]`, the plans on sale (`sold`); with `mark_current_plan`, `list[PayerPlanOut]` (`current`) | — | `payer` |
+| `POST /billing/checkout {plan, interval, currency}` | `CheckoutAnswer` `{url}` | 422 `billing_plan_not_sold`, 503, 409 `billing_already_subscribed`, 503 (price id), 502 | `payer` |
+| `POST /billing/plan/preview {plan, interval}` | `PlanSwitchPreview` | 503, 409 `billing_not_subscribed`, 422, 409 `billing_plan_unchanged`, 503, 502 | `payer` |
+| `POST /billing/plan {plan, interval}` | `PlanSwitchPreview` | as the preview | `payer` |
+| `POST /billing/portal {target?}` | `CheckoutAnswer` | 503, 403 `billing_portal_buyer_only`, 409 `billing_not_at_provider`, 502 | `payer` |
+| `POST /billing/cancel`, `POST /billing/resume` (`in_app_cancel`) | 204 | 503, 409 `billing_not_at_provider`, 502 | `payer` |
+| `POST /webhooks/{provider}` | 200 / 400 / 503 / 500, no body | 404 `billing_disabled` (off, or another provider) | the provider's signature |
+| `GET /admin/plans` | `list[AdminPlan]` | — | `admin`, whatever the switch |
+| `POST /admin/users/{user_id}/plan {plan, comped_until?, acknowledged}` (`plan_path`) | `PlanChangeResponse` or `plan_change_model` | 409 `confirmation_required`, 422 `billing_plan_not_sold` | `admin`; `plan_target` |
+
+Every `/billing` route but the status refuses in one order: the app's `demo_guard("billing")`
+(403 `demo_refused`), its `payer` dependency (its own refusals), the switch (404
+`billing_disabled`, before the body — kastlan's sweep sends none), the body (422), then the
+service's codes in the order above. **A payer without a row is 503 `billing_not_configured`**
+(kastlan's rule: every payer gets its row where it is created, §12.12). The overview's
+currency is the subscription's, else the `currency` hook's, else `default_currency` (CHF).
+The webhook records and applies in one transaction (`BillingEventStore.commit`, `rollback`)
+and logs the case, never the body. The endpoints keep the apps' names (`billing_status` …
+`billing_webhook`, `list_plans`, `change_plan`), so the operation ids stay.
+
+**What differed, and what the kit answers**:
+
+| Where | keksdose | Kurvenschmiede | kastlan | The kit |
+|---|---|---|---|---|
+| Who | the user (not a demo) | `MEMBER`/`ADMIN` (a reviewer: 404) | a company admin (else 403) | the app's `payer` dependency |
+| No row | overview 404, checkout goes on, switch 409, portal 409 | 404 everywhere | 503 everywhere | 503 `billing_not_configured` |
+| The switch vs the demo | demo 403 first | demo 403 first | 404 first | demo 403 first, then the payer, then 404 |
+| The switch vs the body | 422 first | 422 first | 404 first | 404 first |
+| `GET /billing/plans` | the `SOLD` plans | every plan, any signed-in user | every plan with `current` | `sold`; `mark_current_plan` |
+| Currency | CHF | by locale | CHF | the subscription's, then the hook, then CHF |
+| Checkout locale | `language_of` | the user's | none | `BillingPayer.locale` (the client maps it) |
+| The status | `{billing_enabled}` | `{billing_enabled}` | `+ standing` | `standing` opt-in |
+| Cancel, resume | — | — | 204 | `in_app_cancel` |
+| Webhook: bad signature | coded 400 | 400, logged | coded 400 | 400, logged, no body |
+| Webhook: another provider | coded 404 | 404 without a code | coded 404 | coded 404 |
+| Webhook: a reference with no row | the subscription id | the subscription id | none | the subscription id |
+| Plan change: unknown plan | 422 (text) | a `ValueError` | 422 | 422 `billing_plan_not_sold` |
+
+**The tables** (`billing.sql`) are column mixins, since the names are each app's:
+`SubscriptionColumns` (keksdose's columns: `plan_code String(32)`, `status`, `source` and
+`provider String(20)`, the dates `timestamptz`, the provider's ids `String(200)` with the
+customer and the subscription indexed, `billing_notice_sent String(64)`, `created_at`,
+`updated_at`), `UserPayerColumn` (`user_id`, unique, `CASCADE` to `__accounts_table__`),
+`BuyerColumn` (kastlan's `provider_payer_user_id`), `BillingEventColumns` (unique
+`(provider, event_id)` as `uq_<table>_provider_event`). The stores: `SqlSubscriptionStore(session,
+model, payer="user_id")` (kastlan `payer="company_id"`), `SqlBillingEventStore(session, model)`
+(a raced duplicate rolls the session back and is `DuplicateEventError`), and
+`SqlBillingNoticeStore(session, model)` (the claim is `SELECT … FOR UPDATE SKIP LOCKED`).
+
+**The service** (`billing.service`) is the same flow without FastAPI, for an app's CLI or its
+own route: `BillingService(settings=, subscriptions=, client=, catalogue=, sold=, hooks=,
+payer_prefix="user", record_buyer=False, default_currency=CHF)` with `status()`,
+`standing(payer)`, `overview(payer)`, `plans()`, `payer_plans(payer)`, `checkout`,
+`preview_switch`, `switch`, `portal`, `cancel`, `resume`, `receive(event, events)` and
+`grant_plan(payer_id, plan, *, comped_until)` → `PlanGrant` (`before`, `after` as `PlanState`,
+`kept_beta`, `usage`, `.changed`, `.detail()` — the audit's `{from, to, comped_until, counts,
+kept_beta}`); `billing_writes(prefix, *, in_app_cancel=False)` for the read-only gate's
+allow-list.
+
+**The notice job**: `send_billing_notices(store, payer_of, send, *, settings, now=None)` →
+`NoticeRun(owed, sent)` — nothing while off; each row asked `billing_notice_due` first, then
+`payer_of(row)` (the app's: `NoticePayer(payer, deactivated, deletion_requested)` or `None`);
+per owed notice the claim, the app's `send(owed)` (its words, the day in the reader's zone),
+the marker only when it went out, and a commit per row:
+
+```python
+run = await send_billing_notices(
+    SqlBillingNoticeStore(session, Subscription), payer_of, send_notice, settings=get_settings()
+)
+```
+
+**Tests**: `billing.testing` adds `MemorySubscriptionStore` (`.put(payer_id, **columns)`),
+`MemoryBillingEventStore`, `MemoryNoticeStore` (`.held`), and the contract suites
+`check_subscription_store`, `check_billing_event_store`, `check_notice_store`, which an app
+runs against its own stores on its test database.
+
 ### `eifi1_server_kit.jobs`
 
 The scheduler's token routes (billing contract §14.7): a daily job is `POST /api/v1/ops/…`,
@@ -1913,6 +2170,35 @@ from eifi1_server_kit.jobs import require_jobs_token
 
 router = APIRouter(prefix="/ops", dependencies=[Depends(require_jobs_token(lambda: get_settings().jobs_token))])
 ```
+
+**The registry and its one route** (0.34, round B of the kit inventory). kastlan
+(`infrastructure/jobs.py`'s `JOBS`, `POST /ops/jobs/{name}`) and keksdose (`keksdose.jobs.JOBS`,
+the admin's `POST /admin/jobs/{job_id}/run`) each kept one name → job table and ran it by name;
+Kurvenschmiede wrote a route per job. `JobRegistry(*jobs)` is the table, `jobs.router.jobs_router`
+(the `fastapi` extra) the route:
+
+```python
+from eifi1_server_kit.jobs import Job, JobRegistry, JobResult, require_jobs_token
+from eifi1_server_kit.jobs.router import jobs_router
+
+JOBS = JobRegistry(
+    Job("billing-notices", billing_notices, "The trial and grant end notices", "0 6 * * *"),
+    Job("legal-change-mails", legal_change_mails, "The legal-change notice", "0 7 * * *"),
+)
+mount(app, jobs_router(JOBS, guards=(require_jobs_token(lambda: get_settings().jobs_token),)), prefix="/api/v1")
+```
+
+| Name | What |
+|---|---|
+| `Job(name, run, description="", schedule=None)` | `name` matches `JOB_NAME_PATTERN` (`^[a-z][a-z0-9_-]{0,63}$`: `legal-change-mails`, `fx_refresh`); `run` a coroutine function of no arguments that opens its own session, is idempotent, and answers a count, a `JobResult(done, complete=True)` (`complete=False`: a batch left work, call again) or `None`; `schedule` the deploy's crontab line, read by nothing in the kit (an app's local scheduler and its test against the deploy files) |
+| `JobRegistry` | `iter`, `len`, `in`, `JOBS[name]`, `names` in order; a name twice is a `ValueError`. `await run(name)` → `JobOutcome {job, done, complete}`, logged with its counts: `JobError` `job_unknown` (404) for a name nobody registered, `job_running` (409) while it runs in this process already (keksdose's two sweeps raced for the same rows); the run is shielded, so a caller that goes away does not cancel it; what it raises is raised. `running` names the running ones. `await run_logged(name)` never raises (a local scheduler's, an app start's: kastlan's `run_logged`) |
+| `jobs_router(registry, *, guards, prefix="/ops", tags=("ops",))` | `POST /jobs/{name}` → `JobOutcome`, awaited to the end; a job's exception is the app's 500, so the scheduler retries. `registry` is the registry, or a typed dependency answering one (`def app_jobs(request: Request) -> JobRegistry`). **At least one guard** (`ValueError` without): `require_jobs_token(...)` for the scheduler, the app's admin dependency for a person's "run now" (`prefix="/admin"`) |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| kastlan (after its pause) | `adapters/api/ops_router.py`, `infrastructure/jobs.run_logged`, the `JOBS` tuples | `JobRegistry` of its six jobs (each `partial(job, session_factory)`, built in `create_app`), `jobs_router(app_jobs, guards=(require_jobs_token(...),))`; `build_scheduler` reads `JOBS` and calls `run_logged` |
+| keksdose | `admin_router.admin_run_job`'s registry lookup and `_RUNNING_JOBS` | `JobRegistry` over `keksdose.jobs.JOBS` (`job_registry.JOB_SPECS`' crontab as `schedule`), its "run now" a `jobs_router(..., guards=(require_admin,), prefix="/admin")` — or `JOBS.run` inside its own route, which keeps the 240-second wait and the `track_job` receipt |
+| Kurvenschmiede | `adapters/api/ops_router.py`'s two routes and their answer models | `Job("billing-notices", …)` and `Job("legal-changes", …)` in a registry behind `jobs_router`; the two Cloud Scheduler jobs move to `/api/v1/ops/jobs/billing-notices` and `/api/v1/ops/jobs/legal-changes` (`deploy/gcp/README.md` §9) |
 
 ### `eifi1_server_kit.mail`
 
@@ -2012,6 +2298,39 @@ job sends again carries `idempotency_key` (`MailMessage(…, idempotency_key=…
 printable ASCII characters, no space), the send's request header to Resend, which
 `ConsoleMailer` ignores (`notifications`, "a failed send").
 
+**The transport from the settings** (0.34, round B of the kit inventory). Every app chose its
+transport from its settings in a function of its own — Kurvenschmiede's `mailer()` and
+`active_backend()`, keksdose's `send_email` and `reported_backend`, kastlan's `account_mailer`,
+Staunlabor's `mailer_for` — with the same rules. `MailSettings` is the four settings for the
+app's `Settings` to inherit (`email_backend`, `resend_api_key` a `SecretStr`, `email_from`,
+`email_reply_to`; `MailConfig` types an app's own settings with the same names, a plain `str`
+key too), and `SettingsMailer` the one `Mailer` over them:
+
+```python
+class Settings(BaseSettings, MailSettings, JobsSettings):
+    model_config = SettingsConfigDict(env_prefix="KURVENSCHMIEDE_")
+    email_from: str = "Kurvenschmiede <noreply@kurvenschmiede.app>"
+
+
+mailer = SettingsMailer(get_settings, show_content=get_settings().is_development)
+deps = AuthDeps(..., mailer=mailer, mail_backend=mailer.backend_name)
+```
+
+| Rule | What |
+|---|---|
+| The backend | `mail_backend(name)`: `"resend"` only when named (any case), anything else `"console"` — so a typo never mints a third transport the admin's page would report |
+| Resend | `ResendClient` with `email_from` and `reply_to_address(settings)` (`email_reply_to`, else `support@` on the sender's domain, else none); `client=` is handed on. No key or no sender: `UnsentMailer` — every mail `False`, one ERROR line naming its kind, never the address |
+| The console | `ConsoleMailer` on `log=` at `console_level=` (WARNING), the kind only unless `show_content` (a laptop's). `refuse_console=True` (keksdose's production, where a console is a forgotten setting) fails every mail instead, and `backend_name` says `CONSOLE_REFUSED` (`"console_refused"`), so the account layer hands no minted link back |
+| A demo | A `demo+…@demo.<domain>` address is skipped and answered `True` (landing-demo §6.4; `demo_domain=` narrows it to the app's, `skip_demo=False` turns it off) |
+| The settings | `settings` or a function answering them (`get_settings`), read at every send; the transport built once per configuration (`transport()`), so a test that changes the backend is heard |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `infrastructure/email.py`'s `active_backend`, `reply_to`, `_Unconfigured`, `_transport`, `mailer()` and `send`'s demo skip | `MailSettings` in `Settings` (its four fields go), `SettingsMailer(get_settings, show_content=…, log=logger)`; `send_after_commit` stays (on `SettingsMailer.send`) |
+| keksdose | `infrastructure/email.py`'s `active_backend`, `reported_backend`, `reply_to_address` and `send_email`'s backend choice | `SettingsMailer(get_settings, refuse_console=settings.metrics_environment == "prod")`, `backend_name` for `AuthDeps.mail_backend`; `KeksdoseMailer` keeps its metric around `transport()` |
+| kastlan (after its pause) | `account_mailer`'s resend and console branches, `reply_address` | `SettingsMailer`, its `SmtpMailer` chosen before it for `email_backend="smtp"` (the one SMTP app) |
+| Staunlabor | `accounts.mailer_for` | `SettingsMailer(lambda: MailSettings(email_backend=s.mail_backend, resend_api_key=s.resend_api_key, email_from=s.mail_from, email_reply_to=s.contact_email), show_content=not s.deployed)`, or its fields renamed to the kit's |
+
 ### `eifi1_server_kit.legal`
 
 A change to the terms or the privacy policy (0.22; legal contract decision 10, keksdose's
@@ -2109,6 +2428,63 @@ async def mail_legal_change(session: Session = Depends(get_session)) -> dict[str
     )
     return {"sent": run.sent, "skipped": run.skipped, "failed": run.failed, "complete": run.complete}
 ```
+
+### `eifi1_server_kit.legal` — layer 2: the record, the admin's send, the daily send
+
+keksdose, Kurvenschmiede and kastlan each wrote the same `legal_change_mails` table, the same
+recipients and the same record around `send_legal_change_mails`, and the same three-line
+`GET /legal/changes` (0.34, round B of the kit inventory). `legal.service` (no FastAPI, no
+SQLAlchemy), `legal.sql` (the `sql` extra), `legal.router` (the `fastapi` extra) and
+`legal.testing`:
+
+```python
+from eifi1_server_kit.legal.router import LegalAdminDeps, legal_admin_router, legal_router
+from eifi1_server_kit.legal.service import LegalChanges
+from eifi1_server_kit.legal.sql import LegalChangeMailColumns, SqlLegalChangeMails
+
+
+class LegalChangeMail(LegalChangeMailColumns, Base):
+    __tablename__ = "legal_change_mails"
+
+
+LEGAL = LegalChanges(
+    lambda: LEGAL_CHANGES,  # read at every call, so a test's own record is heard
+    mailer=mailer,  # SettingsMailer: its Reply-To reaches a person, as the mail asks for objections by reply
+    app_name="Kurvenschmiede",
+    app_base_url=lambda: get_settings().app_base_url,
+    today=zurich_today,  # the app's own day; keksdose's through its dev clock
+)
+
+
+async def legal_store(session: RequestSession) -> SqlLegalChangeMails[LegalChangeMail]:
+    return SqlLegalChangeMails(session, LegalChangeMail, accounts=User)
+
+
+mount(app, legal_router(LEGAL), prefix="/api/v1")
+mount(app, legal_admin_router(LegalAdminDeps(legal=LEGAL, store=legal_store, guards=(admin,))), prefix="/api/v1")
+
+
+async def legal_change_mails() -> JobResult:  # the daily job, in the app's JobRegistry
+    async with database.unit_of_work() as session:
+        due = await LEGAL.send_due(SqlLegalChangeMails(session, LegalChangeMail, accounts=User))
+    return JobResult(done=sum(run.sent for run in due), complete=all(run.complete for run in due))
+```
+
+| Part | What |
+|---|---|
+| The table (`legal.sql`) | `LegalChangeMailColumns`: `change_key` `VARCHAR(40)` and `user_id` (FK to `__accounts_table__`, ON DELETE CASCADE, indexed), `PRIMARY KEY (change_key, user_id)`, `sent_at` `UtcDateTime` (`server_default=now()` too, for a raw insert). Kurvenschmiede's table to the column (Alembic finds nothing to change); keksdose's key is `VARCHAR(32)` and kastlan's `user_id` has no index: each overrides the one attribute or lets its next migration align it |
+| The store (`legal.sql`) | `SqlLegalChangeMails(session, model, *, accounts)`: `recipients()` — `owed()`'s accounts by id: active, `email != ""`, and where the model has the columns never `is_demo`, no `deletion_requested_at` (a subclass narrows `owed()` for a system account); `sent_ids(key)`; `record_sent(key, user_id)` — `INSERT … ON CONFLICT DO NOTHING`, then **commit** (the send's rule: a run that dies keeps what it sent); `progress(key)` → `LegalChangeProgress(recipients, mailed)` in one statement (keksdose's) |
+| The port (`legal.service`) | `LegalChangeMailStore`: those four; `LEGAL_CHANGE_KEY_WIDTH` (40) |
+| The service (`legal.service`) | `LegalChanges(changes, *, mailer, app_name, app_base_url, today, limit=200, pause=0.5, sleep)`: `changes`/`app_base_url` values or functions; `announcements()`; `find(key)`; `await standing(store)` → `LegalChangeStanding` per change not yet in effect (its day included), soonest first, terms before privacy, with `send` (`send_state`: `open`, `not_yet`, `too_late`) and the progress; `await send(store, key)` → one batch, `LegalChangeSendResult {key, sent, skipped, failed, complete, stopped, recipients, mailed}` — `stopped` `done`, `partial` (a scattered failure), `batch` (call again), `failures` (in a row: calling at once fails the same); `await send_due(store)` → one batch of every change open today, a change outside its window or being sent passed over, `[]` on a day nothing is due |
+| Refusals | `LegalChangeError` (`legal_change_unknown` 404, `legal_change_sending` 409 for a second batch of a change beside the first in one process), in `CONTRACT_ERRORS`; the notice's own refusal stays `LegalNoticeError` (409) |
+| Routes (`legal.router`) | `legal_router(legal, *, tags=("legal",))`: `GET /legal/changes`, public. `legal_admin_router(LegalAdminDeps(legal=, store=, guards=), *, prefix="/admin/legal-changes", tags=("admin",))`: `GET ""` → `[LegalChangeStanding]`, `POST /send {key}` (`LegalChangeSendRequest`, 1–40 characters) → `LegalChangeSendResult`; refuses to be built without a guard |
+| Testing (`legal.testing`) | `InMemoryLegalChangeMails(accounts, *, rows)` (`rows` a set of `(key, user_id)`, `commits` counted), `check_legal_change_mail_store(store, *, owed, not_owed=())`, the port's contract suite |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `domain/models/legal_change.py`'s columns; `legal_change_service`'s `today`, `announcements`, `recipients`, `mailed`, `_record`, `ChangeRun`, `send_due`; `legal_router.py`; `ops_router`'s `/legal-changes` and `LegalChangesRun` | `LegalChangeMailColumns`, `LegalChanges`, `legal_router(LEGAL)`, the job above in its registry (Cloud Scheduler's URL becomes `/api/v1/ops/jobs/legal-changes`); `LEGAL_CHANGES` stays its record |
+| keksdose | `models/legal_change_mail.py`'s columns (its `change_key` `String(32)` override, or a migration to 40); `legal_change_service`'s `send_state`, `recipients`, `sent_ids`, `record_sent`, `Progress`, `progress`, `send_batch`; `legal_router.py`; `admin_router`'s two legal-change routes, `_SENDING_LEGAL_CHANGES`, `schemas/legal.py` | `LegalChanges(..., today=legal_today, mailer=KeksdoseMailer())`, `legal_router`, `legal_admin_router` behind `require_role(ADMIN)` — the card reads the same fields (`key`, `send`, `recipients`, `mailed`, `stopped`). The admin's log line naming who sent goes (the kit logs the counts) |
+| kastlan (after its pause) | `domain/models/legal_change.py`'s columns (an index on `user_id` in its next migration), `legal_changes.py` but `LEGAL_CHANGES`, `legal_router.py` | the same, its `legal-change-mails` job calling `send_due` on its bypassing session |
 
 ### `eifi1_server_kit.notifications`
 
@@ -2245,6 +2621,68 @@ account the same 404 (and its row deleted), a row marked gone claimable for
 and the app deletes an account's push rows on "sign out everywhere", deactivation and
 erasure.
 
+### `eifi1_server_kit.notifications` — layer 2: the switches, the settings and unsubscribe routes
+
+keksdose, Kurvenschmiede and kastlan wrote the same four routes over a table of switches —
+`GET`/`PATCH /notifications/settings` and `POST /notifications/unsubscribe/{token}` (+ `/all`) —
+with the kit's rules inside, under three table names (0.34, round B of the kit inventory). The
+port and the flows come with the package (`notifications.switches`, no FastAPI, no SQLAlchemy),
+the table with the `sql` extra (`notifications.sql`), the routes with the `fastapi` extra
+(`notifications.settings_router`):
+
+```python
+from eifi1_server_kit.notifications import NotificationSettingsUpdate
+from eifi1_server_kit.notifications.settings_router import NotificationSettingsDeps, notification_settings_router
+from eifi1_server_kit.notifications.sql import NotificationSwitchColumns, SqlNotificationSwitchStore
+
+
+class NotificationPreference(NotificationSwitchColumns, TimestampMixin, Base):  # Kurvenschmiede: e-mail only
+    __tablename__ = "notification_preferences"
+
+
+class NotificationSettingsPatch(NotificationSettingsUpdate):
+    registry = TYPES
+
+
+async def switch_store(session: RequestSession) -> SqlNotificationSwitchStore[NotificationPreference]:
+    return SqlNotificationSwitchStore(session, NotificationPreference, accounts=User)
+
+
+async def account_types(user: User = Depends(get_current_user)) -> NotificationTypes:
+    return receivable_types(user)
+
+
+mount(
+    app,
+    notification_settings_router(
+        NotificationSettingsDeps(
+            store=switch_store,
+            current_user_id=current_user_id,
+            types=account_types,
+            body=NotificationSettingsPatch,
+            secret=lambda: get_settings().unsubscribe_secret,
+            guards=(not_in_the_demo("notification settings"),),
+            client_address=caller_address(get_settings, edge_header="x-kurvenschmiede-edge"),
+        )
+    ),
+    prefix="/api/v1",
+)
+```
+
+| Part | What |
+|---|---|
+| The table (`notifications.sql`) | `NotificationSwitchColumns`: `user_id` (FK to `__accounts_table__`, ON DELETE CASCADE), the type id `VARCHAR(40)` in the column `__type_column__` names (`notification_type`; kastlan's `type_id` — the attribute is `notification_type` either way), `PRIMARY KEY (user_id, <type column>)` from `table_args()`, `email` NULL when unset. `InAppSwitchColumn` (`app`), `PushSwitchColumn` (`push`) beside it as the app has the channels. Kurvenschmiede's `notification_preferences` and kastlan's `notification_type_settings` to the column (Alembic finds nothing to change) |
+| The store (`notifications.sql`) | `SqlNotificationSwitchStore(session, model, *, accounts)` over any model with `user_id`, `notification_type` and the switches it has (a switch it lacks reads unset; a value for it is a `ValueError`): `stored(user_id)`, `stored_for(user_ids)` (one query, for a fan-out's `plan_delivery`), `write(user_id, changed)` (a type whose switches are all unset loses its row, so a changed default reaches it; flushes), `account_exists(user_id)` |
+| Port and flows (`notifications`, from `.switches`) | `NotificationSwitchStore` (those three, but `stored_for`); `NotificationSwitches(store, registry)`: `switches(user_id, types)`, `update(user_id, types, patch)` (the kit's 422s before anything is written), `stop_emails(user_id, *, type_id=None)` (that type's e-mail off, or every type's that sends mail; the other switches kept; a gone account left alone), `unsubscribe(secret, token, *, every=False)` → `Unsubscribed {stopped: "these" \| "all"}` (no secret or a bad token: `UnsubscribeTokenError` 400; a valid one answered the same whatever changed); `UnsubscribeSecret` |
+| Routes (`notifications.settings_router`) | `NotificationSettingsDeps(store=, current_user_id=, types=, body=, secret=, response=NotificationSettingsResponse, knobs=None, unsubscribe_store=None, guards=(), unsubscribe_guards=(), unsubscribe_limit=UNSUBSCRIBE_LIMIT, client_address=<the TCP peer>)`, `notification_settings_router(deps, *, prefix="/notifications")`. `guards` on the two settings routes (Kurvenschmiede refuses a demo the GET too), `unsubscribe_guards` on the two public ones after the router's own window (`UNSUBSCRIBE_LIMIT`, keksdose's 20 a minute per caller, 429 with `Retry-After`; `None` turns it off). The `PATCH` checks rule 3 for every field before anything is written (`types: null`, and `digest_cadence: null` where the body has it). **Knobs** beside `types` (keksdose's quiet hours, digest cadence, threshold): `knobs`, a dependency answering a `NotificationKnobStore` (`read(user_id)`, `write(user_id, updates)`), with the app's `body` and `response`; a body with fields of its own and no `knobs`, or with no `registry`, is refused when the router is built. No GET unsubscribes |
+| Testing (`notifications.testing`) | `InMemoryNotificationSwitchStore(rows, *, accounts=None)` (`writes` logged), `check_notification_switch_store(store, *, user_id, other_user_id, missing_user_id, channels=("app", "push", "email"))`, the port's contract suite |
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `NotificationPreference`'s columns; `notification_service`'s `_stored`, `settings_of`, `_write`, `update_settings`, `unsubscribe`; `notifications_router.py`; `AuthLimiters.unsubscribe` (the router's window) | the model above, `notification_settings_router` with `not_in_the_demo` as its guard; `_tell` reads `SqlNotificationSwitchStore.stored_for`. Its token signs with `jwt_secret`: pass that as `secret` for the links already sent, and move to a dedicated `unsubscribe_secret` when a rotation may end them (the kit's advice since 0.17) |
+| kastlan (after its pause) | `NotificationTypeSetting`'s columns (`__type_column__ = "type_id"`, `InAppSwitchColumn`), `NotificationSettingsService`, `notification_settings_router.py` | the same; `unsubscribe_store` on its system session; its demo refusal stays central |
+| keksdose | `notification_preferences_service`'s `_rows`, `_stored`, `get_switches`, `patch_switches`, `stop_emails`, `settings_resource`; the four routes in `notifications_router.py` (the devices, the push key, the test and the inbox stay) | its model with `InAppSwitchColumn`, `PushSwitchColumn` (its surrogate `id` and named unique constraint in `table_args()`), `notification_settings_router` with `body`/`response` its `NotificationSettingsUpdate`/`Response` and `knobs` over its `notification_settings` row, `unsubscribe_store` under `bypass_rls_for`; `switches_of` and `recipient_choices` stay (the fan-outs) |
+
 ### `eifi1_server_kit.tours`
 
 Tour progress on the account (0.15, tours contract §10): ui-kit's `useTourProgress` with an
@@ -2252,7 +2690,8 @@ Tour progress on the account (0.15, tours contract §10): ui-kit's `useTourProgr
 and layer 2 in one package; the routes are `eifi1_server_kit.tours.router` (the `fastapi`
 extra), the fake `eifi1_server_kit.tours.testing`. The table (`tour_completions`: `user_id` FK
 ON DELETE CASCADE, `tour_id varchar(64)`, `completed_at timestamptz NULL`, primary key
-`(user_id, tour_id)`; no `company_id`) and its migration stay in the app.
+`(user_id, tour_id)`; no `company_id`) is the app's, its migration too; since 0.34 the `sql`
+extra has it as a mixin, with the store over it (`eifi1_server_kit.tours.sql`).
 
 | Area | Names |
 |---|---|
@@ -2261,7 +2700,8 @@ ON DELETE CASCADE, `tour_id varchar(64)`, `completed_at timestamptz NULL`, prima
 | Refusals | `TourProgressError` (422, `code`: `TOUR_PROGRESS_CONFLICT` `tour_progress_conflict` for an id in both lists, `TOUR_PROGRESS_FULL` `tour_progress_full`), `TourProgressErrorCode` — answered by `install_contract_error_handlers` |
 | Port and service | `TourProgressStore` (`completions(user_id)` → `{tour_id: completed_at \| None}`, `write(user_id, upserts, deletes)`: flushes, never commits; a naive column writes `value.replace(tzinfo=None)`); `TourProgressService(store, *, now=utc_now)`: `progress`, `update` (one write, last, only when something changed), `export` → `[{tour_id, completed_at}]` under `TOUR_PROGRESS_EXPORT_KEY` (`tour_progress`) in the account export |
 | Routes (`tours.router`) | `TourProgressDeps(store=, current_user_id=, guards=(), now=)`, `tour_progress_router(deps, *, prefix="/tours", tags=("tours",))`: `GET /tours/progress`, `PATCH /tours/progress`, both the whole record; the guards (the demo refusal, the limiter, CSRF) run first; the account is the session's own, no route takes a user id |
-| Testing (`tours.testing`) | `InMemoryTourProgressStore(rows=None)` (`rows[user_id][tour_id]`; `reads`, and `writes` as `(user_id, upserts, deletes)`, so a test sees a refusal wrote nothing) |
+| The table (`tours.sql`, 0.34) | `TourCompletionColumns` (Kurvenschmiede's and kastlan's `tour_completions` to the column: `user_id` FK to `__accounts_table__` ON DELETE CASCADE, `tour_id` `VARCHAR(64)`, `completed_at` `UtcDateTime` NULL, `PRIMARY KEY (user_id, tour_id)` in that order, from `table_args()`), `SqlTourProgressStore(session, model)` (one `INSERT … ON CONFLICT (user_id, tour_id) DO UPDATE` for the upserts, one `DELETE`; flushes, never commits), `TOUR_ID_WIDTH` |
+| Testing (`tours.testing`) | `InMemoryTourProgressStore(rows=None)` (`rows[user_id][tour_id]`; `reads`, and `writes` as `(user_id, upserts, deletes)`, so a test sees a refusal wrote nothing); `check_tour_progress_store(store, *, user_id, other_user_id)` (0.34), the port's contract suite for any store |
 
 ```python
 from eifi1_server_kit.tours.router import TourProgressDeps, tour_progress_router
@@ -2274,6 +2714,27 @@ app.include_router(
 )
 install_contract_error_handlers(app)
 ```
+
+**The table from the kit** (0.34, round B of the kit inventory). Kurvenschmiede and kastlan
+wrote the same three column lines and the same upsert:
+
+```python
+from eifi1_server_kit.tours.sql import SqlTourProgressStore, TourCompletionColumns
+
+
+class TourCompletion(TourCompletionColumns, Base):
+    __tablename__ = "tour_completions"
+
+
+async def tour_progress_store(session: RequestSession) -> SqlTourProgressStore[TourCompletion]:
+    return SqlTourProgressStore(session, TourCompletion)
+```
+
+| App | Deletes | Calls instead |
+|---|---|---|
+| Kurvenschmiede | `domain/models/tour.py`'s columns, `domain/services/tour_service.SqlTourProgressStore` | the model above (no migration: Alembic finds nothing to change), `SqlTourProgressStore`; `export` stays `TourProgressService(...).export` |
+| kastlan (after its pause) | `domain/models/tour.py`'s columns, `adapters/persistence/tour_progress_store.py` (its `commit=True` too: the route's unit of work commits) | the same |
+| keksdose | — (its tours stay on the device; no table) | `TourCompletionColumns` the day it keeps them on the account |
 
 The export's `completed_at` is spelled as the routes answer it, `2026-10-18T07:00:00Z`
 (0.16.0; 0.15.0 wrote `isoformat()`'s `+00:00`). **A dead-code check** (vulture, as in
@@ -2334,6 +2795,140 @@ return SyncResponse(
 )
 ```
 
+### `eifi1_server_kit.at_rest`
+
+Encryption at rest (0.34, round C of the kit inventory): a key ring with ids and rotation.
+Kurvenschmiede's `infrastructure/encryption.py`, `domain/models/encrypted.py` and `reencrypt.py`
+are the base (Marcel's decision of 2026-12-01), byte for byte, so its stored values open
+unchanged; kastlan's one derived key (`infrastructure/at_rest.py`) and the seal (`auth.seal`,
+keksdose's `secret_box`) are the formats an app moves onto it from. The ring, its setting and
+the formats need the **`seal` extra** (pyca's `cryptography`, imported when a value is sealed or
+opened); the column types and the rotation the **`sql` extra** too.
+
+**What it protects**: the database's content against somebody who has the database and not the
+application — a dump on a laptop, a backup in a bucket, a restored snapshot. Not a compromised
+application server, which holds the keys. What the database compares (ids, keys, timestamps,
+statuses, the addresses sign-in looks up) stays readable; what a person wrote is ciphertext.
+
+| Area | Names |
+|---|---|
+| The ring (`at_rest`) | `KeyRing(keys, *, name="the key ring", legacy=())`: `(kid, key)` pairs, the first current; `.current`, `.key_ids`, `.legacy`, `.seal(plaintext, context)` (bytes form), `.seal_text(plaintext, context)` (text form), `.open(stored, context)` (either form, then the legacy readers), `.is_current(stored)`, `.keyed_digest(data, purpose, *, label=DEFAULT_DIGEST_LABEL)` (Kurvenschmiede's HMAC for a lookup key), `.shares_keys_with(other)`, `.weak_key_ids()`; its `repr` names the ids only. `parse_key_ring(spec, *, name=…, legacy=())` reads `kid:base64key[,kid:base64key…]` (commas or line breaks); `generate_key()`, `new_key_entry(kid=None, *, today=None)` (`k<YYYYMMDD>:<key>`), `key_id_of(stored)` (from the header, `None` for no envelope), `resolve_ring(source)`; `RingSource` (a ring or a function answering it), `Context`, `Stored`, `LegacyFormat` (the protocol); `KeyRingError` (`ValueError`, names an entry by id or position, never by a character of it), `DecryptionError` (`RuntimeError`: a 500, never a 4xx); `ENVELOPE_VERSION` 1, `TEXT_PREFIX` `"ring:v1:"`, `KEY_BYTES` 32, `KEY_ID_PATTERN` |
+| The setting and the gate (`at_rest`) | `AtRestSettings` (`data_keys: SecretStr \| None`, for the app's settings to inherit: `<APP>_DATA_KEYS`); `key_ring_spec(configured, *, development, deployed)` — the setting, the repository's development ring on a laptop only, `""` on a deployment; `key_ring_problems(configured, *, name, shipped=(), distinct_from=None)` → sentences for `settings.check_startup`: not set, a placeholder, unreadable, **a key the repository ships** (any one of them, by id), a key that is not random, a key that is another secret (`distinct_from={name: value}`: `settings.distinct_secrets_problems` compares whole values, and a ring is several keys, so each is compared); `key_ring_is_shipped(spec, shipped)` — positive evidence of a local database beside its host |
+| The ways onto it (`at_rest.formats`) | `PrefixedAesGcm(prefix, keys, *, base64=True)` — a legacy envelope `prefix ‖ nonce ‖ ciphertext ‖ tag`, the context alone as AAD (kastlan's `enc1:` and `KENC1\0`); `derive_key(material, *, info, salt=None)` — HKDF-SHA256, kastlan's derivation, for reading only; `SecretBoxFormat(box)` — the seal's `enc:v1:` values through the box that sealed them; `RingSeal(ring)` — the ring as the account layer's `SecretSeal` (text form, the seal's errors) |
+| Columns (`at_rest.sql`) | `EncryptedText(context, length=None, *, ring, stored_as="bytes")`, `EncryptedJson(context, *, ring, stored_as="bytes")` (compact, `NaN` refused), `EncryptedBytes(…)`; `stored_as` `"bytes"` (`bytea`) or `"text"`; their base `EncryptedType`; `EncryptedColumnComparisonError` (`TypeError`: every operator but `IS [NOT] NULL`, `== None` and the ORM's column-to-column bookkeeping); `SealedColumn(table, column, context, stored_as="bytes")` (`context` may be a function of the row's primary key), `sealed_columns(metadata)`; `alembic_render_item` (writes `sa.LargeBinary()` / `sa.Text()`) |
+| Rotation (`at_rest.rotation`) | `rotate(transaction, ring, columns, *, batch=BATCH, dry_run=False)` → `Rotation(moved, skipped)` per `table.column` (`total_moved`, `total_skipped`); `key_status(transaction, ring, columns)` → `{table.column: Counter({kid: n})}`, `LEGACY` for values in no envelope of the ring; `stored_key_problems(transaction, ring, columns)` → sentences for the startup gate (keys not on the ring; one value per key opened); `rotation_command(argv=None, *, ring, columns, database, variable, hint="", prog=None, out=None)` — `--new-key [KID]`, `--status`, `--dry-run`, exit 0/1/2; `Transaction` (the app's unit of work: `database.unit_of_work`), `RotationDatabase` (the kit's `Database` is one), `BATCH` 200 |
+
+**The envelope** (Kurvenschmiede's v1). AES-256-GCM, a fresh random 96-bit nonce per value, the
+128-bit tag; two forms of one ciphertext:
+
+```text
+bytes (bytea):  0x01 | len(kid) | kid (ASCII) | nonce (12) | ciphertext ‖ tag (16)
+text:           ring:v1:<kid>:<base64url( nonce (12) | ciphertext ‖ tag (16) )>
+AAD:            0x01 | len(kid) | kid   ‖   the context ("table.column", or a row's own)
+```
+
+A value moved to another column or row, relabelled as being under another key, or flipped by a
+byte fails the tag, loudly: `DecryptionError`, never `None`, never the stored bytes. The key id is
+readable without a key, so a rotation's status counts values per key in SQL and a ring that lost
+a key still names it.
+
+**The crypto, and why not the seal's choices.** All three apps and the seal already agree on
+AES-256-GCM through pyca's `cryptography` (`AESGCM`, OpenSSL underneath) with a random 96-bit
+nonce: kept. What the ring does differently from the seal (0.32, which stays as it is):
+
+* **Random 32-byte keys, never derived from a string.** The seal hashes any operator string into a
+  key (`sha256(label | string)`), so a placeholder "works" and keksdose needed
+  `totp_key_problems` to catch one; kastlan derives its key with HKDF from its TOTP seal root, so
+  losing or rotating that secret loses its files and bank details. A ring key is base64 of 32
+  random bytes or it is refused at parse — the format itself says "a real key", and
+  `key_ring_problems` refuses a shipped or patterned one besides.
+* **Key ids in the value.** The seal tries every key on every open, and cannot say which values
+  are still under an old key; the ring opens with the one key a value names, and the rotation
+  finds what is stale in SQL. A "new" id over the old key is refused (a rotation that rotates
+  nothing).
+* **The id in the associated data**, beside the context: relabelling a value's key fails the tag.
+* **Random nonces bound the use of one key**: NIST's limit for random 96-bit nonces is 2³² values
+  per key, far beyond any app here; the rotation is what resets it.
+
+**The three apps, and the kit's answer to each difference:**
+
+| | Kurvenschmiede | kastlan | keksdose | the kit |
+|---|---|---|---|---|
+| What is sealed | 42 content columns in 13 tables (`bytea`) | 5 columns (`text`: IBANs, signatures) and every uploaded file | the TOTP secret and its pending twin (the seal, 0.32); budgets are end-to-end in the browser, not server-held | any column, either storage; the seal unchanged |
+| Keys | a ring `kid:base64key`, first seals | ONE key, HKDF from `KASTLAN_TOTP_SEAL_KEY` (else the JWT secret) | several operator strings, newest first, hashed with a label | Kurvenschmiede's ring; kastlan's key and the seal's box as legacy readers |
+| A value names its key | yes (header) | no | no (trial decryption) | yes |
+| AAD | header + `table.column` | `table.column` | `users.totp_secret:<id>` per row | header + a context: the column's, or a row's (`SealedColumn(context=…)`) |
+| Envelope | `0x01‖len‖kid‖nonce‖ct‖tag` bytes | `enc1:` base64url text; `KENC1\0` raw on files | `enc:v1:` base64url text | Kurvenschmiede's bytes, and the same as text `ring:v1:<kid>:…` |
+| Rotation | `python -m kurvenschmiede.reencrypt`, paged, compare-and-set | none (a key change locks everything) | prepend a key; no re-seal, so an old key never comes off | `rotate`, `key_status`, `rotation_command` — Kurvenschmiede's, with a composite key and a context per row |
+| A value stored in the clear | refused (sealed by migration 0033) | read as it is; sealed by a start-up pass | read and re-sealed at the next code | refused (a plaintext reader would make a pasted plain value read as genuine): seal in a migration, as 0033 did |
+| SQL on a sealed column | refused with a `TypeError` | "never filter, sort or search" (a comment) | — | refused, `== None` allowed |
+| Startup | parse at boot; refuse a deployment on the dev key | `validate_security` + `check_data_key` (one value opened) | `totp_key_problems` | `key_ring_problems` + `check_startup`; `stored_key_problems` |
+
+```python
+from eifi1_server_kit.at_rest import AtRestSettings, KeyRing, key_ring_problems, key_ring_spec, parse_key_ring
+from eifi1_server_kit.at_rest import sql as at_rest_sql
+from eifi1_server_kit.at_rest.rotation import rotation_command
+from eifi1_server_kit.at_rest.sql import sealed_columns
+from eifi1_server_kit.settings import check_startup, is_deployed
+
+# settings.py
+DEV_DATA_KEYS = "dev:…"  # in the repository, so no secret: a laptop's only
+
+
+class Settings(BaseSettings, DatabaseSettings, AtRestSettings):
+    model_config = SettingsConfigDict(env_prefix="GARDEN_")
+
+
+@lru_cache(maxsize=4)
+def _ring(spec: str) -> KeyRing:
+    return parse_key_ring(spec, name="GARDEN_DATA_KEYS")
+
+
+def active_ring() -> KeyRing:  # read at every value: a test that changes the setting is heard
+    settings = get_settings()
+    deployed = is_deployed(settings.app_base_url)
+    return _ring(key_ring_spec(settings.data_keys, development=DEV_DATA_KEYS, deployed=deployed))
+
+
+# models
+EncryptedText = partial(at_rest_sql.EncryptedText, ring=active_ring)
+
+
+class Note(Base):
+    __tablename__ = "notes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(EncryptedText("notes.title", 160))
+
+
+# main.verify_deployment
+problems = key_ring_problems(
+    settings.data_keys,
+    name="GARDEN_DATA_KEYS",
+    shipped=(DEV_DATA_KEYS,),
+    distinct_from={"GARDEN_JWT_SECRET": settings.jwt_secret},
+)
+check_startup(problems, deployed=is_deployed(settings.app_base_url))
+active_ring()  # a malformed ring refuses to start, not the first request that reads a title
+
+# garden/reencrypt.py — the rotation as a command (or `await rotate(...)` in a jobs route)
+raise SystemExit(
+    rotation_command(
+        ring=active_ring,
+        columns=lambda: sealed_columns(Base.metadata),
+        database=lambda: Database(get_settings(), hide_parameters=True),
+        variable="GARDEN_DATA_KEYS",
+        prog="python -m garden.reencrypt",
+    )
+)
+```
+
+**Rotating** is three steps, the middle one the kit's: put a new key FIRST on the ring
+(`python -m garden.reencrypt --new-key`) and keep the old after it, deploy; run the rotation
+(`--status` says what is under which key, `--dry-run` what would move); take the old key off once
+the status counts none under it. The rotation pages by the primary key, each page its own
+transaction, reads only values whose header is not the current key's, and writes back with a
+compare-and-set: a value the app changed meanwhile is kept as written and counted as skipped.
+
 ### `eifi1_server_kit.app_routes`
 
 The routes built once (0.33, keksdose's `infrastructure/app_routes.py`): the largest share of an
@@ -2361,7 +2956,7 @@ def create_app() -> FastAPI:
     app = FastAPI(dependencies=[Depends(commit_boundary, scope="function")])
     with shared_dependency_analysis():
         mount(app, budgets.router, prefix="/api/v1")
-        mount(app, feedback_router(feedback_deps), prefix="/api/v1")  # a kit router: included as ever
+        mount(app, feedback_router(feedback_deps), prefix="/api/v1")  # a kit router: built once too
     return app
 ```
 
@@ -2369,6 +2964,23 @@ Hold it with a test that builds the app both ways — `mount` under the block, a
 `include_router` without it — and compares every route and `app.openapi()` (keksdose's
 `tests/unit/test_app_routes.py`, the kit's `tests/test_app_routes.py`), so a FastAPI upgrade that
 changes what an inclusion merges fails there rather than in a schema.
+
+**The kit's own routers are deferred too** (0.34). Every router factory — `auth_router`,
+`invitations_admin_router`, `account_jobs_router`, `user_admin_router`, `teams_router`,
+`teams_admin_router`, `feedback_router`, `translation_review_router`, `inbox_router`,
+`notifications_jobs_router`, `tour_progress_router`, `health_router`, `version_router` and
+`dev_switch_router` — makes a `DeferredRouter` (still annotated `-> APIRouter`, which it is). An
+app opts in where it assembles its routes: `mount(app, feedback_router(deps), prefix="/api/v1")`
+builds each of the router's routes once, on the app, as for its own routers above. Nothing changes
+for an app that does not: included the ordinary way — `app.include_router(...)`, or into the
+app's own router first — a kit router is built on that inclusion and is the router it was, route
+for route and in the schema (`tests/test_app_routes_kit_routers.py` builds every factory's app
+each way and compares it with the plain router's). Two things keep a kit router on the ordinary path, correct and only not faster:
+`include_router`'s own `dependencies=` or `tags=`, which `mount` does not take (Staunlabor's
+budget), and anything that reads the router's `routes` before it is mounted (keksdose's
+`account_router` marks the auth routes' endpoints that way). A route FastAPI refuses to build (an
+app model it cannot serve) is refused at the inclusion or the mount, no longer at the factory's
+call.
 
 ### `eifi1_server_kit.database`
 
@@ -2386,8 +2998,8 @@ driver (asyncpg) and the migrations stay the app's.
 | One per app | `Database(settings, *, hide_parameters, **engine_options)` on `app.state.database`: `.engine`, `.sessions` (not expired on commit), `.unit_of_work()` (a session, committed on a clean end, rolled back on a raise), `.ensure_reachable(hint="")` → `DatabaseUnreachableError` naming the database without its password, what the driver said, and PostgreSQL's "password authentication failed" for a role that does not exist; `.dispose()` |
 | The unit of work | `unit_of_work(session)`: commit when the block ends cleanly, roll back when it raises; a writer's own commit inside it leaves nothing to do |
 | A job | `background_session(settings, *, hide_parameters)`: a short-lived engine with one connection, outside the app's pool, disposed at the end; the commit policy is the job's. `release_for_long_wait(session)`: COMMITS, and lets a job's one connection go before a long wait that needs no database (a model call) |
-| After the commit (`database.after_commit`) | `owe(session, send, *items)`: `send` gets the items owed to it in one transaction as ONE list once the OUTERMOST transaction commits; a rollback, a failed commit or a session closed open drops them, a savepoint's rollback only those owed inside it, a savepoint's release sends nothing yet. `owe_on_rollback(session, send, *items)`: the mirror, for work done before the commit that only the commit makes right (a file saved for a row of this transaction). `Send[T]`; a sender's failure is logged, never raised into the commit |
-| The schema at boot (`database.schema`) | `check_schema(engine, migrations, *, refuse=False, timeout=5.0, hint="alembic upgrade head", log=None)`: `alembic_version` against the head of the migrations directory (the one holding `versions/`); advisory, one ERROR line (keksdose's), or `refuse=True` → `SchemaOutOfDateError` (Kurvenschmiede's). Behind and ahead are told apart; not knowing (no `alembic_version`, no database, no files, out of time) stays quiet. `read_schema_state` → `SchemaState(heads, applied, pending, unknown)`, `describe_drift`, `stamp_head(connection, migrations)` for a database `create_all` built; `MIGRATE_HINT`, `MAX_LISTED` |
+| After the commit (`database.after_commit`) | `owe(session, send, *items)`: `send` gets the items owed to it in one transaction as ONE list once the OUTERMOST transaction commits; a rollback, a failed commit or a session closed open drops them, a savepoint's rollback only those owed inside it, a savepoint's release sends nothing yet. `owe_on_rollback(session, send, *items)`: the mirror, for work done before the commit that only the commit makes right (a file saved for a row of this transaction). `Send[T]`; a sender's failure is logged, never raised into the commit. `owe_before_commit(session, step, *items)` (0.34): `step(session, items)` runs just before the OUTERMOST commit, after its last flush, and may run SQL and `owe` what waits for the commit (Kurvenschmiede's "which keys does a row still name?"); a savepoint's release runs nothing, a savepoint's rollback drops what was owed inside it, as `owe`. `Step[T]`; a step is part of the write, so one that raises fails the commit |
+| The schema at boot (`database.schema`) | `check_schema(engine, migrations, *, refuse=False, timeout="default", hint="alembic upgrade head", downgrade_hint=None, log=None)`: `alembic_version` against the head of the migrations directory (the one holding `versions/`); advisory, one ERROR line (keksdose's), or `refuse=True` → `SchemaOutOfDateError` (Kurvenschmiede's). Behind and ahead are told apart, ahead naming the app's `downgrade_hint` when it gives one (0.34, `"alembic downgrade {head}"`, `{head}` this build's head); not knowing (no `alembic_version`, no database, no files, out of time) lets the boot go on, quiet when advisory; refusing, a database out of reach or out of time is a WARNING (0.34). The timeout defaults to 5 s advisory and to unbounded refusing (0.34: a slow cold database is what refusing is for). `read_schema_state` → `SchemaState(heads, applied, pending, unknown)`, `describe_drift`, `stamp_head(connection, migrations)` for a database `create_all` built; `MIGRATE_HINT`, `MAX_LISTED` |
 | The request (`database.dependencies`) | `RequestSession` (`Annotated[AsyncSession, request_session]`), `request_session = Depends(request_unit_of_work, scope="function")`: the route's session, committed with it. Or keksdose's split: `db_session` / `DbSession` (the lifetime, request-scoped) and `commit_boundary`, function-scoped and app-wide. `database_of(request)`, `DATABASE_STATE` (`"database"`) |
 
 **The unit of work is function-scoped**, and that is why the kit ships it: a `yield`
@@ -2484,7 +3096,7 @@ def postgres_metadata() -> MetaData:
 | `postgres_metadata` (session) | Override it: the app's `Base.metadata` |
 | `postgres_stem`, `postgres_worker_id`, `postgres_allowed_databases` (session) | The names' stem (the maintenance database's name), pytest-xdist's worker or `master`, and PostgreSQL databases besides the plugin's that tests may open (keksdose's integration database; none) |
 | `postgres_worker_url` (session) | This worker's database, `worker_database_name(stem, worker)` = `<stem>_<worker>_p<pid>`, the models built (`create_all`), dropped at the end; crashed runs' databases (their pid gone) swept first |
-| `postgres_database` | That database with every table emptied (DELETE, children first) and every sequence restarted, for this test |
+| `postgres_database` | That database with every table emptied (DELETE, children first) and every sequence restarted, for this test — and (0.34) every table the models do not declare dropped (one a test built itself: an `alembic_version`), on one engine and connection per worker kept on a loop of the plugin's own |
 | `postgres_empty_database` | An empty database of the test's own (`…_migrations_p<pid>`), for `alembic upgrade head`, dropped after |
 
 **The drop** (`drop_database(url, name, *, attempts=5, pause=1.0)`) ends only the role's own
@@ -2495,7 +3107,9 @@ failed the drop under a gate's load. The refusal is read by its SQLSTATE (`sqlst
 through the dialect's wrapper to the driver's. `create_database`, `maintenance(url, *statements)`
 (under the advisory lock `DDL_LOCK`, one worker at a time), `sweep_orphans(url, stem)`
 (`WORKER_DATABASE`, `owner_is_gone`), `build_schema`, `empty_tables` and `with_database` are the
-pieces, for an app's own fixtures.
+pieces, for an app's own fixtures. `empty_tables(url_or_engine, metadata, *, drop_stray_tables=False)`
+takes the test's own engine too (0.34), and drops the tables `metadata` does not declare only in a
+worker's database (`WORKER_DATABASE`'s shape) — any other PostgreSQL database is refused.
 
 **The guard**: while the plugin is loaded, every connection to a PostgreSQL database other than
 the maintenance database, one of the stem's worker shape or `postgres_allowed_databases` is
@@ -2633,23 +3247,322 @@ included: the privacy policy names what the log holds, and the per-address budge
 limiter's. The error handlers (`errors`, `unhandled_errors=True`) name a crash's route by the same
 template.
 
+### `eifi1_server_kit.metrics`
+
+OpenTelemetry metrics, **pushed** over OTLP/HTTP (0.34, round C of the kit inventory): keksdose's
+`infrastructure/metrics.py`, its generic part — the request, job and database instruments every
+app has, and the hooks for an app's own. The `otel` extra (`eifi1-server-kit[otel]`: the SDK and
+its OTLP/HTTP exporter); without it the module's import names the extra. Push, not a `/metrics`
+endpoint: a Cloud Run instance has no address to scrape and scales to zero, so the SDK exports
+every `metrics_export_interval_seconds` — to the local collector (`127.0.0.1:4318`, keksdose's
+`dev-obs.sh`, or a collector sidecar), to Grafana Cloud's gateway with a token header, to a VPS.
+
+**Off by default, and in tests**: nothing starts unless `<APP>_METRICS_ENABLED=true` and an
+exporter is set, so a checkout and a test suite never start an exporter thread or reach the
+network. Every recording is a no-op while off and **never raises**.
+
+```python
+class Settings(BaseSettings, DatabaseSettings, MetricsSettings):  # KEKSDOSE_METRICS_ENABLED, …
+    model_config = SettingsConfigDict(env_prefix="KEKSDOSE_")
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(lifespan=lifespan)
+    app.state.database = Database(settings, hide_parameters=deployed)
+    instrument_engine(app.state.database.engine)  # timed once metrics are live; free while off
+    app.add_middleware(RequestLogMiddleware)
+    app.add_middleware(MetricsMiddleware)  # last: the outermost, it times everything
+    return app
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    setup_metrics(settings, namespace="keksdose")
+    scheduler.start()
+    register_scheduler(scheduler)  # an in-process scheduler only (APScheduler on a laptop or VPS)
+    try:
+        yield
+    finally:
+        register_scheduler(None)
+        await asyncio.to_thread(shutdown_metrics)  # the last export blocks; Cloud Run allows ~10 s
+```
+
+| Setting (`MetricsSettings`) | Default | What |
+|---|---|---|
+| `metrics_enabled` | `False` | The switch |
+| `metrics_otlp_endpoint` | `http://127.0.0.1:4318/v1/metrics` | The whole URL, `/v1/metrics` included (Grafana Cloud: `https://otlp-gateway-<region>.grafana.net/otlp/v1/metrics`); blank exports nowhere |
+| `metrics_otlp_headers` | `""` | `k=v,k2=v2`, a `SecretStr` from Secret Manager; each value percent-decoded (`parse_otlp_headers`: Grafana Cloud's `Authorization=Basic%20…` sent literally is a 401 that looks like a bad token) |
+| `metrics_export_interval_seconds` | `30` | How often it pushes |
+| `metrics_console_export` | `False` | Every export on standard output too: a look without a collector |
+| `metrics_service_name` | `""` | `service.name`; blank is `<namespace>-api` (a one-shot job's `<namespace>-jobs`); set, it wins |
+| `metrics_environment` | `"dev"` | `deployment.environment` |
+| `metrics_db_enabled` | `True` | `instrument_engine`'s timing and pool gauges |
+
+`setup_metrics(settings, *, namespace, service_name=None, instance_id=None, reader=None)` answers
+whether metrics are live (idempotent). `namespace` (`[a-z][a-z0-9_]*`) is `service.namespace` and
+the prefix of the kit's job and database names, so keksdose's keep theirs; `service.instance.id`
+is `<hostname>-<pid>` (N instances push the same series; without distinct ids the backend rejects
+them as duplicates); `reader` replaces the exporters (a test's). `flush_metrics()` exports now,
+`metrics_enabled()` asks, `shutdown_metrics()` exports a last time and forgets the engine and the
+scheduler it was handed. **The kit's provider is not OpenTelemetry's global one** (keksdose set
+it): FastAPI 0.15x records its own `http.server.request.duration` and `http.server.active_requests`
+through a configured global provider — the same names in other buckets and units, every request
+counted twice. An app that configures the global provider for something else switches FastAPI's
+on as well: then `FastAPI(telemetry={"metrics": False})`.
+
+| Metric | Kind | Labels | From |
+|---|---|---|---|
+| `http.server.request.duration` | histogram, s (`HTTP_BUCKETS`, six boundaries) | `http.request.method`, `http.route` | `MetricsMiddleware` |
+| `http.server.requests` | counter | the same, `http.response.status_code` | `MetricsMiddleware` |
+| `http.server.active_requests` | up-down counter | `http.request.method` | `MetricsMiddleware` |
+| `http.server.exceptions` | counter | `exception.type` | `MetricsMiddleware` |
+| `<ns>.job.runs` | counter | `job_name`, `outcome` (`ok`, `error`) | `track_job` |
+| `<ns>.job.duration` | histogram, s (`JOB_BUCKETS`) | `job_name` | `track_job` |
+| `<ns>.job.last_success.timestamp` | gauge, s | `job_name` | `track_job`: alert on its AGE — nothing else notices work that stopped |
+| `<ns>.scheduler.up`, `<ns>.scheduler.next_run.timestamp` | gauges | —, `job_name` | `register_scheduler` |
+| `<ns>.db.query.duration` | histogram, s (`DB_BUCKETS`) | `operation` (`select`, `insert`, `update`, `delete`, `other`) | `instrument_engine` |
+| `<ns>.db.pool.connections` | gauge | `state` (`in_use`, `idle`, `overflow`, never below 0) | `instrument_engine` |
+
+**The route label** is the matched TEMPLATE, read as the request log reads it (`route_template`,
+so an included router's prefix is there on FastAPI 0.15x too), `unmatched` when no route matched,
+and the method `OTHER` for one no route can have (`request_log.method_label`): a scanner moves the
+counts, never the number of series. Latency is not split by status (that multiplies the
+histogram's series for a percentile nobody reads); the status is on the counter. A client gone
+before the answer is `CLIENT_CLOSED_REQUEST` (499), not a 5xx; a cancel after the answer started
+keeps its status.
+
+**Jobs**: `async with track_job("fx_refresh") as run:` measures one run and raises what it
+raises; afterwards `run` (`TrackedJob`) holds `outcome`, `seconds` and `error` for the app's own
+receipt (keksdose's `job_runs`). A cancelled run is not counted. **A process that runs one job and
+exits** (a Cloud Run Job) runs inside `with one_shot_metrics(settings, namespace=…, job=name):` —
+`<namespace>-jobs`, a STABLE `service.instance.id` `job:<name>` (a fresh one per run would mint a
+series per run), and the last export on the way out, raised or not: the run is over long before
+the periodic export fires. Such a counter reads `1 … 1 … 1`: query it with `max_over_time`, never
+`increase`.
+
+**An app's own metrics** are declared once, in its metrics module, with their whole names — the
+domain stays in the app:
+
+```python
+AI_CALLS = Counter("keksdose.ai.calls", description="Model calls by kind and outcome")
+AI_DURATION = Histogram("keksdose.ai.duration", unit="s", buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120))
+QUEUED = UpDownCounter("keksdose.push.queued")
+FX_AGE = Gauge("keksdose.fx_rates.age", lambda: [({}, rates_age_seconds())], unit="s")
+PRODUCT = SnapshotGauges({"keksdose.users.total": ("", "Registered users (excl. demo)")})
+
+AI_CALLS.add(1, {"kind": "invoice", "outcome": "ok"})  # a no-op while off; never raises
+PRODUCT.publish({"keksdose.users.total": [({"verified": "true"}, 12.0)]})  # the product job's
+```
+
+Each is created on the meter when metrics go live. A `Gauge`'s callback runs on the exporter's
+thread and one that raises reports nothing that time; `SnapshotGauges.publish` replaces the whole
+snapshot in one swap (never an empty one between) and drops a name outside its catalogue with a
+warning. A name declared twice, or a count's unit `"1"`, is a `ValueError`. The sign-in funnel is
+three lines on the account layer's hook (`AuthHooks.observe`, 0.32):
+
+```python
+AUTH_EVENTS = Counter("keksdose.auth.events", description="Sign-in funnel by event and outcome")
+
+
+def observe(event: AuthEvent, outcome: str) -> None:
+    AUTH_EVENTS.add(1, {"event": str(event), "outcome": outcome})
+```
+
+**Cardinality and the two traps.** Label with the route template, never the path; never with a
+user, an address, a tenant or an invoice; every label a small, enumerable set. A count's unit is
+`""`, never `"1"` (Prometheus appends `_ratio` to a unit-"1" gauge); no label is named `job` or
+`instance` — Prometheus's target labels, from the resource, win the collision (hence `job_name`).
+**On Cloud Run with CPU throttling** the exporter's thread has CPU only while a request is in
+flight: a quiet service's series show gaps, not zeros.
+
+**In an app's tests**, `capture_metrics(namespace)` sets metrics up on an in-memory reader (no
+thread, no network) and shuts them down after; `points(name, attributes)` answers the matching
+data points (`value`, or a histogram's `count` and `sum`), `names()` every metric with one:
+
+```python
+with capture_metrics("keksdose") as captured:
+    await client.get("/api/v1/budgets")
+assert captured.points("http.server.requests", {"http.route": "/api/v1/budgets"})[0].value == 1
+```
+
+**Per app** (round C; Marcel's rule: every app runs on Cloud Run, so the generic part is for all):
+
+* **keksdose** deletes from `infrastructure/metrics.py` the setup (`_build_readers`,
+  `_parse_headers`, `setup_metrics`, `flush_metrics`, `shutdown_metrics`, `enabled`,
+  `_never_raises`), `MetricsMiddleware` and `_HTTP_METHODS`, the job, scheduler and database
+  instruments with their callbacks (`_record_job`, `register_scheduler`, `instrument_engine`,
+  `_record_query`, `_observe_*`, `_POOL_STATES`) and the snapshot mechanism
+  (`publish_product_snapshot`), and its eight `metrics_*` settings (`MetricsSettings` reads the
+  same `KEKSDOSE_METRICS_*` variables; `email.py` and `dev_switch.py` keep reading
+  `metrics_environment`). It keeps the domain: `PRICE_BOOK`, `ai_cost_usd`, the `record_ai_call`,
+  `record_import`, `record_sync`, `record_auth_event`, `record_email`, `record_share_event`,
+  `record_bot_visit`, `record_push_send`, `record_ui_usage` and `record_product_collect` helpers
+  over `Counter`/`Histogram` declarations of the same names, and `PRODUCT_GAUGES` as a
+  `SnapshotGauges`. It calls `setup_metrics(settings, namespace="keksdose")` in the lifespan,
+  `app.add_middleware(MetricsMiddleware)`, `instrument_engine(_engine)` in `database.py`,
+  `register_scheduler`, `async with track_job(job_id) as run:` inside its own `track_job` (the
+  durable receipt from `run`) and `with one_shot_metrics(settings, namespace="keksdose",
+  job=args.name):` in `jobs.py` (its `_job_settings` override goes: `keksdose-jobs` is the
+  default). Its tests' reader fixtures become `capture_metrics("keksdose")`. Changes it sees: the
+  route label comes from `route_template`, so FastAPI 0.137+'s included routers keep their prefix
+  — the reason for its FastAPI ceiling (the `http.route` label) is gone; the global provider is
+  no longer set; a statement's operation is its first word after any whitespace (`SELECT\n…` was
+  `other`); `metrics_otlp_headers` is a `SecretStr`. The metric names, labels, units and buckets
+  are its own, so its dashboards and alerts read on unchanged.
+* **Kurvenschmiede** has no metrics today and deletes nothing. It adds the `otel` extra and
+  `MetricsSettings`, calls `setup_metrics(settings, namespace="kurvenschmiede")`,
+  `MetricsMiddleware`, `instrument_engine` on its engine and `track_job` around each ops route's
+  job, and points `KURVENSCHMIEDE_METRICS_OTLP_ENDPOINT` at an OTLP backend (Grafana Cloud as
+  keksdose, or a collector sidecar).
+* **Staunlabor** counts its API from the request log's lines with Cloud Logging's log-based
+  metrics (`deploy/grafana/create-log-metrics.sh`): latency and requests by route, CPU share,
+  cold starts. It needs nothing of this to keep them. With an OTLP backend it would call the same
+  four as Kurvenschmiede (`namespace="staunlabor"`) and could drop `staunlabor_api_latency` and
+  `staunlabor_api_requests`; the CPU share, the cold start and Cloud Run's own refusals stay
+  log-based.
+* **kastlan** (paused) would add `register_scheduler` for its local APScheduler and `track_job`
+  in its job registry.
+
+### `eifi1_server_kit.assistant`
+
+The help assistant (0.34, round C of the kit inventory, B9): keksdose's (live #208, its data half
+#304, the ledger of audit F-18) and kastlan's port of it, as one package. Ask a question, get an
+answer about the APP and the screen that holds it — from a help corpus the app generates from its
+own frontend, through a model behind a port, within daily ceilings, the turns stored in the app's
+tables and their cost in its usage ledger. Layer 1 and layer 2, no FastAPI, no database: the routes
+are `assistant.router` (the **`fastapi` extra**), Gemini is `assistant.gemini` (the **`gemini`
+extra**, `google-genai>=1.0`, nothing else needs it), the fakes `assistant.testing`.
+
+**The app keeps its configuration**: the corpus file and the script's extractors (its nav, its
+settings catalogue, its tours), the system prompts (what the app is, the JSON it answers with), the
+refusal sentences per reason, the model id, its region and its prices, the limits' values, its data
+tools and the gate that grants them, its tables, RLS and company scope, and its own routes beside
+the kit's (keksdose's `PUT /assistant/data-consent`, its admin transcripts).
+
+| Area | Names |
+|---|---|
+| The corpus | `HelpCorpus(document, *, default_locale="en", tuning=None, tour_query=None)`, `.from_file(path or package data)`; `.locale_of` (exact, then by language both ways — `de-CH` finds keksdose's `de`, `de` finds kastlan's `de-CH` — then the default, resolved before the cache), `.topics(locale)` (a missing title or body reads the default locale's), `.topic(id, locale)`, `.ids`, `.index_lines(locale, *, links=True)`, `.search(query, locale, limit=6)`, `.informative_tokens`, `.tokenize`; `Topic` (`link`: `?focus=<anchor>` for a card, `?<tour_query>=<tour_id>` for a tour when set; `roles`); `SearchTuning` (keksdose's weights the default; kastlan's `short_tokens`, `kind_weights`, `infix_min`, `drop_common_tokens`); `fold`; `CORPUS_VERSION` |
+| The corpus script (`assistant.corpus_build`) | `lookup`, `keyword_list(…, sep=",")` (kastlan `sep=None`), `first_prose`, `prose_for` (`PROSE_SUFFIXES`), `require_yield` (an extractor's floor), `corpus_document(topics, *, locales, built_from=None, require_titles=True)` (refuses a duplicate id, a topic without id/kind/route, a missing title), `render_corpus(…, sort_keys=True)`, `corpus_main(build, out, *, script, argv=None, sort_keys=True)` (writes, or `--check` answers 1 when stale) |
+| The model port | `AssistantModel` (`model_name`, `generative`, `answer(*, question, history, locale, toolkit)`), `AssistantAnswer`, `Turn(role, body)`, `AssistantModelError(…, tokens=)`, `ToolsRanError` (the tool calls, headlines and screen of a failure after tools ran), `UNAVAILABLE_MODEL`, `Tokens`; `CorpusAssistant(corpus, *, texts, excerpt=first_chars(400), is_data_question=None, pick_tool=None)` (no model: the best hit sharing a distinctive word; with the app's data rule, the refusal and the screen, or its picked tool's headline), `first_sentences(2)` (kastlan's excerpt), `CORPUS_MODEL` |
+| The prompt | `AssistantPrompts(system, system_with_tools=None, no_data_notes={})` (the app's), `build_prompt(corpus, question, history, locale, *, note, context_topics=5, index_links=True)`, `no_data_note`, `answer_from_reply` (a topic the corpus lacks is dropped, an empty answer is not answered), `coerce_json_object` |
+| Data tools | `ToolSpec[C](name, description, parameters, topic_id, run)`, `Toolkit[C]` (`.granted(specs, access, context, *, isolate=None)`: none when refused, the reason either way; `.run` keeps only the declared, coerced arguments, a failed tool is a result, a name outside the grant is "unknown tool"; `isolate` wraps each run — keksdose's savepoint), `DataAccess(allowed, reason)`, `ToolOutcome` (`as_log()`), `coerce_arguments`, `NO_TOOLS` |
+| Tokens and cost | `ModelCall(kind, provider, model, outcome, duration_s, input_tokens, output_tokens)` (what an adapter reports to the app's metrics), `RecordCall`; `PriceBook(prices, *, fallback=(0, 0) or a callable, today=None)` (`ModelPrice(since, per_mtok_input, per_mtok_output)` steps oldest first; `.per_mtok(model, *, on=None)`, `.cost_usd(input, output, *, model, on=None)`: an ESTIMATE at list prices, each call at its model on its day) |
+| Ports | `AssistantStore` (`threads(user_id, *, limit)`, `thread(id)`, `messages(thread)`, `recent(thread, *, limit)`, `open_thread`, `add_message(thread, NewMessage, *, user_id, at)` — moves `last_message_at` —, `delete_thread`; flushes, never commits), `AssistantLedger` (`record(UsageEntry)`, `questions_since`, `data_questions_since`, `demo_questions_since`), `ExpiringAssistantStore` (`delete_threads_idle_since`); the rows read as `AssistantThreadRecord` / `AssistantMessageRecord`; `ThreadId` (`UUID \| int`), `ROLE_USER` / `ROLE_ASSISTANT` (`USER`, `ASSISTANT`; a row's role is read in any case) |
+| The service | `AssistantService(store, ledger, model, corpus, *, enabled, limits, texts, wire, now)`: `status(user, **extra)`, `remaining` (-1 unbounded), `used_today`, `demo_used_today`, `data_used_today`, `threads`, `thread` (somebody else's is 404), `messages`, `delete_thread`, `ask(user, *, question, locale, thread_id=None, toolkit=NO_TOOLS)` → `AskResult(thread, question, answer)`; `link_for`, `message_out`, `thread_out`, `detail_out`, `ask_out`; `AssistantUser(id, is_demo, roles)`, `AssistantLimits` (`daily` 40, `demo_daily` 5, `demo_total` 200, `allow_demo`, `history_turns` 6, `threads_listed` 50, `subject_chars` 120; 0 is no ceiling); `transcript_for` (the "ask a person" handoff, `HANDOFF_TURNS` 10), `delete_expired_conversations(store, *, keep, now)` |
+| Texts | `AssistantTexts` (keksdose's sentences in en/de/fr/it, picked with `mail.pick`; `refusals` by reason, the app's), `DEFAULT_TEXTS` |
+| Wire shapes | keksdose's, names and fields: `AssistantAsk` (`question` 1–500, `locale` "en"), `AssistantLink(topic_id, title, route, tour_id)`, `AssistantMessageOut` (`role`, `link`, `data_question`, `used_data`, `tools_used`, `answered`), `AssistantThreadRow`, `AssistantThreadDetail` (flat, with `messages`), `AssistantThreadsResponse` (`{threads}`), `AssistantAskResponse` (`{thread, question, answer}`), `AssistantStatus` (`enabled`, `remaining`, `limit`, `ai`), `AssistantWire` (an app's subclasses: one id type, its status fields), `MAX_QUESTION` |
+| Refusals | `AssistantError(code, *, limit=None)`: `assistant_disabled` 404, `assistant_not_found` 404, `assistant_empty_question` 400, `assistant_demo_refused` 403, `assistant_quota` 429 (`limit` on the answer) — answered by `install_contract_error_handlers` |
+| Routes (`assistant.router`) | `AssistantDeps(service=, user=, toolkit=, status_extra=, guards=(), ask_guards=(), thread_id_type=uuid.UUID, wire=)`, `assistant_router(deps, *, prefix="/assistant", tags=("assistant",))` → a `DeferredRouter`: `GET /status` (answers while off), `GET /threads`, `GET /threads/{id}?locale=`, `POST /ask?thread_id=` (201; the switch, then `ask_guards` — the billing gate —, then the app's `toolkit`), `DELETE /threads/{id}` (204) |
+| Gemini (`assistant.gemini`) | `GeminiAssistant(corpus, prompts, *, model, location, project=None, client=None, max_output_tokens=800, timeout_s=30, thinking_budget=0, tool_rounds=2, calls_per_round=3, context_topics=5, index_links=True, record=None, kind="assistant")`: keyless `genai.Client(vertexai=True, …)` built on first use; a turn without tools is one JSON request, a truncated, empty or unreadable reply an `AssistantModelError` with its tokens; with `system_with_tools` and a granted toolkit, the function-calling loop (the last round without tools; a round's turn cut to its answered calls, thought signatures kept); one `ModelCall` per request to `record`; `usage_tokens(response)` (thinking tokens bill as output) |
+| Testing (`assistant.testing`) | `InMemoryAssistantStore(*, int_ids=False, demo_users=())` (both ports; `entries` is the ledger), `ScriptedAssistant(script=[answers or exceptions])` (`calls`: what reached the model) |
+
+```python
+CORPUS = HelpCorpus.from_file(resources.files("keksdose.domain.data").joinpath("help_corpus.json"))
+PRICES = PriceBook(KEKSDOSE_PRICES, fallback=lambda: (settings.ai_cost_usd_per_mtok_input, settings.ai_cost_usd_per_mtok_output))
+
+
+def assistant_model() -> AssistantModel:
+    if settings.assistant_model_provider != "vertex":
+        return CorpusAssistant(CORPUS, texts=TEXTS, is_data_question=is_data_question, pick_tool=pick_tool)
+    return GeminiAssistant(
+        CORPUS, PROMPTS, model=settings.assistant_model_name, location=settings.vertex_location,
+        project=settings.invoice_vertex_project or None, thinking_budget=settings.assistant_thinking_budget,
+        tool_rounds=settings.assistant_tool_rounds, record=lambda call: metrics.record_ai_call(**asdict(call)),
+    )
+
+
+async def assistant_service(session: DbSession) -> AssistantService:
+    store = SqlAssistantStore(session)  # the app's, over its three tables
+    return AssistantService(store, store, assistant_model(), CORPUS, enabled=settings.assistant_enabled,
+                            limits=AssistantLimits(daily=settings.assistant_daily_limit, …), texts=TEXTS, wire=WIRE)
+
+
+mount(app, assistant_router(AssistantDeps(
+    service=assistant_service, user=assistant_user, toolkit=assistant_toolkit,
+    ask_guards=(refuse_lapsed,), status_extra=data_status, wire=WIRE,
+)), prefix="/api/v1")
+install_contract_error_handlers(app)
+```
+
+**Where the two apps differed, and what the kit does.** Both corpora were checked against the
+apps' own code: over ~2,900 queries (every topic's title, a keyword and a phrase of its body, in
+every locale) the kit's search ranks keksdose's 84 topics and kastlan's 102 exactly as each app's
+own does, and `render_corpus` writes both files byte for byte.
+
+| | keksdose | kastlan | The kit |
+|---|---|---|---|
+| Search | substring tokens, no stopword cut | word-start under 5 characters, common tokens dropped, `qr` kept, tours × 0.75 | keksdose's by default, kastlan's as `SearchTuning` |
+| Locales | corpus by language (`de`) | corpus by tag (`de-CH`) | either, both ways |
+| Links | `?focus=` on settings cards; a tour's `tour_id` beside its route | `?focus=` on any card, `?tour=` in the href, role-gated topics | `?focus=` on any anchor (the same for keksdose's), `tour_query="tour"` for kastlan, `roles` honoured in `link_for` |
+| Index line | `id \| title \| link` | `id \| title` | `index_links=True`, kastlan may pass `False` |
+| Wire | `route`/`tour_id`, `USER`, `{threads}`, flat detail, UUIDs | `href`/`tour`, `user`, a bare list, `{thread, messages}`, ints | keksdose's; ids `UUID \| int`; kastlan's client moves with the ui-kit chat part |
+| Status | `enabled`, `remaining` (-1), `limit`, `data_*` | `enabled`, `ai`, nullable counters | keksdose's plus `ai`; `data_*` through `status_extra` |
+| Counting | the usage ledger (a deleted thread gives nothing back) | its stored questions | the ledger port; kastlan may answer it from its messages, keeping its hole |
+| A 0 ceiling | none | blocks everything | none (keksdose) |
+| The reply's `answered` | true when omitted | false when omitted | true when omitted, false for an empty answer |
+| Model failure | any exception → the search, tokens kept | only its provider error; a bug is a 500 | any exception, logged by class only |
+| An empty answer | stored empty | `NO_ANSWER` | `texts.no_match`, not answered |
+| System prompt | first content (no tools), `system_instruction` (tools) | `system_instruction` | `system_instruction` on both paths |
+| Commit | flushes | the service commits | flushes; the app's session commits |
+| Retention | none | 90 days, daily | `delete_expired_conversations`, opt-in |
+
+**Per app** (Marcel 2026-12-01: kastlan follows keksdose's, so a second app needs it):
+
+* **keksdose** deletes `domain/services/help_corpus_service.py` (one `HelpCorpus.from_file` on its
+  package data), from `scripts/build_help_corpus.py` the helpers (`read` stays; `lookup`,
+  `keyword_list`, `first_prose`, `prose_for`, the yields as `require_yield`, `main` as
+  `corpus_main(build, OUT_PATH, script=…)`; its extractors, `REPORT_TABS`, `EXTRA_PAGES`,
+  `PAGE_NAMESPACES`, `PAGE_PROSE_KEYS` and the gated groups and tours stay), from
+  `adapters/external/assistant_provider.py` everything but its prompts, its
+  `NO_DATA_REASONS` (as `no_data_notes`), its refusal sentences (as `AssistantTexts.refusals`)
+  and the fake's rules (`is_data_question`, `_TOOL_ROUTES` as `pick_tool`) — `AssistantAnswer`,
+  `ToolsRanError`, the protocol, `build_prompt`, `_best_relevant`, `FakeAssistantProvider`,
+  `VertexAssistantProvider` and its loop helpers, `_from_model_json`, the override pair (a test
+  passes `ScriptedAssistant` through the service dependency) —, from `assistant_service.py`
+  everything but its admin reads (`admin_recent_threads`, `thread_count`, `unanswered_count`,
+  `admin_unanswered`) and `data_access_for` (its gate, which calls `service.data_used_today`),
+  from `assistant_tools.py` the mechanism (`DataAccess`, `ToolSpec`, `ToolOutcome`,
+  `coerce_arguments`, `run_tool`, `ToolKit`, `NO_TOOLS`, `toolkit_for`, `declarations`; the six
+  tools, `ToolContext`, the reasons, `access_for` and `opt_in_refused` stay, and `toolkit_for`
+  becomes `Toolkit.granted(TOOL_SPECS, access, ctx, isolate=lambda c: c.session.begin_nested())`),
+  from `infrastructure/metrics.py` `ModelPrice`, `price_per_mtok` and `ai_cost_usd`'s arithmetic
+  (`PRICE_BOOK`'s prices stay, as a `PriceBook`), and from `assistant_router.py` the five routes
+  (`/data-consent` stays). Its `assistant_threads`/`messages`/`usage` tables stay; it writes
+  `SqlAssistantStore` over them (both ports). It subclasses the five wire models to keep
+  `string` ids in its generated client, and `AssistantStatus` for its `data_*` fields. Changes it
+  sees: the no-tools request sends the system prompt as `system_instruction`; an empty answer is
+  stored as "I can't find anything" rather than empty; the refusals gain a `code`; `remaining`
+  stays -1 for no ceiling; the thread detail's `locale` is held to 10 characters.
+* **kastlan** (paused) deletes `help_corpus_service.py` (`HelpCorpus(…, default_locale="de-CH",
+  tour_query="tour", tuning=SearchTuning(short_tokens={"qr"}, kind_weights={"tour": 0.75},
+  infix_min=5, drop_common_tokens=True))`), `assistant_provider.py` (its `SYSTEM_PROMPT` as
+  `AssistantPrompts(system=…)`, `NO_ANSWER` as `AssistantTexts(no_match=…)`,
+  `CorpusAssistant(…, excerpt=first_sentences(2))` and `GeminiAssistant(…,
+  location=settings.assistant_location, index_links=False)`), `assistant_service.py` (its retention
+  job calls `delete_expired_conversations`), `assistant_router.py` (`thread_id_type=int`,
+  `user=` its `require_staff` as an `AssistantUser` with its roles, its billing gate in
+  `ask_guards`), and the helpers of `scripts/build_help_corpus.py` (`render_corpus(…,
+  sort_keys=False)` keeps its file as it is). Its store implements both ports — best with a usage
+  ledger table, else counting its question rows. Its frontend moves to keksdose's wire (or to the
+  ui-kit chat part).
+
 ## Installing it in an app
 
 Apps depend on a **published** version — the wheel attached to a tagged GitHub Release, whose hash `uv.lock` pins —
 never on a path outside their repository (a build must not need anything beside it):
 
 ```sh
-uv add "eifi1-server-kit @ https://github.com/Eifi1/server-kit/releases/download/v0.33.1/eifi1_server_kit-0.33.1-py3-none-any.whl"
+uv add "eifi1-server-kit @ https://github.com/Eifi1/server-kit/releases/download/v0.34.0/eifi1_server_kit-0.34.0-py3-none-any.whl"
 ```
 
-With the image guard, the Resend client, the Paddle client, a router, the sync stamping (`[sync]`, 0.15), a cloud object store (`[gcs]`, `[s3]`, 0.26) the account layer's passkeys and ready tables (`[passkeys]`, `[sql]`, 0.29, with `[fastapi]`) its ready signer and hasher (`[jwt]`, `[bcrypt]`, 0.30) or its two-factor seal (`[seal]`, 0.32), name the extra: `"eifi1-server-kit[billing,fastapi,images,mail] @ https://…/eifi1_server_kit-<version>-py3-none-any.whl"` (kastlan `[billing,fastapi,images,mail,sync]`, keksdose `[billing,fastapi,images]`, Kurvenschmiede `[billing,fastapi,mail]`). uv writes the two halves apart: the dependency with its extras in `[project] dependencies`, the wheel's URL in `[tool.uv.sources]`:
+With the image guard, the Resend client, the Paddle client, a router, the sync stamping (`[sync]`, 0.15), a cloud object store (`[gcs]`, `[s3]`, 0.26) the account layer's passkeys and ready tables (`[passkeys]`, `[sql]`, 0.29, with `[fastapi]`) its ready signer and hasher (`[jwt]`, `[bcrypt]`, 0.30) or its two-factor seal and encryption at rest (`[seal]`, 0.32 and 0.34), name the extra: `"eifi1-server-kit[billing,fastapi,images,mail] @ https://…/eifi1_server_kit-<version>-py3-none-any.whl"` (kastlan `[billing,fastapi,images,mail,sync]`, keksdose `[billing,fastapi,images]`, Kurvenschmiede `[billing,fastapi,mail]`). uv writes the two halves apart: the dependency with its extras in `[project] dependencies`, the wheel's URL in `[tool.uv.sources]`:
 
 ```toml
 [project]
 dependencies = ["eifi1-server-kit[billing,fastapi,images]"]
 
 [tool.uv.sources]
-eifi1-server-kit = { url = "https://github.com/Eifi1/server-kit/releases/download/v0.33.1/eifi1_server_kit-0.33.1-py3-none-any.whl" }
+eifi1-server-kit = { url = "https://github.com/Eifi1/server-kit/releases/download/v0.34.0/eifi1_server_kit-0.34.0-py3-none-any.whl" }
 ```
 
 **Moving to a new release** (kastlan's 0.51 adoption): edit the URL in `[tool.uv.sources]` —
@@ -3221,6 +4134,127 @@ recipe is the account layer's:
 What stays the app's: sealing a column (override it with your own type), a tenant's row
 filter, and the mails a reply or a comment sends (the stores fire the ports' notices; the app's
 `FeedbackAlerts` words and sends them).
+
+## Adopting billing layer 2
+
+The billing routes, the webhook, the operator's plans, the tables and the notice job's loop
+become the kit's (0.34; the previous section). Each app keeps its catalogue, its seam
+(`billing_client()` / `provider_client()`), its gate and choke points, its row creation
+(`new_row`, `create_row`, the trial's start), its usage counts, its notice words and its
+deletion's cancellation. Then, per app:
+
+- **keksdose**: deletes `adapters/api/billing_router.py` (both routers; `gcp_billing_router`
+  is another thing), `billing_service`'s `overview`, `EventTable`, `payer_row_for`,
+  `apply_event`, `receive_webhook` and `_payer_id`, `admin_router`'s `set_user_plan` and
+  `list_plans`, `admin_user_actions_service.set_plan`, and `billing_notice_service.send_due`'s
+  loop. It calls instead the three routers on `BillingDeps(sold=SOLD,
+  default_currency=CURRENCY, demo_guard=not_in_the_demo, …)` (the example above), a
+  `plan_target` that answers its 404 and the demo's 409 and `answer={"user_id": …}` with
+  `plan_change_model=AdminSetPlanResponse`, a `plan_changed` hook that writes its richer
+  audit when `grant.changed` (from `grant.before` and `grant.after`), and
+  `send_billing_notices(SqlBillingNoticeStore(session, Subscription), payer_of, send,
+  settings=…)` with its `notice_mail`. Models: `Subscription(SubscriptionColumns,
+  UserPayerColumn, Base)` and `BillingEvent(BillingEventColumns, Base)` — Alembic finds
+  nothing to change. On the wire: the row-less answers (overview 404, switch 409, portal
+  409, a checkout going on) become 503 `billing_not_configured`, a path no payer takes (every
+  account but a demo has its row); the plan change's unknown plan is the coded 422
+  `billing_plan_not_sold`; its operation id is `change_plan` (was `set_user_plan`); the
+  webhook's 400 has no body and is logged.
+- **Kurvenschmiede**: deletes `adapters/api/billing_router.py`, `billing_service`'s
+  `overview`, `currency_of` (→ the `currency` hook), `checkout_custom_data_for`,
+  `EventTable`, `payer_row_for`, `apply_event` and `change_plan` (→ `grant_plan`, with its
+  `audit_service.record(…, detail=grant.detail())` in `plan_changed`), `admin_router`'s
+  `change_plan` and `list_plans`, and `billing_notice_service.send_due`'s loop (the claim
+  comes with the store). Its `payer` dependency answers a `MEMBER` or `ADMIN` person and
+  refuses a reviewer with its 404 "No subscription for this account"; `client=lambda:
+  billing_service.provider_client()` keeps the tests' seam. Models: one migration widens
+  `subscriptions.status`, `.source`, `.provider` and `billing_events.provider` from
+  `VARCHAR(16)` to `VARCHAR(20)` (the kit's test pins exactly these four). On the wire: the
+  overview gets its `response_model` (the generated types gain `BillingOverview`, the body
+  is the same); `GET /billing/plans` is the payer's (a reviewer's 404); the overview's
+  currency is the subscription's once it pays (an EUR subscriber reading `de-CH` sees EUR,
+  §12.18); the webhook's 404 for off or another provider carries its code.
+- **kastlan** (paused on 0.25; at its unpause): deletes `billing_router.py`,
+  `billing_webhook_router.py`, `BillingService`'s `overview`, `standing`, `checkout`, the
+  switch, `portal`, `cancel`, `resume` and `set_plan`, `EventTable`, `find_payer_row`,
+  `apply_event`, `KastlanBillingStatus` and `KastlanPlanOut` (→ `BillingStatusWithStanding`,
+  `PayerPlanOut`), and `send_billing_notices`' loop. `BillingDeps(viewer=require_staff,
+  payer=<the company admin>, standing=<staff, None for a demo, manages_billing for an admin>,
+  payer_prefix="company", record_buyer=True, in_app_cancel=True, mark_current_plan=True,
+  webhook_subscriptions=<the store on its system session>, events=<likewise>)`, the hooks'
+  `usage` (`EntitlementService.usage`) and `buyer_name` (its active-member lookup), and
+  `billing_admin_router(deps, prefix="/platform")` with `plan_path="/companies/{company_id}/plan"`
+  and a target without an address. Models: a migration to the mixins (its dates are naive,
+  its status and source enum types, its ids `String(100)`, its names its own); the stores
+  write aware instants. On the wire: a demo with billing off is 403 `demo_refused` (was
+  404); the two shapes' component names change; a checkout sends the admin's language to a
+  hosted checkout; a row on a plan the catalogue lost is 503 (was the default plan); an event
+  whose company has no row falls back to the subscription id.
+
+## Adopting encryption at rest
+
+`eifi1_server_kit.at_rest` (0.34) is Kurvenschmiede's encryption lifted, so it moves with no data
+migration; kastlan moves with one run of the rotation; keksdose has nothing to move. Per app, what
+it deletes and what it calls instead (the apps are not edited by the kit):
+
+**Kurvenschmiede** — no data migration: the envelope, the associated data, the setting's format
+(`KURVENSCHMIEDE_DATA_KEYS`, unchanged) and the keyed digest (with `label=b"kurvenschmiede/"`) are
+its own, byte for byte.
+
+* `infrastructure/encryption.py` goes: `KeyRing`, `parse_key_ring`, `generate_key`,
+  `keyed_digest`, `seal`, `open_value`, `key_id_of` and both errors are the kit's
+  (`ring.seal(…)`, `ring.open(…)`, `ring.keyed_digest(data, "feedback-attachment",
+  label=b"kurvenschmiede/")`). `active_ring()` stays, five lines over `key_ring_spec` and an
+  `lru_cache`d `parse_key_ring(spec, name="KURVENSCHMIEDE_DATA_KEYS")`.
+* `domain/models/encrypted.py` goes: `EncryptedText = partial(at_rest_sql.EncryptedText,
+  ring=active_ring)`, likewise the JSON and bytes types; every column declaration stays as it is
+  written. `test_every_plaintext_text_column_is_one_somebody_chose` checks against the kit's
+  `EncryptedType`.
+* `reencrypt.py` becomes `rotation_command(...)` (the module's example): `sealed_columns`,
+  `key_id_sql`, `status`, `stale_page`, `write_back`, `reencrypt` and the printing go. The seed's
+  refusal of a deployed database may keep `key_id_sql`'s SQL (the header is unchanged) or ask
+  `key_status`.
+* `Settings.data_keys` is `AtRestSettings`' (a `SecretStr` now); `effective_data_keys` →
+  `key_ring_spec`; `data_keys_are_default` and `verify_deployment`'s block → `key_ring_problems(…,
+  shipped=(DEV_DATA_KEYS, f"suite:{TEST_DATA_KEY}"))` through `check_startup`;
+  `local_run.is_local_database`'s ring half → `key_ring_is_shipped`. Migration 0033 is not touched
+  (its own copy of the envelope still opens what the kit seals).
+* Behaviour that moves: `DecryptionError` is a `RuntimeError` (was `Exception`; an
+  `except DecryptionError` is unchanged); `EncryptedText` takes `str` only (was `str(value)`);
+  `column == None` is answered as `IS NULL` instead of refused; a malformed ring entry is named
+  by its position, never by its first eight characters; a "new" id over an old key is refused.
+
+**kastlan** (paused; evidence only) — one data migration, run once:
+
+1. `KASTLAN_DATA_KEYS` with a fresh key (`--new-key`), its own Secret Manager secret, through
+   `AtRestSettings`. The ring carries the old key as two legacy readers:
+   `root = derive_key(settings.totp_seal_key or settings.jwt_secret, info=b"kastlan data at rest v1")`,
+   `legacy=[PrefixedAesGcm(b"enc1:", [root]), PrefixedAesGcm(b"KENC1\x00", [root], base64=False)]`.
+2. The five columns take the kit's `EncryptedText("bank_accounts.iban", ring=active_ring,
+   stored_as="text")`: no schema change, the columns stay `text`, the `enc1:` values read at once.
+   Every value is sealed now: kastlan's type passed a value that already began with `enc1:`
+   through as it was, so a typed `enc1:…` was stored in the clear and failed to open on the way back.
+   The file adapter seals with `ring.seal(data, "file")` and opens with `ring.open(data, "file")`
+   (a file's overhead becomes `30 + len(kid)` bytes: `plain_file_size` follows).
+3. Run the rotation (`rotation_command`, or `rotate` from the job registry) with a unit of work
+   that sets its RLS bypass; walk the files with `ring.is_current(head)`, `ring.open` and
+   `ring.seal`. `key_status` counts the `(legacy)` values left; at none, the readers come off and
+   the data no longer hangs on `KASTLAN_TOTP_SEAL_KEY` (its "losing that secret now loses the
+   files and bank details").
+4. Deletes: `infrastructure/at_rest.py` (but the file walk), `encrypt_at_rest.encrypt_values` and
+   `check_data_key` → `stored_key_problems` at start (five columns are cheap) and
+   `key_ring_problems(…, distinct_from={"KASTLAN_JWT_SECRET": …, "KASTLAN_TOTP_SEAL_KEY": …})`.
+   A value still in the clear is refused by the rotation: run the old start-up pass first. The
+   Fernet seal on `users.totp_secret` is kastlan's own and stays.
+
+**keksdose** — nothing to move. Its at-rest use is the kit's own box (`auth.seal.SecretBox` under
+`b"keksdose.secret_box.v1"`, the "Kit-Box"), sealing `users.totp_secret` and
+`totp_pending_secret` with a per-row AAD; it seals no content column on the server (budgets are
+end-to-end in the browser). The seal stays as released. If keksdose wants key ids and a re-seal for
+its TOTP key (the box can take a new key but no job re-seals, so the old one never safely comes
+off): `secret_seal=RingSeal(active_ring)` with `legacy=[SecretBoxFormat(box)]`, and one rotation
+over `SealedColumn(users, "totp_secret", context=lambda key: totp_secret_aad(key[0]),
+stored_as="text")` (and its pending twin).
 
 ## Developing
 

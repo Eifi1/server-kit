@@ -23,6 +23,13 @@ the read-only recipe; keksdose's names the settings.
 
 The per-IP window keys on :func:`~eifi1_server_kit.limiter.client_ip`, counted from the
 right of ``X-Forwarded-For`` (§5.1).
+
+**Layer 2** (0.34, round B of the kit inventory: keksdose, Kurvenschmiede and kastlan each wrote
+the same ``count_live``, ``reap`` and ``mint`` and the same ``POST /auth/demo-session``):
+:class:`DemoAccounts`, the port the start runs on; ``eifi1_server_kit.demo.sql`` its store over
+the account table (the ``sql`` extra), ``eifi1_server_kit.demo.router`` the route (the
+``fastapi`` extra). The demo data, its readiness and what a fresh demo account joins stay the
+app's, as hooks.
 """
 
 from __future__ import annotations
@@ -34,7 +41,7 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from typing import NamedTuple, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -50,6 +57,7 @@ __all__ = [
     "DEMO_SUBDOMAIN",
     "READ_METHODS",
     "REAP_PER_START",
+    "DemoAccounts",
     "DemoAdmission",
     "DemoCounter",
     "DemoError",
@@ -370,6 +378,31 @@ class DemoCounter(Protocol):
     ever."""
 
     def __call__(self, *, cutoff: datetime) -> Awaitable[int]: ...
+
+
+class DemoAccounts(Protocol):
+    """The demo's accounts, on the start's session (0.34): what :meth:`DemoGate.admit` asks
+    (``is_ready``, ``count_live``, ``reap``) and the mint after it. The kit's
+    :class:`~eifi1_server_kit.demo.sql.SqlDemoAccounts` is it over the app's account table, with
+    the app's readiness and its own steps for a fresh account as hooks."""
+
+    async def is_ready(self) -> bool:
+        """The demo data is there, in any version (§5.4, §10.2)."""
+        ...
+
+    async def count_live(self, *, cutoff: datetime) -> int:
+        """Demo accounts made at or after ``cutoff`` (:class:`DemoCounter`)."""
+        ...
+
+    async def reap(self, *, cutoff: datetime, limit: int) -> int:
+        """Delete at most ``limit`` demo accounts made before ``cutoff``, the oldest first
+        (:class:`DemoReaper`); how many went."""
+        ...
+
+    async def mint(self, *, created_at: datetime, locale: str) -> Any:
+        """A fresh demo account made at ``created_at`` (the gate's instant), in ``locale``: the
+        app's account row, flushed."""
+        ...
 
 
 class DemoAdmission(NamedTuple):

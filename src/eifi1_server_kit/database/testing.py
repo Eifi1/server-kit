@@ -28,6 +28,11 @@ pid keeps two runs on one machine apart — a narrow ``-k`` run beside a full ga
 the gate's database under it — and tells a crashed run's database (its pid gone, swept by the
 next run) from a live one's. ``postgres_database`` empties every table and restarts every
 sequence before a test: DELETE, not TRUNCATE, a fraction of the cost on tables of a few rows.
+Since 0.34 it also drops the tables a test built that the models do not declare (an
+``alembic_version`` a schema-check test made, which every later test in the worker would boot
+against), and it empties on ONE engine and connection per worker, kept on an event loop of the
+plugin's own, rather than an engine, a connection and a loop per test (Kurvenschmiede measured
+91 ms a test against 82 with its own fixture, which emptied on the test's engine).
 
 **Dropping without ``WITH (FORCE)``** (:func:`drop_database`, Staunlabor's fix): FORCE ends
 every session on the database, an autovacuum worker's too — which runs as the bootstrap
@@ -71,10 +76,10 @@ try:
     import pytest
 except ImportError as exc:  # pragma: no cover - a test helper, loaded by pytest
     raise ImportError("eifi1_server_kit.database.testing is a pytest plugin: it needs pytest.") from exc
-from sqlalchemy import Connection, MetaData, event, make_url, text
-from sqlalchemy.engine import Engine
+from sqlalchemy import Connection, MetaData, event, inspect, make_url, text
+from sqlalchemy.engine import URL, Engine
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 __all__ = [
     "DDL_LOCK",
@@ -278,19 +283,63 @@ async def build_schema(url: str, metadata: MetaData) -> None:
         await engine.dispose()
 
 
-async def empty_tables(url: str, metadata: MetaData) -> None:
+async def empty_tables(url: str | AsyncEngine, metadata: MetaData, *, drop_stray_tables: bool = False) -> None:
     """Every table of ``metadata`` emptied, children first, and on PostgreSQL every sequence
     restarted, so the next test's ids start at 1 again. DELETE, not TRUNCATE: on tables of a few
-    rows it is a fraction of the cost (Kurvenschmiede measured 39 ms against 2.5 s a test)."""
-    engine = create_async_engine(url)
+    rows it is a fraction of the cost (Kurvenschmiede measured 39 ms against 2.5 s a test).
+
+    ``url`` may be an engine (0.34): the emptying then runs on it and leaves it open —
+    Kurvenschmiede's, on the engine the test goes on to use, so no connection of its own.
+
+    ``drop_stray_tables=True`` (0.34, Kurvenschmiede's) first drops every table of the
+    database's default schema that ``metadata`` does not declare: a table a test built itself
+    (``alembic_version``, to prove the schema check reads it) is otherwise still there in the
+    next test, which boots against it. Dropped, not emptied: an EMPTY ``alembic_version`` reads
+    as "never migrated", which a refusing schema check refuses to boot on. Only in a test
+    worker's database (:data:`WORKER_DATABASE`'s shape, any stem) on PostgreSQL — any other is
+    refused with :class:`ForeignDatabaseError` before anything is opened, as the guard refuses
+    to open the developer's: a database the models did not build may hold tables of its own.
+    A table the suite builds on purpose belongs in ``metadata``. The sequences are restarted
+    after the drops, so a stray table's own sequence goes with it.
+    """
+    target = url.url if isinstance(url, AsyncEngine) else make_url(url)
+    if drop_stray_tables:
+        _refuse_to_drop_tables_outside_a_worker(target)
+    engine = url if isinstance(url, AsyncEngine) else create_async_engine(url)
     try:
         async with engine.begin() as connection:
+            if drop_stray_tables:
+                await connection.run_sync(_drop_stray_tables, metadata)
             for table in reversed(metadata.sorted_tables):
                 await connection.execute(table.delete())
             if connection.dialect.name == "postgresql":  # pragma: no cover - PostgreSQL only, the opt-in run's
                 await _restart_sequences(connection)
     finally:
-        await engine.dispose()
+        if engine is not url:
+            await engine.dispose()
+
+
+def _refuse_to_drop_tables_outside_a_worker(url: URL) -> None:
+    if url.get_backend_name() == "postgresql" and not WORKER_DATABASE.match(url.database or ""):
+        raise ForeignDatabaseError(
+            f"empty_tables drops stray tables only in a test worker's database (<stem>_<worker>_p<pid>): "
+            f"{url.database!r} is not one"
+        )
+
+
+def _drop_stray_tables(connection: Connection, metadata: MetaData) -> list[str]:
+    """Drop the default schema's tables ``metadata`` does not declare; their names."""
+    inspector = inspect(connection)
+    schema = inspector.default_schema_name
+    declared = {table.name for table in metadata.tables.values() if table.schema in (None, schema)}
+    stray = [name for name in inspector.get_table_names() if name not in declared]
+    # CASCADE: a view or another stray table may depend on it. SQLite has no such word.
+    cascade = " CASCADE" if connection.dialect.name == "postgresql" else ""
+    for name in stray:
+        connection.exec_driver_sql(
+            f"DROP TABLE IF EXISTS {connection.dialect.identifier_preparer.quote(name)}{cascade}"
+        )
+    return stray
 
 
 async def _restart_sequences(connection: AsyncConnection) -> None:  # pragma: no cover - PostgreSQL only
@@ -469,10 +518,33 @@ def postgres_worker_url(
     asyncio.run(drop_database(postgres_maintenance_url, name))
 
 
+@pytest.fixture(scope="session")
+def _postgres_emptying(postgres_worker_url: str, postgres_metadata: MetaData) -> Iterator[Callable[[], None]]:
+    """Empty this worker's database: on ONE engine and connection for the worker's whole run,
+    kept on an event loop of the plugin's own (0.34).
+
+    An engine per test — and a connection and an event loop per test — was most of the
+    fixture's cost (Kurvenschmiede: 91 ms a test against 82 on the test's own engine). One per
+    worker is safe because nothing else ever touches it: an asyncpg connection belongs to the
+    loop it was opened on, so it lives on the plugin's ``asyncio.Runner``, which runs only
+    between tests (a sync fixture, as ``asyncio.run`` did) while the tests run on loops of their
+    own and open engines of their own. Its loop is never made the thread's current one
+    (``loop_factory``), so it cannot be picked up by a test. One idle connection per worker the
+    whole run, pinged before each use, so a connection the server dropped is replaced instead of
+    failing a test; disposed before the database is dropped."""
+    with asyncio.Runner(loop_factory=asyncio.new_event_loop) as runner:
+        engine = create_async_engine(postgres_worker_url, pool_size=1, max_overflow=0, pool_pre_ping=True)
+        try:
+            yield lambda: runner.run(empty_tables(engine, postgres_metadata, drop_stray_tables=True))
+        finally:
+            runner.run(engine.dispose())
+
+
 @pytest.fixture
-def postgres_database(postgres_worker_url: str, postgres_metadata: MetaData) -> str:
-    """This worker's database, every table emptied and every sequence restarted for this test."""
-    asyncio.run(empty_tables(postgres_worker_url, postgres_metadata))
+def postgres_database(postgres_worker_url: str, _postgres_emptying: Callable[[], None]) -> str:
+    """This worker's database for this test: every table emptied, every sequence restarted, and
+    every table the models do not declare dropped (0.34) — a table a test built for itself."""
+    _postgres_emptying()
     return postgres_worker_url
 
 

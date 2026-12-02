@@ -81,6 +81,9 @@ class DeferredRouter(APIRouter):
     what a plain one did. A route added after that read is built at once, like a plain one's.
     A router given ``routes=`` when it is made is built from the start: those routes are
     already built, and they come before the recorded ones.
+
+    The kit's own router factories make one (0.34): ``auth_router``, ``feedback_router`` and
+    the rest are built once when mounted, and are the routers they were when included.
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -120,7 +123,8 @@ def mount(app: FastAPI, router: APIRouter, *, prefix: str = "") -> None:
 
         with shared_dependency_analysis():
             mount(app, budgets_router, prefix="/api/v1")
-            mount(app, feedback_router(deps), prefix="/api/v1")  # a plain router: include_router
+            mount(app, feedback_router(deps), prefix="/api/v1")  # the kit's are deferred too
+            mount(app, legacy_router, prefix="/api/v1")  # a plain router: include_router
 
     Each record becomes the route an inclusion would have made of the route the router's own
     ``add_api_route`` would have built: the router's tags, dependencies, responses and

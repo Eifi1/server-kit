@@ -1,6 +1,6 @@
 [project]
 name = "eifi1-server-kit"
-version = "0.33.1"
+version = "0.34.0"
 description = "The backend sibling of @eifi1/ui-kit: the cross-app contracts (feedback, uploads, limiter, CORS, translation review, sign-in and the account, user administration, settings, the demo, billing, mail) as pure, framework-light code."
 readme = "README.md"
 license = "MIT"
@@ -74,8 +74,17 @@ bcrypt = ["bcrypt>=4.0.0"]
 # `auth.seal.SecretBox` (0.32), the account layer's `SecretSeal` ready-made: the TOTP secret
 # sealed with AES-256-GCM through pyca's cryptography, as keksdose seals it. Imported when it
 # seals or opens; the errors, the AAD and the two-factor routes need nothing. keksdose's floor,
-# no ceiling.
+# no ceiling. `at_rest` (0.34), encryption at rest on a key ring, seals with the same library.
 seal = ["cryptography>=42"]
+# `metrics` (0.34, round C of the kit inventory): OpenTelemetry metrics pushed over OTLP/HTTP,
+# as keksdose exports them. Only that module imports the SDK, and it names this extra when it
+# is missing; the exporter is imported once an endpoint is set. keksdose's floors, no ceiling.
+otel = ["opentelemetry-sdk>=1.30.0", "opentelemetry-exporter-otlp-proto-http>=1.30.0"]
+# `assistant.gemini.GeminiAssistant` (0.34), the help assistant's model port on Gemini through
+# Vertex AI with Google's own client (keyless: Application Default Credentials). Imported only by
+# that module; the corpus, the service, the tools, the price book and the routes need nothing.
+# Both apps' floor, no ceiling.
+gemini = ["google-genai>=1.0.0"]
 
 [project.urls]
 Contract = "https://github.com/Eifi1/ui-kit/blob/main/docs/feedback-harmonization.md"
@@ -105,6 +114,9 @@ dev = [
     # the lock below sits at or past the newest version any app runs. Raise it after a
     # green `scripts/check.sh` on the next release, never past one that has not run.
     "fastapi>=0.115.0,<0.158",
+    # The `gemini` extra, so `GeminiAssistant` is tested against the client's own request types
+    # (the config, the function declarations, the parts) through a stub client: no network.
+    "google-genai>=1.0.0",
     # The `gcs` extra, so `GcsObjectStore` is tested against the client's own exceptions and
     # its keyless default construction, through a stub client: no network, no bucket.
     "google-cloud-storage>=3.0.0",
@@ -115,6 +127,10 @@ dev = [
     # stub client: no network, no bucket.
     "minio>=7.2.20",
     "mypy>=1.18.0",
+    # The `otel` extra, so `metrics` is tested against the SDK's own in-memory reader (no
+    # exporter thread, no network) and builds its OTLP exporter without sending anything.
+    "opentelemetry-exporter-otlp-proto-http>=1.30.0",
+    "opentelemetry-sdk>=1.30.0",
     # The `images` extra, so `ensure_decodable_image` is tested against real pictures.
     "pillow>=11.0.0",
     # Every app reads its settings through pydantic-settings, so the tests read

@@ -127,6 +127,18 @@ PLUMBING = (
     "eifi1_server_kit.database.testing",
     "eifi1_server_kit.dependency_check",
     "eifi1_server_kit.database.local_setup",
+    "eifi1_server_kit.metrics",
+    # Encryption at rest (0.34, round C): Kurvenschmiede's key ring, no ui-kit contract behind it.
+    "eifi1_server_kit.at_rest",
+    "eifi1_server_kit.at_rest.sql",
+    "eifi1_server_kit.at_rest.rotation",
+)
+#: The help assistant (0.34): lifted from keksdose and kastlan, no ui-kit contract yet.
+ASSISTANT = (
+    "eifi1_server_kit.assistant",
+    "eifi1_server_kit.assistant.corpus_build",
+    "eifi1_server_kit.assistant.router",
+    "eifi1_server_kit.assistant.gemini",
 )
 
 
@@ -174,13 +186,37 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
         "eifi1_server_kit.feedback.sql",
         "eifi1_server_kit.translation_review.sql",
         "eifi1_server_kit.notifications.router",
+        # Billing layer 2 (0.34): its ports and service, its routes (behind the `fastapi` extra)
+        # and its tables (behind `sql`).
+        "eifi1_server_kit.billing.ports",
+        "eifi1_server_kit.billing.router",
+        "eifi1_server_kit.billing.service",
+        "eifi1_server_kit.billing.sql",
         # The teams' routes (0.32), behind the `fastapi` extra, and their tables, behind `sql`.
         "eifi1_server_kit.teams.router",
         "eifi1_server_kit.teams.sql",
         "eifi1_server_kit.tours.router",
+        # Round B (0.34): the layer-2 tables and routes the apps wrote three times.
+        "eifi1_server_kit.tours.sql",
+        "eifi1_server_kit.jobs.router",
+        "eifi1_server_kit.feedback.loop",
+        "eifi1_server_kit.legal.service",
+        "eifi1_server_kit.legal.sql",
+        "eifi1_server_kit.legal.router",
+        "eifi1_server_kit.notifications.settings_router",
+        "eifi1_server_kit.notifications.sql",
+        "eifi1_server_kit.demo.sql",
+        "eifi1_server_kit.demo.router",
         "eifi1_server_kit.translation_review.router",
         # The health and version routes (0.33), behind the `fastapi` extra.
         "eifi1_server_kit.version.router",
+        # Encryption at rest's columns and rotation (0.34), behind the `sql` extra.
+        "eifi1_server_kit.at_rest.rotation",
+        "eifi1_server_kit.at_rest.sql",
+        # The help assistant's corpus script helpers, routes and Gemini adapter (0.34).
+        "eifi1_server_kit.assistant.corpus_build",
+        "eifi1_server_kit.assistant.router",
+        "eifi1_server_kit.assistant.gemini",
     }
     names = [module["name"] for module in data["modules"]]
     assert len(names) == len(set(names)) and set(names) == public, "a new module joins MODULES in the exporter"
@@ -188,7 +224,7 @@ def test_every_public_module_is_exported_with_its_contract(data: dict[str, Any])
     # Every module implements a ui-kit contract but the dependency audit, a command (0.21), and
     # the apps' plumbing lifted in 0.33 (round A of the kit inventory), which none describes.
     without = [name for name, contract in contracts.items() if contract is None]
-    assert without == ["eifi1_server_kit.dependency_audit", *PLUMBING]
+    assert without == ["eifi1_server_kit.dependency_audit", *PLUMBING, *ASSISTANT]
     for name in without:
         assert "contract" not in next(module for module in data["modules"] if module["name"] == name)
     assert contracts["eifi1_server_kit.settings"] == {"doc": "docs/settings-harmonization.md", "section": "§6"}

@@ -1,4 +1,6 @@
-"""The ``sql`` extra's feedback and translation review stores on a real PostgreSQL, opt-in.
+"""The ``sql`` extra's feedback and translation review stores, and round B's (0.34: tour progress,
+the legal-change record, the notification switches, the demo's accounts), and the step owed before a
+commit (``database.owe_before_commit``), on a real PostgreSQL, opt-in.
 
 The kit's own runs use SQLite in memory, which takes the same statements but not the same
 types: JSONB, ``timestamptz``, ``ON CONFLICT`` and ``LIKE … ESCAPE`` are PostgreSQL's in every
@@ -22,9 +24,11 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from tests.sql_tables import run_feedback_suites, run_translation_review_suite
+from eifi1_server_kit.database import owe, owe_before_commit
+from tests.sql_tables import run_feedback_suites, run_round_b_suites, run_translation_review_suite
 
 
 @pytest.fixture
@@ -46,3 +50,46 @@ async def test_the_translation_review_suite_passes_on_postgresql_on_both_schemas
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:
         await run_translation_review_suite(session)
         await run_translation_review_suite(session, renamed=True)
+
+
+async def test_round_b_s_stores_pass_on_postgresql_on_both_schemas(engine: AsyncEngine) -> None:
+    """Tour progress's upsert, the legal record's ``ON CONFLICT DO NOTHING`` and its ``FILTER``
+    count, the switches and the demo's ``timestamptz`` cutoff, on the database the apps run (0.34)."""
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        await run_round_b_suites(session)
+        await run_round_b_suites(session, renamed=True)
+
+
+purged: list[list[str]] = []
+
+
+async def _purge(keys: list[str]) -> None:
+    purged.append(keys)
+
+
+async def _purge_unnamed(session: AsyncSession, keys: list[str]) -> None:
+    named = set((await session.scalars(text("SELECT key FROM named WHERE key = ANY(:keys)"), {"keys": keys})).all())
+    owe(session, _purge, *[key for key in keys if key not in named])
+
+
+async def test_a_step_owed_before_the_commit_keeps_the_savepoint_rule_on_postgresql(engine: AsyncEngine) -> None:
+    """``owe_before_commit`` (0.34) on PostgreSQL's own SAVEPOINTs, Kurvenschmiede's case: the key
+    let go in a savepoint released inside one that rolled back is named again by the restored
+    row, and its step never runs; the key let go for good is asked about at the outermost commit
+    and purged after it."""
+    purged.clear()
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        await session.execute(text("CREATE TEMPORARY TABLE named (key text PRIMARY KEY) ON COMMIT DROP"))
+        await session.execute(text("INSERT INTO named VALUES ('kept'), ('let-go')"))
+        outer = await session.begin_nested()
+        inner = await session.begin_nested()
+        await session.execute(text("DELETE FROM named WHERE key = 'kept'"))
+        owe_before_commit(session, _purge_unnamed, "kept")
+        await inner.commit()
+        await outer.rollback()
+        await session.execute(text("DELETE FROM named WHERE key = 'let-go'"))
+        owe_before_commit(session, _purge_unnamed, "let-go")
+        assert (await session.scalars(text("SELECT key FROM named"))).all() == ["kept"]
+        assert purged == []
+        await session.commit()
+    assert purged == [["let-go"]]

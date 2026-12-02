@@ -145,6 +145,7 @@ from __future__ import annotations
 import datetime as dt
 import enum
 import ipaddress
+import re
 from collections.abc import Callable, Collection, Mapping
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -365,6 +366,14 @@ _LOCAL_ORIGIN_NAMES = frozenset({"localhost", "0.0.0.0"})
 #: ``local``, RFC 8375's ``home.arpa``, ICANN's ``internal``): a name under one is a desk
 #: or a LAN, never the internet.
 _LOCAL_ORIGIN_SUFFIXES = (".localhost", ".local", ".test", ".home.arpa", ".internal")
+#: A machine's own name without a dot (``bench-laptop``, ``nas``): one hostname label, letters,
+#: digits and inner hyphens. Anything else in a dotless host is not a name a LAN hands out —
+#: ``evil%2ecom`` and ``evil。com`` are ``evil.com`` to a browser — and so is not local.
+_MACHINE_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+#: The dotless names the internet may still answer for: a number, which a browser reads as an
+#: IPv4 address (``http://134744072`` is 8.8.8.8, ``0x8080808`` too); two letters, a country's
+#: top-level domain, some of which answer at their apex; ``xn--``, an internationalised one.
+_DOTLESS_BUT_PUBLIC = re.compile(r"[0-9]+|0x[0-9a-f]*|[a-z]{2}|xn--.*")
 
 
 def origin_is_local(url: str) -> bool:
@@ -381,7 +390,12 @@ def origin_is_local(url: str) -> bool:
       ``.home.arpa`` or ``.internal`` (a trailing root dot ignored);
     * a loopback, private or link-local address (``127.0.0.1``, ``::1``, ``192.168.1.20``,
       ``10.0.0.5``, ``fe80::1``, ``fd00::1``): a phone on the desk opens the dev server
-      over the LAN.
+      over the LAN;
+    * a machine's name without a dot (``http://bench-laptop:5175``, 0.34, Kurvenschmiede's):
+      only the LAN resolves it — its hosts file, mDNS, the search domain — for the same phone.
+      Not a number (a browser reads ``http://134744072`` as 8.8.8.8), not two letters (a
+      country's top-level domain, which may answer at its apex), not ``xn--…``, and nothing but
+      letters, digits and hyphens.
 
     **Fail-closed**: anything else is not local, and so is anything unreadable (no scheme, no
     host, an unparsable address): the doubt counts as a deployment. A shared or carrier
@@ -402,7 +416,7 @@ def origin_is_local(url: str) -> bool:
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        return False
+        return bool(_MACHINE_NAME.fullmatch(host)) and not _DOTLESS_BUT_PUBLIC.fullmatch(host)
     return address.is_loopback or address.is_private or address.is_link_local
 
 
