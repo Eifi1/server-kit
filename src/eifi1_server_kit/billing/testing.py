@@ -35,24 +35,37 @@ Synthetic data only: no real customer, subscription or address.
 from __future__ import annotations
 
 import copy
+import dataclasses
+import enum
 import hashlib
 import hmac
+import itertools
 import json
+import secrets
 import time
 import types
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 from eifi1_server_kit.billing.errors import BillingError, BillingErrorCode
-from eifi1_server_kit.billing.events import checkout_custom_data
+from eifi1_server_kit.billing.events import EventKind, NormalisedEvent, checkout_custom_data
 from eifi1_server_kit.billing.paddle import PaddleError
+from eifi1_server_kit.billing.ports import (
+    BillingEventStore,
+    BillingNoticeStore,
+    NewSubscription,
+    SubscriptionStore,
+)
 from eifi1_server_kit.billing.provider import PortalTarget
 from eifi1_server_kit.billing.schemas import ProviderSwitchPreview
+from eifi1_server_kit.billing.settings import BillingProvider
 from eifi1_server_kit.billing.signatures import PADDLE_SIGNATURE_HEADER
+from eifi1_server_kit.billing.standing import SubscriptionSource, SubscriptionStatus
+from eifi1_server_kit.billing.webhooks import DuplicateEventError
 
 if TYPE_CHECKING:
     import httpx
@@ -62,8 +75,15 @@ __all__ = [
     "PADDLE_STEPS",
     "PADDLE_STEP_PERIODS",
     "FakeBillingProvider",
+    "MemoryBillingEventStore",
+    "MemoryNoticeStore",
+    "MemorySubscription",
+    "MemorySubscriptionStore",
     "PaddleApiFake",
     "PaddleStep",
+    "check_billing_event_store",
+    "check_notice_store",
+    "check_subscription_store",
     "paddle_event",
     "post_signed",
     "sign_paddle",
@@ -538,3 +558,254 @@ class PaddleApiFake:
         body = copy.deepcopy(PADDLE_API_EXAMPLES["create_customer"])
         body["data"].update(id=customer_id, email=email)
         return 201, body
+
+
+# --- layer 2: in-memory stores and the ports' contract suites (0.34) -------------------------
+
+
+@dataclasses.dataclass(slots=True, kw_only=True)
+class MemorySubscription:
+    """A subscription row in memory: every column of
+    :class:`~eifi1_server_kit.billing.sql.SubscriptionColumns`, the payer's id and kastlan's
+    buyer. Satisfies :class:`~eifi1_server_kit.billing.SubscriptionRow` and the notice job's
+    :class:`~eifi1_server_kit.billing.ports.NoticeRow`."""
+
+    id: int
+    payer_id: int
+    plan_code: str
+    status: str
+    source: str
+    trial_ends_at: datetime | None = None
+    comped_until: datetime | None = None
+    current_period_end: datetime | None = None
+    cancel_at_period_end: bool = False
+    provider: str | None = None
+    provider_customer_id: str | None = None
+    provider_subscription_id: str | None = None
+    provider_price_id: str | None = None
+    updated_from_event_at: datetime | None = None
+    billing_notice_sent: str | None = None
+    provider_payer_user_id: int | None = None
+
+
+_COLUMNS = frozenset(field.name for field in dataclasses.fields(MemorySubscription)) - {"id", "payer_id"}
+
+
+def _word(value: object) -> object:
+    return value.value if isinstance(value, enum.Enum) else value
+
+
+class MemorySubscriptionStore:
+    """:class:`~eifi1_server_kit.billing.ports.SubscriptionStore` in memory, one
+    :class:`MemorySubscription` per payer in :attr:`rows`. :meth:`put` seeds a row for a test."""
+
+    def __init__(self) -> None:
+        #: The rows by payer id.
+        self.rows: dict[int, MemorySubscription] = {}
+        self._ids = itertools.count(1)
+
+    def put(self, payer_id: int, **columns: Any) -> MemorySubscription:
+        """A row for ``payer_id`` — a cardless trial on ``pro`` unless ``columns`` say otherwise."""
+        values: dict[str, Any] = {"plan_code": "pro", "status": "trialing", "source": "trial", **columns}
+        words: dict[str, Any] = {name: _word(value) for name, value in values.items()}
+        row = MemorySubscription(id=next(self._ids), payer_id=payer_id, **words)
+        self.rows[payer_id] = row
+        return row
+
+    async def row_of(self, payer_id: int) -> MemorySubscription | None:
+        return self.rows.get(payer_id)
+
+    async def row_by_subscription(self, subscription_id: str) -> MemorySubscription | None:
+        return next((row for row in self.rows.values() if row.provider_subscription_id == subscription_id), None)
+
+    async def add(self, new: NewSubscription) -> MemorySubscription:
+        return self.put(
+            new.payer_id, plan_code=new.plan_code, status=new.status, source=new.source, comped_until=new.comped_until
+        )
+
+    async def write(self, row: MemorySubscription, changes: Mapping[str, object]) -> None:
+        unknown = sorted(set(changes) - _COLUMNS)
+        if unknown:
+            raise ValueError(f"MemorySubscription maps no {', '.join(unknown)}")
+        for name, value in changes.items():
+            setattr(row, name, _word(value))
+
+
+class MemoryBillingEventStore:
+    """:class:`~eifi1_server_kit.billing.ports.BillingEventStore` in memory, with the one
+    transaction: :meth:`record` holds an event until :meth:`commit`, :meth:`rollback` drops it."""
+
+    def __init__(self) -> None:
+        #: Committed events: ``(provider, event_id)`` → the stored fields.
+        self.events: dict[tuple[str, str], dict[str, object]] = {}
+        self._pending: dict[tuple[str, str], dict[str, object]] = {}
+        #: How often the transaction was committed, and rolled back.
+        self.commits = 0
+        self.rollbacks = 0
+
+    async def seen(self, provider: BillingProvider, event_id: str) -> bool:
+        key = (str(provider), event_id)
+        return key in self.events or key in self._pending
+
+    async def record(self, event: NormalisedEvent, *, received_at: datetime) -> None:
+        key = (str(event.provider), event.event_id)
+        if key in self.events or key in self._pending:
+            self._pending.clear()
+            raise DuplicateEventError(f"{event.provider} event {event.event_id} is recorded already")
+        self._pending[key] = {
+            "type": event.provider_type,
+            "occurred_at": event.occurred_at,
+            "received_at": received_at,
+            "processed_at": None,
+        }
+
+    async def mark_processed(self, provider: BillingProvider, event_id: str, *, processed_at: datetime) -> None:
+        key = (str(provider), event_id)
+        (self._pending[key] if key in self._pending else self.events[key])["processed_at"] = processed_at
+
+    async def commit(self) -> None:
+        self.events.update(self._pending)
+        self._pending.clear()
+        self.commits += 1
+
+    async def rollback(self) -> None:
+        self._pending.clear()
+        self.rollbacks += 1
+
+
+class MemoryNoticeStore:
+    """:class:`~eifi1_server_kit.billing.ports.BillingNoticeStore` over a
+    :class:`MemorySubscriptionStore`'s rows. :attr:`held` are rows another run holds: their
+    claim fails, as ``SKIP LOCKED`` skips them."""
+
+    def __init__(self, subscriptions: MemorySubscriptionStore) -> None:
+        self._subscriptions = subscriptions
+        #: Row ids another run has claimed.
+        self.held: set[int] = set()
+        self.commits = 0
+
+    async def rows(self) -> Sequence[MemorySubscription]:
+        words = {str(SubscriptionStatus.TRIALING), str(SubscriptionStatus.COMPED)}
+        return sorted((row for row in self._subscriptions.rows.values() if row.status in words), key=lambda r: r.id)
+
+    async def claim(self, row: MemorySubscription, key: str) -> bool:
+        return row.id not in self.held and row.billing_notice_sent != key
+
+    async def mark_sent(self, row: MemorySubscription, key: str) -> None:
+        row.billing_notice_sent = key
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+def _fresh(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(8)}"
+
+
+async def check_subscription_store(store: SubscriptionStore[Any], *, payer_id: int, other_payer_id: int) -> None:
+    """The :class:`~eifi1_server_kit.billing.ports.SubscriptionStore`'s promises, run by an app
+    against its own store (or the ``sql`` extra's) on its test database. ``payer_id`` and
+    ``other_payer_id`` are two payers WITHOUT a row (the store's model may need them to exist,
+    as accounts or companies); it adds one row for ``payer_id`` and asserts only on what it
+    adds. Raises :class:`AssertionError` naming the first promise that fails."""
+    assert await store.row_of(payer_id) is None, "row_of: a payer without a row is None"
+    until = datetime(2030, 1, 31, 12, 0, tzinfo=UTC)
+    row = await store.add(
+        NewSubscription(
+            payer_id=payer_id,
+            plan_code="pro",
+            status=SubscriptionStatus.COMPED,
+            source=SubscriptionSource.MANUAL,
+            comped_until=until,
+        )
+    )
+    assert (row.plan_code, str(row.status), str(row.source)) == ("pro", "comped", "manual"), "add: the grant's words"
+    assert row.comped_until is not None and row.comped_until.replace(tzinfo=UTC) == until, "add: the grant's end"
+    assert not row.cancel_at_period_end, "add: not cancelled"
+    found = await store.row_of(payer_id)
+    assert found is not None and found is row, "row_of: the payer's row"
+    assert await store.row_of(other_payer_id) is None, "row_of: another payer's is not this one"
+    subscription = _fresh("sub")
+    end = datetime(2031, 6, 1, 9, 30, tzinfo=UTC)
+    await store.write(
+        row, {"provider_subscription_id": subscription, "status": SubscriptionStatus.ACTIVE, "current_period_end": end}
+    )
+    assert str(row.status) == "active", "write: an enum is written as its word"
+    assert row.current_period_end is not None and row.current_period_end.replace(tzinfo=UTC) == end, "write: a date"
+    linked = await store.row_by_subscription(subscription)
+    assert linked is row, "row_by_subscription: the linked row"
+    assert await store.row_by_subscription(_fresh("sub")) is None, "row_by_subscription: an unknown id is None"
+    try:
+        await store.write(row, {"no_such_column": 1})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("write: a column the row doesn't have is a ValueError")
+
+
+def _event(event_id: str) -> NormalisedEvent:
+    return NormalisedEvent(
+        provider=BillingProvider.PADDLE,
+        event_id=event_id,
+        provider_type="subscription.updated",
+        kind=EventKind.SUBSCRIPTION_UPDATED,
+        occurred_at=datetime(2026, 11, 1, 9, 0, tzinfo=UTC),
+    )
+
+
+async def check_billing_event_store(store: BillingEventStore) -> None:
+    """The :class:`~eifi1_server_kit.billing.ports.BillingEventStore`'s promises: an event is
+    seen once recorded, a second record of a committed one is
+    :class:`~eifi1_server_kit.billing.DuplicateEventError` and leaves it seen, a rollback
+    forgets what it recorded. Commits on the store's session; fresh event ids."""
+    received = datetime(2026, 11, 1, 9, 0, 5, tzinfo=UTC)
+    first = _event(_fresh("evt"))
+    assert not await store.seen(BillingProvider.PADDLE, first.event_id), "seen: a new event is not"
+    await store.record(first, received_at=received)
+    assert await store.seen(BillingProvider.PADDLE, first.event_id), "record: the event is seen"
+    await store.mark_processed(BillingProvider.PADDLE, first.event_id, processed_at=received)
+    await store.commit()
+    try:
+        await store.record(first, received_at=received)
+    except DuplicateEventError:
+        pass
+    else:
+        raise AssertionError("record: a second delivery is a DuplicateEventError")
+    assert await store.seen(BillingProvider.PADDLE, first.event_id), "record: the duplicate leaves the first"
+    second = _event(_fresh("evt"))
+    await store.record(second, received_at=received)
+    await store.rollback()
+    assert not await store.seen(BillingProvider.PADDLE, second.event_id), "rollback: the event is gone"
+
+
+async def check_notice_store(
+    store: BillingNoticeStore[Any], subscriptions: SubscriptionStore[Any], *, payer_id: int, other_payer_id: int
+) -> None:
+    """The :class:`~eifi1_server_kit.billing.ports.BillingNoticeStore`'s promises, over rows
+    ``subscriptions`` (on the same session) adds for two payers without one: a trial is among
+    the rows and an active subscription is not; a row is claimed until its marker holds the
+    key. Commits on the store's session."""
+    trial = await subscriptions.add(
+        NewSubscription(
+            payer_id=payer_id, plan_code="pro", status=SubscriptionStatus.TRIALING, source=SubscriptionSource.TRIAL
+        )
+    )
+    paid = await subscriptions.add(
+        NewSubscription(
+            payer_id=other_payer_id,
+            plan_code="pro",
+            status=SubscriptionStatus.ACTIVE,
+            source=SubscriptionSource.PROVIDER,
+        )
+    )
+    rows = list(await store.rows())
+    assert any(row is trial for row in rows), "rows: a trial is owed notices"
+    assert not any(row is paid for row in rows), "rows: an active subscription is not"
+    key = "trial_ending:2026-11-07T09:00Z"
+    assert await store.claim(trial, key), "claim: an unmarked row is taken"
+    await store.mark_sent(trial, key)
+    await store.commit()
+    assert trial.billing_notice_sent == key, "mark_sent: the marker holds the key"
+    assert not await store.claim(trial, key), "claim: a row marked with the key is not taken again"
+    assert await store.claim(trial, "trial_ended:2026-11-07T09:00Z"), "claim: another notice's key is"
+    await store.commit()

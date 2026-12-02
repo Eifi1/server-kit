@@ -47,9 +47,11 @@ __all__ = [
     "BillingOverview",
     "BillingStanding",
     "BillingStatus",
+    "BillingStatusWithStanding",
     "CheckoutAnswer",
     "CheckoutRequest",
     "PaidPrice",
+    "PayerPlanOut",
     "PlanChangeRequest",
     "PlanChangeResponse",
     "PlanIntervalPrices",
@@ -353,6 +355,26 @@ def plans_out(catalogue: Mapping[str, PlanSpec]) -> list[PlanOut]:
 
 def _in_order(catalogue: Mapping[str, PlanSpec]) -> list[PlanSpec]:
     return sorted(catalogue.values(), key=lambda plan: (plan.sort, plan.code))
+
+
+class PayerPlanOut(PlanOut):
+    """One plan of ``GET /billing/plans`` as one payer sees it: :class:`PlanOut` and
+    ``current``, whether it is the payer's plan — kastlan's ``KastlanPlanOut``, lifted with
+    billing layer 2 (0.34) for a router built with ``mark_current_plan``. The overview's
+    ``plan`` says the same; kastlan's plan cards read it here."""
+
+    current: bool
+
+
+class BillingStatusWithStanding(BillingStatus):
+    """``GET /billing/status`` with the payer's standing beside the switch:
+    ``{billing_enabled, standing}`` — kastlan's ``KastlanBillingStatus``, lifted with billing
+    layer 2 (0.34) for a router built with a ``standing`` dependency. ``standing`` is
+    ``null`` while billing is off, for a demo user and for anyone without a row; it carries
+    the portal's ``buyer_only`` and the buyer's name only for whoever manages billing
+    (kastlan's company admins, §16.3)."""
+
+    standing: BillingStanding | None = None
 
 
 class AdminPlan(BaseModel):
