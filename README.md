@@ -222,8 +222,10 @@ DEPS = FeedbackLoopDeps(
     acting_admin=lambda session: first_admin_actor(session, User, role="ADMIN"),
     files=lambda session: feedback_storage(session),  # its SqlAttachmentStorage
     mail_guard=lambda: mail_reaches_nobody(
-        mailer.backend, database_url=settings.database_url,
-        database_is_local=database_is_local(settings.database_url), app="kurvenschmiede",
+        mailer.backend,
+        database_url=settings.database_url,
+        database_is_local=database_is_local(settings.database_url),
+        app="kurvenschmiede",
     ),
     mails_sent=sent_after_commit,  # optional: [(kind, sent)] for --resolve's line
     queue=QUEUE_STATUSES | {FeedbackStatus.OPEN},  # Kurvenschmiede's documented difference
@@ -1525,15 +1527,29 @@ from eifi1_server_kit.demo.sql import SqlDemoAccounts
 
 async def demo_accounts(session: RequestSession) -> SqlDemoAccounts[User]:
     return SqlDemoAccounts(
-        session, User, domain="kurvenschmiede.app", hasher=password_hasher(), role=UserRole.MEMBER,
-        ready=demo_service.is_ready, prepare=demo_service.join_demo_team,
+        session,
+        User,
+        domain="kurvenschmiede.app",
+        hasher=password_hasher(),
+        role=UserRole.MEMBER,
+        ready=demo_service.is_ready,
+        prepare=demo_service.join_demo_team,
     )
 
 
-mount(app, demo_session_router(DemoSessionDeps(
-    accounts=demo_accounts, locale=language_of, client_address=caller_address(get_settings, edge_header="x-…-edge"),
-    token_model=TokenResponse[UserResponse], me_model=UserResponse,
-)), prefix="/api/v1")
+mount(
+    app,
+    demo_session_router(
+        DemoSessionDeps(
+            accounts=demo_accounts,
+            locale=language_of,
+            client_address=caller_address(get_settings, edge_header="x-…-edge"),
+            token_model=TokenResponse[UserResponse],
+            me_model=UserResponse,
+        )
+    ),
+    prefix="/api/v1",
+)
 app.state.demo_gate = DemoGate(get_settings())
 install_account_layer(app, auth_deps)
 ```
@@ -2634,11 +2650,21 @@ async def account_types(user: User = Depends(get_current_user)) -> NotificationT
     return receivable_types(user)
 
 
-mount(app, notification_settings_router(NotificationSettingsDeps(
-    store=switch_store, current_user_id=current_user_id, types=account_types, body=NotificationSettingsPatch,
-    secret=lambda: get_settings().unsubscribe_secret, guards=(not_in_the_demo("notification settings"),),
-    client_address=caller_address(get_settings, edge_header="x-kurvenschmiede-edge"),
-)), prefix="/api/v1")
+mount(
+    app,
+    notification_settings_router(
+        NotificationSettingsDeps(
+            store=switch_store,
+            current_user_id=current_user_id,
+            types=account_types,
+            body=NotificationSettingsPatch,
+            secret=lambda: get_settings().unsubscribe_secret,
+            guards=(not_in_the_demo("notification settings"),),
+            client_address=caller_address(get_settings, edge_header="x-kurvenschmiede-edge"),
+        )
+    ),
+    prefix="/api/v1",
+)
 ```
 
 | Part | What |
@@ -2874,18 +2900,24 @@ class Note(Base):
 
 # main.verify_deployment
 problems = key_ring_problems(
-    settings.data_keys, name="GARDEN_DATA_KEYS", shipped=(DEV_DATA_KEYS,),
+    settings.data_keys,
+    name="GARDEN_DATA_KEYS",
+    shipped=(DEV_DATA_KEYS,),
     distinct_from={"GARDEN_JWT_SECRET": settings.jwt_secret},
 )
 check_startup(problems, deployed=is_deployed(settings.app_base_url))
 active_ring()  # a malformed ring refuses to start, not the first request that reads a title
 
 # garden/reencrypt.py — the rotation as a command (or `await rotate(...)` in a jobs route)
-raise SystemExit(rotation_command(
-    ring=active_ring, columns=lambda: sealed_columns(Base.metadata),
-    database=lambda: Database(get_settings(), hide_parameters=True),
-    variable="GARDEN_DATA_KEYS", prog="python -m garden.reencrypt",
-))
+raise SystemExit(
+    rotation_command(
+        ring=active_ring,
+        columns=lambda: sealed_columns(Base.metadata),
+        database=lambda: Database(get_settings(), hide_parameters=True),
+        variable="GARDEN_DATA_KEYS",
+        prog="python -m garden.reencrypt",
+    )
+)
 ```
 
 **Rotating** is three steps, the middle one the kit's: put a new key FIRST on the ring
@@ -3231,6 +3263,7 @@ network. Every recording is a no-op while off and **never raises**.
 class Settings(BaseSettings, DatabaseSettings, MetricsSettings):  # KEKSDOSE_METRICS_ENABLED, …
     model_config = SettingsConfigDict(env_prefix="KEKSDOSE_")
 
+
 def create_app() -> FastAPI:
     app = FastAPI(lifespan=lifespan)
     app.state.database = Database(settings, hide_parameters=deployed)
@@ -3238,6 +3271,7 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestLogMiddleware)
     app.add_middleware(MetricsMiddleware)  # last: the outermost, it times everything
     return app
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -3326,6 +3360,7 @@ three lines on the account layer's hook (`AuthHooks.observe`, 0.32):
 
 ```python
 AUTH_EVENTS = Counter("keksdose.auth.events", description="Sign-in funnel by event and outcome")
+
 
 def observe(event: AuthEvent, outcome: str) -> None:
     AUTH_EVENTS.add(1, {"event": str(event), "outcome": outcome})
