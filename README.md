@@ -2485,7 +2485,7 @@ def postgres_metadata() -> MetaData:
 | `postgres_metadata` (session) | Override it: the app's `Base.metadata` |
 | `postgres_stem`, `postgres_worker_id`, `postgres_allowed_databases` (session) | The names' stem (the maintenance database's name), pytest-xdist's worker or `master`, and PostgreSQL databases besides the plugin's that tests may open (keksdose's integration database; none) |
 | `postgres_worker_url` (session) | This worker's database, `worker_database_name(stem, worker)` = `<stem>_<worker>_p<pid>`, the models built (`create_all`), dropped at the end; crashed runs' databases (their pid gone) swept first |
-| `postgres_database` | That database with every table emptied (DELETE, children first) and every sequence restarted, for this test |
+| `postgres_database` | That database with every table emptied (DELETE, children first) and every sequence restarted, for this test — and (0.34) every table the models do not declare dropped (one a test built itself: an `alembic_version`), on one engine and connection per worker kept on a loop of the plugin's own |
 | `postgres_empty_database` | An empty database of the test's own (`…_migrations_p<pid>`), for `alembic upgrade head`, dropped after |
 
 **The drop** (`drop_database(url, name, *, attempts=5, pause=1.0)`) ends only the role's own
@@ -2496,7 +2496,9 @@ failed the drop under a gate's load. The refusal is read by its SQLSTATE (`sqlst
 through the dialect's wrapper to the driver's. `create_database`, `maintenance(url, *statements)`
 (under the advisory lock `DDL_LOCK`, one worker at a time), `sweep_orphans(url, stem)`
 (`WORKER_DATABASE`, `owner_is_gone`), `build_schema`, `empty_tables` and `with_database` are the
-pieces, for an app's own fixtures.
+pieces, for an app's own fixtures. `empty_tables(url_or_engine, metadata, *, drop_stray_tables=False)`
+takes the test's own engine too (0.34), and drops the tables `metadata` does not declare only in a
+worker's database (`WORKER_DATABASE`'s shape) — any other PostgreSQL database is refused.
 
 **The guard**: while the plugin is loaded, every connection to a PostgreSQL database other than
 the maintenance database, one of the stem's worker shape or `postgres_allowed_databases` is

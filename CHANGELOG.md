@@ -12,6 +12,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Changed
 
+* **database.testing: `postgres_database` drops the tables a test built, and empties on one
+  engine per worker.** A table the models do not declare is dropped before the emptying:
+  Kurvenschmiede's `test_errors` builds an `alembic_version`, and the next test in the worker
+  booted against it (an EMPTIED one would be no better: it reads as "never migrated", which the
+  refusing schema check refuses). A table a suite builds on purpose belongs in
+  `postgres_metadata`. And the emptying no longer opens an engine, a connection and an event loop
+  per test (Kurvenschmiede measured 91 ms a test against 82 with its own fixture): one engine and
+  one connection per worker, on an `asyncio.Runner` of the plugin's own that runs only between
+  tests and is never the thread's current loop — an asyncpg connection belongs to the loop that
+  opened it, and no test's loop ever touches this one. One idle connection per worker for the
+  run, pinged before each use, disposed before the database is dropped.
 * **dev_switch, settings: a machine's name without a dot is a local origin.** `origin_is_local`
   (and so `is_deployed`) counted `http://bench-laptop:5175` as a public origin, so a developer
   reaching the dev server by the machine's name booted as a deployment; Kurvenschmiede keeps it a
@@ -32,6 +43,14 @@ entry in the Conventional Commit; this file is assembled from them at release.
   token is `secrets.token_urlsafe` (32 or 48 bytes) today, and no app inherits the mixin yet.
 
 ### Added
+
+* **database.testing: `empty_tables(url_or_engine, metadata, *, drop_stray_tables=False)`.** An
+  engine instead of the URL empties on it and leaves it open (Kurvenschmiede's harness empties on
+  the engine the test then uses). `drop_stray_tables=True` drops the default schema's tables
+  `metadata` does not declare, CASCADE on PostgreSQL, before the sequences restart — only in a
+  test worker's database (`WORKER_DATABASE`'s shape, any stem); another PostgreSQL database is
+  refused with `ForeignDatabaseError` before anything opens. With both, Kurvenschmiede's
+  `app_database` fixture can drop its own stray-table and sequence code.
 
 * **database: `owe_before_commit(session, step, *items)`, the step that asks the database last.**
   Kurvenschmiede's object store must ask, after the transaction's last write and before its
