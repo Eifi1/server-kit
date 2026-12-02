@@ -38,6 +38,15 @@ the work owed in a route goes out when the route's commit lands.
 only the commit makes right: a file saved to the object store for a row of this transaction.
 It runs when the savepoint it was owed in rolls back, or when the outermost transaction ends
 without having committed; the outermost commit drops it, a savepoint's release keeps it.
+
+:func:`owe_before_commit` (0.34, Kurvenschmiede's ask) is the step that must still ask the
+database, so it cannot wait for the commit, and must ask it LAST, so it cannot run at the write:
+which of the keys this transaction let go does a row still name, once every write is in?
+``before_commit`` fires for a SAVEPOINT's release too, and Kurvenschmiede's own listener asked
+there: a key let go inside a savepoint released inside another that then rolled back was
+"unnamed" at the release and its file deleted after the outer commit — under the row the
+rollback restored. So a step runs only at the outermost commit, after a flush, and a savepoint's
+rollback drops the steps owed inside it, as for :func:`owe`.
 """
 
 from __future__ import annotations
@@ -51,21 +60,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, SessionTransaction
 from sqlalchemy.util import await_only
 
-__all__ = ["Send", "owe", "owe_on_rollback"]
+__all__ = ["Send", "Step", "owe", "owe_before_commit", "owe_on_rollback"]
 
 logger = logging.getLogger("eifi1_server_kit.database")
 
 _OWED = "eifi1_server_kit.database.owed"
 _OWED_ON_ROLLBACK = "eifi1_server_kit.database.owed_on_rollback"
+_OWED_BEFORE_COMMIT = "eifi1_server_kit.database.owed_before_commit"
+_STEPS_SESSION = "eifi1_server_kit.database.steps_session"
 
 #: Gets every item owed to it in one transaction, as one list, in the order they were owed.
 type Send[T] = Callable[[list[T]], Awaitable[None]]
 
+#: Gets the session and every item owed to it in one transaction, as one list, before the
+#: outermost commit (:func:`owe_before_commit`).
+type Step[T] = Callable[[AsyncSession, list[T]], Awaitable[None]]
+
 #: One owed item: who gets it, the item, and the savepoint it was owed in (``None`` outside one).
 type _Owed = tuple[Send[Any], Any, SessionTransaction | None]
+type _OwedStep = tuple[Step[Any], Any, SessionTransaction | None]
+
+#: How many times the steps may owe more steps before the commit gives up on them (SQLAlchemy's
+#: own guard for flushes that keep flushing is 100).
+_STEP_ROUNDS = 100
 
 
-def _owing(session: AsyncSession, key: str, send: Send[Any], items: tuple[Any, ...]) -> Session | None:
+def _owing[F](session: AsyncSession, key: str, send: F, items: tuple[Any, ...]) -> Session | None:
     """Park ``items`` under ``key``; the sync session, or ``None`` when there was nothing to owe."""
     if not items:
         return None
@@ -157,6 +177,104 @@ def _send_owed_at_end(sync_session: Session, ended: SessionTransaction) -> None:
         _send(sync_session.info.pop(_OWED_ON_ROLLBACK, None) or [])
 
 
+def owe_before_commit[T](session: AsyncSession, step: Step[T], *items: T) -> None:
+    """Hand ``session`` and ``items`` to ``step`` just before this session's OUTERMOST commit,
+    after its last flush; drop them if it, or the savepoint they were owed in, rolls back
+    (Kurvenschmiede's object store: which of the keys let go does a row still name?)::
+
+        async def purge_unnamed(session: AsyncSession, keys: list[str]) -> None:  # module-level
+            named = set((await session.scalars(select(Attachment.key).where(Attachment.key.in_(keys)))).all())
+            owe(session, purge, *sorted(set(keys) - named))  # the deletes wait for the commit
+
+        await session.delete(attachment)
+        owe_before_commit(session, purge_unnamed, attachment.key)
+
+    * **The outermost commit only.** A savepoint's release runs nothing: the transaction can
+      still roll the savepoint's writes back, or name the key again. The step sees everything
+      the transaction did, savepoints and all, and may run SQL on ``session`` and :func:`owe`
+      what waits for the commit.
+    * **The savepoint rule** is :func:`owe`'s: a savepoint's rollback drops the steps owed inside
+      it, the outermost transaction's end without a commit drops them all.
+    * **One list per step**, in the order owed — so ``step`` should be module-level, as
+      :func:`owe`'s ``send``. Steps owed while the steps run, run too.
+    * **A step is part of the write**: one that raises fails the commit, and the unit of work
+      rolls back. Unlike :func:`owe`'s ``send``, nothing has happened yet that it could not undo.
+      The step that raised and those after it stay owed, so a commit tried again runs them.
+
+    The outermost ``SessionTransaction`` committed while a savepoint is still open
+    (``begin_nested()`` left open inside ``async with session.begin()``) fires ``before_commit``
+    only while the savepoint is the innermost transaction, so no step can run: they are dropped
+    with an ERROR naming them. ``session.commit()`` releases the savepoints first and runs them.
+    """
+    sync_session = _owing(session, _OWED_BEFORE_COMMIT, step, items)
+    if sync_session is None:
+        return
+    sync_session.info[_STEPS_SESSION] = session
+    if not event.contains(sync_session, "before_commit", _run_steps):
+        event.listen(sync_session, "before_commit", _run_steps)
+        event.listen(sync_session, "after_soft_rollback", _drop_steps_inside)
+        event.listen(sync_session, "after_commit", _steps_never_ran)
+        event.listen(sync_session, "after_transaction_end", _drop_steps_at_end)
+
+
+def _run_steps(sync_session: Session) -> None:
+    if sync_session.get_nested_transaction() is not None:
+        return  # a savepoint is released: what it owed is the outer transaction's now
+    for _round in range(_STEP_ROUNDS):
+        owed: list[_OwedStep] = sync_session.info.pop(_OWED_BEFORE_COMMIT, None) or []
+        if not owed:
+            return  # a later transaction that owed no step: its listeners are still there
+        session: AsyncSession = sync_session.info[_STEPS_SESSION]
+        sync_session.flush()
+        batches: dict[Step[Any], list[Any]] = {}
+        for step, item, _savepoint in owed:
+            batches.setdefault(step, []).append(item)
+        done: set[Step[Any]] = set()
+        for step, items in batches.items():
+            try:
+                await_only(step(session, items))
+            except BaseException:
+                # The commit fails here; what did not run stays owed, ahead of what the steps
+                # that ran owed, for a commit tried again — a rollback drops it all.
+                again = [entry for entry in owed if entry[0] not in done]
+                sync_session.info[_OWED_BEFORE_COMMIT] = again + (sync_session.info.get(_OWED_BEFORE_COMMIT) or [])
+                raise
+            done.add(step)
+    raise RuntimeError(
+        f"the steps owed before the commit kept owing more steps ({_STEP_ROUNDS} rounds): "
+        + ", ".join(_name(entry[0]) for entry in sync_session.info.get(_OWED_BEFORE_COMMIT) or [])
+    )
+
+
+def _drop_steps_inside(sync_session: Session, previous_transaction: SessionTransaction) -> None:
+    if not previous_transaction.nested:
+        return  # the outermost transaction's end drops them all
+    owed: list[_OwedStep] = sync_session.info.get(_OWED_BEFORE_COMMIT) or []
+    sync_session.info[_OWED_BEFORE_COMMIT] = [entry for entry in owed if not _inside(entry[2], previous_transaction)]
+
+
+def _steps_never_ran(sync_session: Session) -> None:
+    if sync_session.get_nested_transaction() is not None:
+        return  # a savepoint was released
+    owed: list[_OwedStep] = sync_session.info.pop(_OWED_BEFORE_COMMIT, None) or []
+    if owed:
+        logger.error(
+            "the transaction committed while a savepoint was still open, so the steps owed before "
+            "its commit never ran: %s",
+            ", ".join(sorted({_name(entry[0]) for entry in owed})),
+        )
+
+
+def _drop_steps_at_end(sync_session: Session, ended: SessionTransaction) -> None:
+    if ended.parent is None:
+        sync_session.info.pop(_OWED_BEFORE_COMMIT, None)
+        sync_session.info.pop(_STEPS_SESSION, None)
+
+
+def _name(work: Callable[..., Any]) -> str:
+    return f"{getattr(work, '__module__', '?')}.{getattr(work, '__qualname__', type(work).__qualname__)}"
+
+
 def _inside(savepoint: SessionTransaction | None, ancestor: SessionTransaction) -> bool:
     while savepoint is not None:
         if savepoint is ancestor:
@@ -174,8 +292,4 @@ def _send(owed: list[_Owed]) -> None:
             await_only(send(items))
         except Exception:
             # Settling a transaction must not fail over its follow-up work.
-            logger.exception(
-                "settling the transaction: %s.%s failed",
-                getattr(send, "__module__", "?"),
-                getattr(send, "__qualname__", type(send).__qualname__),
-            )
+            logger.exception("settling the transaction: %s failed", _name(send))

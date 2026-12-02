@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Column, Integer, MetaData, String, Table, insert, make_url, select, text
+from sqlalchemy import Column, Integer, MetaData, String, Table, insert, inspect, make_url, select, text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from eifi1_server_kit.database import testing
 from eifi1_server_kit.database.testing import (
@@ -224,6 +224,51 @@ async def test_a_schema_is_built_and_emptied_children_first(tmp_path: Path) -> N
         await engine.dispose()
 
 
+async def test_emptying_can_drop_the_tables_a_test_built_and_leaves_an_engine_it_was_given_open(
+    tmp_path: Path,
+) -> None:
+    """Kurvenschmiede's (0.34): an ``alembic_version`` a test built is the stamp every later test
+    in the worker boots against. Dropped only when asked; an engine handed in is the caller's."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'worker.db'}"
+    await build_schema(url, NOTES)
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+            await connection.execute(text('CREATE TABLE "a test\'s own" (n INTEGER)'))
+            await connection.execute(insert(PEOPLE).values(name="Ada"))
+        await empty_tables(engine, NOTES)
+        assert await _table_names(engine) == ["a test's own", "alembic_version", "notes", "people"]
+
+        await empty_tables(engine, NOTES, drop_stray_tables=True)
+        assert await _table_names(engine) == ["notes", "people"]  # the engine still works
+        async with engine.connect() as connection:
+            assert (await connection.execute(select(PEOPLE))).all() == []
+    finally:
+        await engine.dispose()
+
+
+async def _table_names(engine: AsyncEngine) -> list[str]:
+    async with engine.connect() as connection:
+        return sorted(await connection.run_sync(lambda sync: inspect(sync).get_table_names()))
+
+
+async def test_stray_tables_are_dropped_only_in_a_test_worker_s_postgresql_database() -> None:
+    """Refused before anything is opened (port 1 answers nothing): a database the models did not
+    build may hold tables of its own — the developer's least of all."""
+    developers = "postgresql+asyncpg://kit:secret@127.0.0.1:1/kurvenschmiede"
+    with pytest.raises(ForeignDatabaseError, match="'kurvenschmiede' is not one"):
+        await empty_tables(developers, NOTES, drop_stray_tables=True)
+    engine = create_async_engine(developers)
+    try:
+        with pytest.raises(ForeignDatabaseError):
+            await empty_tables(engine, NOTES, drop_stray_tables=True)
+    finally:
+        await engine.dispose()
+    worker = make_url(with_database(developers, worker_database_name("kurvenschmiede_test", "gw0")))
+    testing._refuse_to_drop_tables_outside_a_worker(worker)  # a worker's: no refusal
+
+
 async def test_the_statements_run_one_after_another_on_one_connection(tmp_path: Path) -> None:
     url = f"sqlite+aiosqlite:///{tmp_path / 'any.db'}"
     answers = await testing._run(
@@ -388,6 +433,8 @@ from eifi1_server_kit.database import testing
 pytest_plugins = ["eifi1_server_kit.database.testing"]
 
 SENT = []
+ENGINES = []
+_create_async_engine = testing.create_async_engine
 
 
 async def run(url, statements):
@@ -395,12 +442,18 @@ async def run(url, statements):
     return [[] for _ in statements]
 
 
+def counted(url, **options):
+    ENGINES.append(url)
+    return _create_async_engine(url, **options)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _recorded():
     # The PostgreSQL statements, recorded: the files are SQLite's. Undone at the end, so the
-    # session around this one gets the real ones back.
+    # session around this one gets the real ones back. Every engine the plugin builds, counted.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(testing, "_run", run)
+        patch.setattr(testing, "create_async_engine", counted)
         yield
 
 METADATA = MetaData()
@@ -426,7 +479,10 @@ INNER_TESTS = """
 import os
 import sqlite3
 
-from conftest import SENT
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from conftest import ENGINES, SENT
 
 
 def _rows(url, add=False):
@@ -457,6 +513,40 @@ def test_a_migration_test_gets_a_database_of_its_own(postgres_empty_database):
 
 def test_the_allowed_databases_are_none_by_default(postgres_allowed_databases):
     assert tuple(postgres_allowed_databases) == ()
+
+
+def _tables(url):
+    connection = sqlite3.connect(url.split(":///", 1)[1])
+    try:
+        return sorted(row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'"))
+    finally:
+        connection.close()
+
+
+def test_a_test_builds_a_table_of_its_own(postgres_database):
+    connection = sqlite3.connect(postgres_database.split(":///", 1)[1])
+    connection.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+    connection.execute("INSERT INTO alembic_version VALUES ('0049')")
+    connection.commit()
+    connection.close()
+
+
+def test_the_next_test_never_boots_against_it(postgres_database):
+    assert _tables(postgres_database) == ["things"]
+
+
+async def test_an_async_test_runs_on_a_loop_and_an_engine_of_its_own(postgres_database):
+    engine = create_async_engine(postgres_database)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("INSERT INTO things DEFAULT VALUES"))
+    finally:
+        await engine.dispose()
+
+
+def test_every_test_is_emptied_on_the_worker_s_one_engine(postgres_database):
+    assert _rows(postgres_database) == 0
+    assert ENGINES.count(postgres_database) == 2  # build_schema's, and the emptying's for every test
 """
 
 
@@ -465,7 +555,7 @@ def test_the_fixtures_build_empty_and_drop_the_worker_s_databases(pytester: pyte
     pytester.makeconftest(INNER_CONFTEST)
     pytester.makepyfile(test_inner=INNER_TESTS)
     result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
-    result.assert_outcomes(passed=4)
+    result.assert_outcomes(passed=8)
 
 
 def test_a_session_without_its_models_fails_and_one_without_a_database_skips(
@@ -586,6 +676,30 @@ async def test_emptying_restarts_every_sequence(postgres_maintenance_url: str, s
         await empty_tables(url, NOTES)
         async with engine.begin() as connection:
             first = await connection.execute(insert(PEOPLE).values(name="Cy").returning(PEOPLE.c.id))
+            assert first.scalar_one() == 1
+    finally:
+        await engine.dispose()
+
+
+async def test_emptying_drops_a_test_s_tables_then_restarts_the_sequences_left(
+    postgres_maintenance_url: str, scratch: str
+) -> None:
+    """The stray tables' drop on PostgreSQL (0.34): CASCADE takes a view on one along, a stray
+    table's own sequence goes with it before the restart, and the models' tables stay."""
+    url = with_database(postgres_maintenance_url, scratch)
+    await build_schema(url, NOTES)
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("CREATE TABLE alembic_version (version_num varchar(32) NOT NULL)"))
+            await connection.execute(text("CREATE TABLE own (id serial PRIMARY KEY, person_id int REFERENCES people)"))
+            await connection.execute(text("CREATE VIEW own_view AS SELECT id FROM own"))
+            await connection.execute(insert(PEOPLE).values(name="Ada"))
+        await empty_tables(engine, NOTES, drop_stray_tables=True)
+        (tables,) = await testing._run(url, [("SELECT tablename FROM pg_tables WHERE schemaname = 'public'", {})])
+        assert sorted(tables) == ["notes", "people"]
+        async with engine.begin() as connection:
+            first = await connection.execute(insert(PEOPLE).values(name="Bo").returning(PEOPLE.c.id))
             assert first.scalar_one() == 1
     finally:
         await engine.dispose()

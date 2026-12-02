@@ -15,7 +15,8 @@ written once:
   letting it go during a long wait;
 * :func:`create_database_engine` — the engine alone;
 * :func:`owe` and :func:`owe_on_rollback` (``database.after_commit``) — work owed once the
-  transaction commits, or once it does not, correct across savepoints.
+  transaction commits, or once it does not, correct across savepoints; :func:`owe_before_commit`
+  (0.34) the step that asks the database last, at the outermost commit only.
 
 The request's session as FastAPI dependencies, function-scoped, is
 :mod:`eifi1_server_kit.database.dependencies` (the ``fastapi`` extra too); the schema-drift
@@ -24,7 +25,7 @@ read lazily); the app's tests on PostgreSQL, :mod:`eifi1_server_kit.database.tes
 plugin). The kit's stores flush and never commit: the commit is the unit of work's.
 """
 
-from eifi1_server_kit.database.after_commit import Send, owe, owe_on_rollback
+from eifi1_server_kit.database.after_commit import Send, Step, owe, owe_before_commit, owe_on_rollback
 from eifi1_server_kit.database.engine import (
     Database,
     DatabaseSettings,
@@ -40,9 +41,11 @@ __all__ = [
     "DatabaseSettings",
     "DatabaseUnreachableError",
     "Send",
+    "Step",
     "background_session",
     "create_database_engine",
     "owe",
+    "owe_before_commit",
     "owe_on_rollback",
     "release_for_long_wait",
     "unit_of_work",

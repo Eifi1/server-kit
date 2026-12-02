@@ -525,6 +525,11 @@ def test_it_is_the_proof_the_gate_takes() -> None:
         "http://169.254.10.1",
         "http://[fe80::1]",
         "http://[fd12:3456::1]",
+        "http://bench-laptop:5175",  # a machine's own name, without a dot (0.34, Kurvenschmiede's)
+        "http://BENCH-Laptop.:5175",
+        "http://nas",
+        "http://test",
+        "http://raspberrypi4",
     ],
 )
 def test_an_origin_on_this_machine_or_a_private_network_is_local(url: str) -> None:
@@ -537,9 +542,18 @@ def test_an_origin_on_this_machine_or_a_private_network_is_local(url: str) -> No
         "https://staunlabor.app",
         "https://www.staunlabor.app",
         "https://localhost.example.com",  # a name that only begins like one
-        "https://evil-localhost",
-        "https://mylocal",
-        "https://test",
+        "https://evil-localhost.example",
+        "https://mylocal.example",
+        "https://test.example",
+        "http://134744072",  # a number without a dot is an IPv4 address to a browser: 8.8.8.8
+        "http://0x8080808",
+        "http://0",
+        "http://ai",  # two letters: a country's top-level domain, which may answer at its apex
+        "http://xn--p1ai",  # an internationalised one
+        "http://bench_laptop",  # not a hostname
+        "http://evil%2ecom",  # a browser unescapes it to evil.com
+        "http://evil\u3002com",  # and maps the ideographic full stop to a dot
+        "http://-bench",
         "https://8.8.8.8",
         "https://172.32.0.1",  # past 172.16.0.0/12
         "https://100.64.0.1",  # shared address space: a carrier's, not the desk's

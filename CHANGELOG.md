@@ -84,6 +84,66 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `rotation_command` (`--new-key`, `--status`, `--dry-run`). The `seal` extra carries the crypto;
   `auth.seal` is unchanged.
 
+* **database.testing: `postgres_database` drops the tables a test built, and empties on one
+  engine per worker.** A table the models do not declare is dropped before the emptying:
+  Kurvenschmiede's `test_errors` builds an `alembic_version`, and the next test in the worker
+  booted against it (an EMPTIED one would be no better: it reads as "never migrated", which the
+  refusing schema check refuses). A table a suite builds on purpose belongs in
+  `postgres_metadata`. And the emptying no longer opens an engine, a connection and an event loop
+  per test (Kurvenschmiede measured 91 ms a test against 82 with its own fixture): one engine and
+  one connection per worker, on an `asyncio.Runner` of the plugin's own that runs only between
+  tests and is never the thread's current loop — an asyncpg connection belongs to the loop that
+  opened it, and no test's loop ever touches this one. One idle connection per worker for the
+  run, pinged before each use, disposed before the database is dropped.
+* **dev_switch, settings: a machine's name without a dot is a local origin.** `origin_is_local`
+  (and so `is_deployed`) counted `http://bench-laptop:5175` as a public origin, so a developer
+  reaching the dev server by the machine's name booted as a deployment; Kurvenschmiede keeps it a
+  laptop's (its `app_base_url_is_public`) and asked the kit to. Only a LAN resolves such a name
+  (the hosts file, mDNS, the search domain), as only a LAN reaches a private address, which was
+  local already. Still not local, because the internet may answer for them: a number (a browser
+  reads `http://134744072` as 8.8.8.8), two letters (a country's top-level domain, some of which
+  answer at their apex), `xn--…`, and anything but letters, digits and hyphens (`evil%2ecom` is
+  `evil.com` to a browser). Every app's deployment is a dotted public domain, and the Cloud Run
+  signal and an app's own one are ORed in as before.
+* **limiter: `EdgeSettings.edge_token`, set, is 32 or more URL-safe characters, or the settings
+  refuse to load.** Caddy sets the edge header from the secret and reads `{…}` in it as a
+  placeholder, and a trailing newline makes every proxied request an invalid one; either way the
+  header stops matching and every caller shares the edge's window. keksdose and Kurvenschmiede
+  declared their own two fields for this pattern alone (`^(|[A-Za-z0-9_-]{32,})$`); with it on the
+  mixin they can inherit it (Kurvenschmiede's ask). `EDGE_TOKEN_PATTERN` is the rule. The refusal
+  shows `SecretStr('**********')`, never the value. Unset and empty load as before. Every app's
+  token is `secrets.token_urlsafe` (32 or 48 bytes) today, and no app inherits the mixin yet.
+
+### Added
+
+* **database.testing: `empty_tables(url_or_engine, metadata, *, drop_stray_tables=False)`.** An
+  engine instead of the URL empties on it and leaves it open (Kurvenschmiede's harness empties on
+  the engine the test then uses). `drop_stray_tables=True` drops the default schema's tables
+  `metadata` does not declare, CASCADE on PostgreSQL, before the sequences restart — only in a
+  test worker's database (`WORKER_DATABASE`'s shape, any stem); another PostgreSQL database is
+  refused with `ForeignDatabaseError` before anything opens. With both, Kurvenschmiede's
+  `app_database` fixture can drop its own stray-table and sequence code.
+
+* **database: `owe_before_commit(session, step, *items)`, the step that asks the database last.**
+  Kurvenschmiede's object store must ask, after the transaction's last write and before its
+  commit, which of the keys it let go a row still names (its earlier ask: "a before-commit step
+  on `SqlAfterCommit`"). Its own `before_commit` listener asked at a SAVEPOINT's release too —
+  SQLAlchemy fires the event there — and deleted, after the outer commit, a file under the row an
+  enclosing savepoint's rollback restored. The kit's step runs at the outermost commit only,
+  after a flush, with every item owed to it as one list; a savepoint's rollback drops the steps
+  owed inside it, the outermost end without a commit drops them all, as for `owe`. A step may run
+  SQL and `owe` the deletes; one that raises fails the commit and stays owed with those after it.
+  An outermost transaction committed over a still-open savepoint cannot run them and logs an
+  ERROR naming them. `Step[T]` is its type. Not on `SqlAfterCommit`: the `AfterCommit` port is
+  the account layer's, which needs no before-commit step.
+
+* **database.schema: the command that steps a database ahead of the code back down
+  (`downgrade_hint=`).** `describe_drift` and `check_schema` take the app's downgrade command,
+  `{head}` in it this build's head, and end the "ahead" sentence with it ("… Run there: cd backend
+  && uv run alembic downgrade 0048"); without one the advice stays in words, as in 0.33, since a
+  downgrade drops what the newer revisions added. Kurvenschmiede's local text named it before
+  0.33.
+
 ## [0.33.1] (2026-12-01)
 
 ### Fixed
