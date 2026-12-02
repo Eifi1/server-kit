@@ -67,6 +67,8 @@ from eifi1_server_kit.user_admin.schemas import MAIL_BACKEND_CONSOLE, ActionConf
 
 try:
     from fastapi import APIRouter, Depends, Header, Response, status
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.teams.router needs FastAPI: install the kit with its fastapi extra, "
@@ -185,7 +187,7 @@ def _invited(added: object) -> TeamInvitationSent | None:
 
 def teams_router(deps: TeamsDeps, *, prefix: str = "/teams", tags: Sequence[str] = ("teams",)) -> APIRouter:
     """A member's teams and a manager's door into theirs (see the module docstring), on
-    ``APIRouter(prefix=prefix, tags=tags)``. A manager adds only members, removes only
+    ``DeferredRouter(prefix=prefix, tags=tags)``. A manager adds only members, removes only
     members, and is asked through the app's ``billing_gate`` before an add or a re-send."""
     auth = deps.auth
     Service = Annotated[TeamsService[Any], Depends(_service(deps))]  # noqa: N806
@@ -193,7 +195,7 @@ def teams_router(deps: TeamsDeps, *, prefix: str = "/teams", tags: Sequence[str]
     IfMatch = Annotated[str | None, Header()]  # noqa: N806
     guards = _guards(auth, "teams")
     member_model = _offering(TeamMemberIn, auth.offered_locales)
-    router = APIRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(account_request_window(auth))])
+    router = DeferredRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(account_request_window(auth))])
 
     async def answer(service: TeamsService[Any], team: Any, user: Any, invited: object = None) -> TeamOut:
         return team_out(await service.view(team, TeamRole.MANAGER), user, _invited(invited), now=auth.now())
@@ -253,14 +255,14 @@ def teams_router(deps: TeamsDeps, *, prefix: str = "/teams", tags: Sequence[str]
 
 def teams_admin_router(deps: TeamsDeps, *, prefix: str = "/admin/teams", tags: Sequence[str] = ("admin",)) -> APIRouter:
     """The admin's teams (see the module docstring), every route behind the guard, on
-    ``APIRouter(prefix=prefix, tags=tags)``. An admin adds anybody in either role, names and
+    ``DeferredRouter(prefix=prefix, tags=tags)``. An admin adds anybody in either role, names and
     un-names managers, and is never asked through the billing gate."""
     auth = deps.auth
     Service = Annotated[TeamsService[Any], Depends(_service(deps))]  # noqa: N806
     Admin = Annotated[Any, Depends(current_user(auth))]  # noqa: N806
     IfMatch = Annotated[str | None, Header()]  # noqa: N806
     member_model = _offering(TeamMemberIn, auth.offered_locales)
-    router = APIRouter(
+    router = DeferredRouter(
         prefix=prefix,
         tags=list(tags),
         dependencies=[Depends(account_request_window(auth)), Depends(deps.guard or admin_guard(auth))],

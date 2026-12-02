@@ -46,6 +46,8 @@ from eifi1_server_kit.notifications.queue import FlushResult, QueueService, noti
 
 try:
     from fastapi import APIRouter, Depends, Query, Response
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.notifications.router needs FastAPI: install the kit with its fastapi extra, "
@@ -71,10 +73,10 @@ class InboxDeps:
 def inbox_router(
     deps: InboxDeps, *, prefix: str = "/notifications/inbox", tags: Sequence[str] = ("notifications",)
 ) -> APIRouter:
-    """``GET ""``, ``POST /read`` and ``DELETE ""`` on ``APIRouter(prefix=prefix, tags=tags)``,
+    """``GET ""``, ``POST /read`` and ``DELETE ""`` on ``DeferredRouter(prefix=prefix, tags=tags)``,
     with ``deps.guards`` as the router's dependencies."""
 
-    router = APIRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(guard) for guard in deps.guards])
+    router = DeferredRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(guard) for guard in deps.guards])
 
     @router.get("", response_model=InboxResponse)
     async def read_inbox(
@@ -122,7 +124,7 @@ def notifications_jobs_router(
     dependency :func:`~eifi1_server_kit.jobs.require_jobs_token` built. Optional: an app
     may call :func:`~.queue.notifications_tick` from its own job path instead."""
 
-    router = APIRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(require_jobs_token)])
+    router = DeferredRouter(prefix=prefix, tags=list(tags), dependencies=[Depends(require_jobs_token)])
 
     @router.post("/flush", response_model=FlushResult)
     async def flush_notifications(queue: Annotated[QueueService, Depends(service)]) -> FlushResult:

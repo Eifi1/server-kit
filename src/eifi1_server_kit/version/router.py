@@ -34,6 +34,8 @@ from eifi1_server_kit.version.changelog import (
 
 try:
     from fastapi import APIRouter
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.version.router needs FastAPI: install the kit with its fastapi extra, "
@@ -46,7 +48,7 @@ __all__ = ["health_router", "version_router"]
 def health_router(*, version: str, path: str = "/health", tags: Sequence[str] = ("health",)) -> APIRouter:
     """``GET /health`` answering ``{status: "ok", version}``. ``path`` for an app whose probe
     is elsewhere."""
-    router = APIRouter(tags=list(tags))
+    router = DeferredRouter(tags=list(tags))
 
     @router.get(path, response_model=HealthResponse)
     async def health() -> HealthResponse:
@@ -61,7 +63,7 @@ def version_router(
 ) -> APIRouter:
     """``GET /version`` answering the running version, its day and the parsed changelog at
     ``changelog`` (``None``: none, the list always empty)."""
-    router = APIRouter(tags=list(tags))
+    router = DeferredRouter(tags=list(tags))
     read: list[list[ChangelogVersion]] = []
 
     def releases() -> list[ChangelogVersion]:

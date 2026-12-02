@@ -10,6 +10,20 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Changed
+
+* **app_routes: the kit's own routers are `DeferredRouter`s, so an app that mounts them builds
+  each of their routes once.** `auth_router`, `invitations_admin_router`, `account_jobs_router`,
+  `user_admin_router`, `teams_router`, `teams_admin_router`, `feedback_router`,
+  `translation_review_router`, `inbox_router`, `notifications_jobs_router`,
+  `tour_progress_router`, `health_router`, `version_router` and `dev_switch_router` make one
+  (still annotated `-> APIRouter`). An app opts in with `mount(app, router, prefix=)` in place of
+  `app.include_router(router, prefix=)`. Included the ordinary way — into the app, or into the
+  app's own router first — a kit router is built on that inclusion and is the router it was: a
+  test builds every factory's app each way and compares it with the plain router's, route for
+  route and in the OpenAPI schema. A route FastAPI refuses to build is refused at the inclusion
+  or the mount, no longer at the factory's call.
+
 ## [0.33.1] (2026-12-01)
 
 ### Fixed

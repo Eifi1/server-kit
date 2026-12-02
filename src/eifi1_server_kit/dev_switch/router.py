@@ -59,6 +59,8 @@ from eifi1_server_kit.dev_switch import (
 
 try:
     from fastapi import APIRouter, Depends
+
+    from eifi1_server_kit.app_routes import DeferredRouter
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.dev_switch.router needs FastAPI: install the kit with its fastapi extra, "
@@ -116,10 +118,11 @@ class DevSwitchDeps:
 
 
 def dev_switch_router(deps: DevSwitchDeps, *, tags: Sequence[str] = ("dev",)) -> APIRouter:
-    """``GET`` and ``POST`` :data:`~eifi1_server_kit.dev_switch.DEV_SWITCH_PATH` on an
-    ``APIRouter`` out of the OpenAPI schema, the gate and ``deps.guards`` as its dependencies,
-    in that order. Mount it only while the gate holds; it answers 404 when it does not anyway."""
-    router = APIRouter(
+    """``GET`` and ``POST`` :data:`~eifi1_server_kit.dev_switch.DEV_SWITCH_PATH` on a
+    ``DeferredRouter`` out of the OpenAPI schema, the gate and ``deps.guards`` as its
+    dependencies, in that order. Mount it only while the gate holds; it answers 404 when it
+    does not anyway."""
+    router = DeferredRouter(
         tags=list(tags),
         include_in_schema=False,
         dependencies=[Depends(require_dev_switch(deps.gate)), *(Depends(guard) for guard in deps.guards)],
