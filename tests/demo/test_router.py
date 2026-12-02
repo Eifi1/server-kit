@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from fastapi import Request
+from pydantic import BaseModel, ConfigDict
 
 from eifi1_server_kit.app_routes import DeferredRouter, mount
 from eifi1_server_kit.auth.router import account_service, install_account_layer
@@ -164,6 +165,63 @@ async def test_the_app_s_own_service_and_the_plain_answer() -> None:
         answer = await world.call("POST", "/demo/demo-session")
     assert answer.status_code == 201 and "is_demo" not in answer.json()["user"]
     assert world.app.openapi()["paths"][f"{BASE}/demo/demo-session"]["post"]["tags"] == ["demo"]
+
+
+# ── An app's own models, written out (Kurvenschmiede's ``domain/schemas/auth.py``) ───────────
+#
+# Not subclasses of the kit's: Kurvenschmiede writes the fields out so its frontend's mirror test can
+# read them. mypy --strict runs over this module (``[tool.mypy] files``, ``warn_unused_ignores``), so
+# the deps below type-check with no ``# type: ignore`` — the typed half of this test (0.34.1).
+
+
+class SpelledOutUser(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    first_name: str
+    last_name: str
+    locale: str
+    email_verified: bool = False
+    totp_enabled: bool = False
+
+
+class SpelledOutToken(BaseModel):
+    access_token: str
+    refresh_token: str | None = None
+    token_type: str = "bearer"
+    user: SpelledOutUser
+    expires_at: datetime | None = None
+
+
+async def test_an_app_s_own_models_need_no_ignore() -> None:
+    world = World()
+    accounts = FakeDemoAccounts(world)
+    deps = DemoSessionDeps(
+        accounts=lambda: accounts,
+        locale=lambda locale: locale or "en",
+        service=account_service(world.deps),
+        now=world.clock,
+        token_model=SpelledOutToken,
+        me_model=SpelledOutUser,
+    )
+    mount(world.app, demo_session_router(deps), prefix=BASE)
+    world.app.state.demo_gate = DemoGate(DemoSettings(demo_session_enabled=True))
+    async with world.client:
+        answer = await world.call("POST", "/auth/demo-session")
+    assert answer.status_code == 201, answer.text
+    body = answer.json()
+    assert set(body["user"]) == set(SpelledOutUser.model_fields) and body["user"]["email_verified"] is True
+    assert body["refresh_token"] is None and body["expires_at"] is not None
+
+
+def test_a_token_model_without_the_answer_s_fields_is_refused_when_built() -> None:
+    class Partial(BaseModel):
+        access_token: str
+        user: SpelledOutUser
+
+    with pytest.raises(TypeError, match=r"Partial has no expires_at, refresh_token: the demo's answer"):
+        demo_session_router(DemoSessionDeps(accounts=lambda: None, locale=str, token_model=Partial))
 
 
 def test_the_router_names_its_extra_without_fastapi(monkeypatch: pytest.MonkeyPatch) -> None:

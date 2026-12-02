@@ -10,6 +10,57 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.34.1] (2026-12-02)
+
+### Fixed
+
+* **legal.sql (Kurvenschmiede): `LegalChangeMailColumns.sent_at` puts no default into the
+  database.** 0.34.0 gave it `server_default=now()` "for a raw insert" beside `default=utc_now`, so
+  an app that decides every default in its model and none in the database (Kurvenschmiede since
+  its migration `0025`, with a test over every revision) had to write a migration for it and then
+  override the column to take it off again; the README's "Alembic finds nothing to change" was
+  wrong for it. The store writes `sent_at` itself on every record, and an ORM insert gets
+  `utc_now`, so nothing changes for a kit caller. keksdose's and kastlan's own `DEFAULT now()`,
+  from their migrations, may stay: neither compares server defaults. A test now finds every
+  public column mixin of the kit and holds it to the rule: a database default only where a
+  writer outside the kit needs one — `FeedbackReplyColumns`' `kind` and `created_at`, which
+  keksdose's and kastlan's feedback loops leave out of their raw `INSERT`s. Kurvenschmiede drops
+  its `sent_at` override in `domain/models/legal_change.py`.
+
+* **notifications.settings_router (Kurvenschmiede): the unsubscribe window may be the app's, and
+  its 429 names the wait.** The window lived in the router, one per router and so per process for
+  an app that builds its routers at import: a test suite could not empty it, and Kurvenschmiede
+  turned it off (`unsubscribe_limit=None`) for a guard of its own. `NotificationSettingsDeps`
+  takes `unsubscribe_window`, the app's window read per request (`lambda request:
+  request.app.state.auth_limiters.unsubscribe`), so it lives and is reset with the app's other
+  limits; without it the router's own window holds as before. The 429 stays the kit's
+  `ThrottledError` (`Retry-After`, `{"detail": …}`, no code), its sentence now naming the seconds
+  the header says ("Too many unsubscribe requests — please try again in N seconds.") where it said
+  "in a moment"; `unsubscribe_throttled` takes the app's (a string, or a function of the
+  seconds). Kurvenschmiede deletes `_limit` and `unsubscribe_limit=None` in
+  `adapters/api/notifications_router.py` and passes its window and sentence instead.
+
+* **demo.router (Kurvenschmiede): an app's own answer models type-check.** `DemoSessionDeps`'
+  `token_model` and `me_model` were typed as the kit's `TokenResponse[Any]` and `UserResponse`, so
+  a model the app writes out rather than subclasses (Kurvenschmiede's, for its frontend's mirror
+  test) needed `# type: ignore[arg-type]` on both. They are `type[BaseModel]` now, defaults
+  unchanged; what the narrower type promised is checked when the router is built instead: a
+  `token_model` without `access_token`, `refresh_token`, `user` or `expires_at` (which the route
+  writes, and a model without would silently drop) is a `TypeError`. A test module mypy checks
+  builds the deps from spelled-out models with no ignore. Kurvenschmiede deletes the two
+  `# type: ignore[arg-type]` in `adapters/api/demo_router.py`.
+
+* **auth.router (Kurvenschmiede): an app's own answer models type-check in `AuthDeps` too.**
+  `me_model`, `token_model` and `challenge_model` were typed as the kit's `UserResponse`,
+  `TokenResponse[Any]` and `PasswordChangeChallenge`, so the models Kurvenschmiede writes out for
+  its mirror test needed `# type: ignore[arg-type]` (or would under mypy, as its `me_model`). They
+  are `type[BaseModel]` now, defaults unchanged, and what the narrower types promised is checked
+  when the router is built: a `token_model` without `access_token`, `refresh_token` or `user`
+  (every session answer writes them), or a `challenge_model` without `challenge_token` or
+  `requires_password_change` (the field a client narrows `/auth/login`'s answer on), is a
+  `TypeError`. A test module mypy checks builds the deps from spelled-out models with no ignore.
+  Kurvenschmiede deletes the two `# type: ignore[arg-type]` in `accounts.py`.
+
 ## [0.34.0] (2026-12-02)
 
 ### Changed
