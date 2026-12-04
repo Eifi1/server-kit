@@ -164,9 +164,10 @@ class RingSeal:
 
     * release N, ``RingSeal(ring, writes="secret_box")`` — reads both, and seals every new value
       with the box of the ring's first :class:`SecretBoxFormat`, in ``enc:v1:``, which the
-      release before opens with its plain ``SecretBox``. The ring's keys are configured already:
-      a rollback from N+1 lands here and must open what N+1 wrote. The TOTP columns, built with
-      :meth:`column`, are held back by the rotation, which would re-seal them in ``ring:v1:``;
+      release before opens with its plain ``SecretBox``. Release N is where the ring's keys are
+      first configured, not N+1: a rollback from N+1 lands here and must open what N+1 wrote.
+      The TOTP columns, built with :meth:`column`, are held back by the rotation, which would
+      re-seal them in ``ring:v1:``;
     * release N+1, ``RingSeal(ring)`` (``writes="ring"``, the default) — writes ``ring:v1:``;
       rolling back to N still opens it, and N is the oldest release to roll back to from here.
       The same columns now rotate, and the :class:`SecretBoxFormat` comes off once
