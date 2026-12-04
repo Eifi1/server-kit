@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.34.2] (2026-12-04)
+
 ### Fixed
 
 - **`dependency_check` finds the repository's top level from a worktree's pre-push.** git
