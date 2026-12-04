@@ -455,6 +455,52 @@ def test_a_deployment_is_a_public_origin_or_cloud_run(url: str, environ: dict[st
     assert is_deployed(url, environ=environ) is deployed
 
 
+@pytest.mark.parametrize(
+    ("url", "deployed"),
+    [
+        # keksdose's own table (tests/unit/test_jwt_secret_gate.py), unchanged
+        ("http://localhost:5173", False),
+        ("http://127.0.0.1:5174", False),
+        ("https://[::1]:4173", False),
+        ("https://keksdose.app", True),
+        ("https://books.example.com/app", True),
+        # where it differs from the default reading
+        ("http://0.0.0.0:5173", False),
+        ("http://[::]:5173", False),
+        ("http://127.0.0.2:5173", False),
+        ("http://app.localhost:5173", False),
+        ("http://localhost.:5173", False),
+        ("http://192.168.1.20:5173", True),  # a server at home: nobody watches it
+        ("http://bench-laptop:5175", True),
+        ("http://nas.local", True),
+        ("http://kastlan.test", True),
+        ("", False),  # blank_url="local": set to nothing is a laptop
+        ("   ", False),
+        ("keksdose.app", True),  # set and unreadable (no scheme): still a deployment
+        ("http://[::1", True),
+    ],
+)
+def test_keksdoses_reading_counts_only_this_machine_as_a_laptop(url: str, deployed: bool) -> None:
+    """``local_origins="this_machine"`` and ``blank_url="local"`` (0.35): keksdose's
+    ``app_base_url_is_remote`` on the kit's function."""
+    assert is_deployed(url, environ={}, local_origins="this_machine", blank_url="local") is deployed
+
+
+def test_each_option_moves_only_its_own_question() -> None:
+    assert is_deployed("", environ={}, blank_url="local") is False
+    assert is_deployed("", environ={}, local_origins="this_machine") is True  # the doubt, by default
+    assert is_deployed("http://192.168.1.20:5173", environ={}, blank_url="local") is False
+    # Cloud Run wins over both
+    assert is_deployed("", environ={"K_SERVICE": "keksdose"}, local_origins="this_machine", blank_url="local")
+
+
+def test_an_option_outside_its_values_is_refused_not_read_as_either() -> None:
+    with pytest.raises(ValueError, match="local_origins is one of 'private_network', 'this_machine', not 'machine'"):
+        is_deployed("http://localhost", local_origins="machine")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="blank_url is one of 'deployed', 'local', not 'laptop'"):
+        is_deployed("http://localhost", blank_url="laptop")  # type: ignore[arg-type]
+
+
 def test_the_process_s_own_environment_is_asked_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.delenv("CLOUD_RUN_JOB", raising=False)

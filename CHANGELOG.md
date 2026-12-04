@@ -39,6 +39,21 @@ entry in the Conventional Commit; this file is assembled from them at release.
   description=None)` and `version_router(…, name="version")` keksdose's document is the same to
   the byte: a test builds keksdose's own routes and models beside the kit's and compares them.
 
+* **settings (keksdose): `is_deployed` takes `local_origins` and `blank_url`, the two places
+  keksdose's `app_base_url_is_remote` reads a URL otherwise.** keksdose counts only this machine
+  as a laptop — a private address, a `.local` name and a dotless machine name are a deployment
+  (a self-install on a server at home is one nobody watches) — and an empty URL as a laptop; the
+  kit counted the first three as a laptop and the empty URL as a deployment, so keksdose kept its
+  own property for `check_startup` and its engine's `hide_parameters`. `local_origins`
+  (`LocalOrigins`: `"private_network"`, `origin_is_local` as before, or `"this_machine"`:
+  `localhost` and `.localhost`, loopback, `0.0.0.0`/`::`) and `blank_url` (`BlankUrl`:
+  `"deployed"` as before, or `"local"`) make each difference a choice;
+  `is_deployed(url, local_origins="this_machine", blank_url="local")` answers keksdose's table
+  unchanged. Two answers move for keksdose, both towards "deployed": Cloud Run's variables count
+  besides the URL (`environ={}` keeps the URL alone), and a value set but unreadable
+  (`keksdose.app` without its scheme), which its reading called a laptop, is a deployment either
+  way. An unknown value is a `ValueError`. The defaults are unchanged.
+
 ### Changed
 
 * **version: the wire shapes write keksdose's schemas into the OpenAPI document.**
