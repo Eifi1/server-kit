@@ -4364,10 +4364,14 @@ before cannot open: a rollback to it would lose that account's second factor (0.
    wires four things:
 
    * **The ring**: a `KEKSDOSE_DATA_KEYS` secret in Secret Manager (its first key from
-     `--new-key`, the one N+1 seals with), set on the Cloud Run service and on its Cloud Run jobs —
-     they open the same users' values, and the rotation runs in one; read through `AtRestSettings`
-     and an `active_ring()` (the module's example), with `key_ring_problems(…,
-     name="KEKSDOSE_DATA_KEYS")` in its startup check.
+     `--new-key`, the one N+1 seals with), read through `AtRestSettings` and an `active_ring()`
+     (the module's example), with `key_ring_problems(…, name="KEKSDOSE_DATA_KEYS")` in its startup
+     check. It goes where the seal is opened, as `KEKSDOSE_TOTP_ENCRYPTION_KEY` does today: the
+     Cloud Run service (its 2FA routes), the job execution that runs the rotation, and the migrate
+     job only for a release whose migration itself opens or re-seals values. None of the scheduled
+     jobs: `job_accounts()` builds a seal but reads its key only to seal or open, which no job
+     does. A job that runs the startup check and refuses a missing ring needs it too (today
+     `check_startup` runs in the service's lifespan alone).
    * **One seal**: the two `KeksdoseSeal()` in `adapters/api/account_layer.py` (each account
      layer's `secret_seal=`) become ONE module-level `totp_seal = RingSeal(active_ring,
      writes="secret_box")`, the ring carrying the box (`legacy=[SecretBoxFormat(secret_box.box())]`).
@@ -4388,8 +4392,8 @@ before cannot open: a rollback to it would lose that account's second factor (0.
      module's example — `raise SystemExit(rotation_command(ring=active_ring, columns=columns, …,
      variable="KEKSDOSE_DATA_KEYS", prog="python -m keksdose.reencrypt"))` — run once per rotation
      as a one-off execution of one of its Cloud Run jobs with the arguments overridden
-     (`gcloud run jobs execute <job> --args=…`: why the jobs carry the secret), or `rotate` from
-     its job registry. In N it moves none of the TOTP columns (held back, below): `--status` is how
+     (`gcloud run jobs execute <job> --args=…`, with the secret set on that execution's job), or
+     `rotate` from its job registry. In N it moves none of the TOTP columns (held back, below): `--status` is how
      keksdose sees their `(legacy)` count before N+1.
 
    **The guard**: a column whose seal writes `"secret_box"` is held back by `rotate`, in a run and
