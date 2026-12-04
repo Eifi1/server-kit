@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.35.0] (2026-12-04)
+
 ### Added
 
 * **at_rest (keksdose): `RingSeal(ring, writes="secret_box")`, the release that reads both and
