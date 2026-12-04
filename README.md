@@ -3319,8 +3319,8 @@ on as well: then `FastAPI(telemetry={"metrics": False})`.
 | `http.server.requests` | counter | the same, `http.response.status_code` | `MetricsMiddleware` |
 | `http.server.active_requests` | up-down counter | `http.request.method` | `MetricsMiddleware` |
 | `http.server.exceptions` | counter | `exception.type` | `MetricsMiddleware` |
-| `<ns>.job.runs` | counter | `job_name`, `outcome` (`ok`, `error`) | `track_job` |
-| `<ns>.job.duration` | histogram, s (`JOB_BUCKETS`) | `job_name` | `track_job` |
+| `<ns>.job.runs` | counter | `job_name`, `outcome` (`ok`, `error`; `missed`) | `track_job`; `record_missed_job` |
+| `<ns>.job.duration` | histogram, s (`JOB_BUCKETS`) | `job_name` | `track_job`; `record_missed_job` (0 s) |
 | `<ns>.job.last_success.timestamp` | gauge, s | `job_name` | `track_job`: alert on its AGE — nothing else notices work that stopped |
 | `<ns>.scheduler.up`, `<ns>.scheduler.next_run.timestamp` | gauges | —, `job_name` | `register_scheduler` |
 | `<ns>.db.query.duration` | histogram, s (`DB_BUCKETS`) | `operation` (`select`, `insert`, `update`, `delete`, `other`) | `instrument_engine` |
@@ -3336,7 +3336,12 @@ keeps its status.
 
 **Jobs**: `async with track_job("fx_refresh") as run:` measures one run and raises what it
 raises; afterwards `run` (`TrackedJob`) holds `outcome`, `seconds` and `error` for the app's own
-receipt (keksdose's `job_runs`). A cancelled run is not counted. **A process that runs one job and
+receipt (keksdose's `job_runs`). A cancelled run is not counted. **A run the scheduler dropped**
+(0.35) never starts, so `track_job` cannot see it: `record_missed_job(name)` counts it as
+`outcome="missed"`, from the app's APScheduler listener —
+`scheduler.add_listener(lambda event: record_missed_job(event.job_id), EVENT_JOB_MISSED)` —
+with a duration of 0 s (the histogram's count stays the counter's) and the last success left
+alone; without it a misfire's one trace is a warning in the log. **A process that runs one job and
 exits** (a Cloud Run Job) runs inside `with one_shot_metrics(settings, namespace=…, job=name):` —
 `<namespace>-jobs`, a STABLE `service.instance.id` `job:<name>` (a fresh one per run would mint a
 series per run), and the last export on the way out, raised or not: the run is over long before
@@ -3404,7 +3409,8 @@ assert captured.points("http.server.requests", {"http.route": "/api/v1/budgets"}
   `SnapshotGauges`. It calls `setup_metrics(settings, namespace="keksdose")` in the lifespan,
   `app.add_middleware(MetricsMiddleware)`, `instrument_engine(_engine)` in `database.py`,
   `register_scheduler`, `async with track_job(job_id) as run:` inside its own `track_job` (the
-  durable receipt from `run`) and `with one_shot_metrics(settings, namespace="keksdose",
+  durable receipt from `run`), `record_missed_job(event.job_id)` in `scheduler._on_job_missed`
+  (0.35; its `metrics.record_missed_job` over the kit's private `_record_job` goes) and `with one_shot_metrics(settings, namespace="keksdose",
   job=args.name):` in `jobs.py` (its `_job_settings` override goes: `keksdose-jobs` is the
   default). Its tests' reader fixtures become `capture_metrics("keksdose")`. Changes it sees: the
   route label comes from `route_template`, so FastAPI 0.137+'s included routers keep their prefix

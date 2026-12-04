@@ -23,6 +23,13 @@ entry in the Conventional Commit; this file is assembled from them at release.
   two-factor routes' 503) rather than write anything else. The README's "Adopting encryption at
   rest" has keksdose's recipe.
 
+* **metrics (keksdose): `record_missed_job(name)`, a run the scheduler dropped.** keksdose counted
+  APScheduler's `EVENT_JOB_MISSED` as `outcome="missed"` on `<namespace>.job.runs` through the
+  kit's private `_record_job`, and pinned that name in a test: `track_job` measures a run that
+  happened, and a missed one never starts. The public call records what keksdose recorded — the
+  counter, a duration of 0 s, the last success left alone — inert while metrics are off and never
+  raising. keksdose's `metrics.record_missed_job` calls it (or goes) and its test drops the pin.
+
 ## [0.34.2] (2026-12-04)
 
 ### Fixed

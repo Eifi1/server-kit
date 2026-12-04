@@ -23,8 +23,9 @@ metrics are off and NEVER raises: a broken metric must not take down a login or 
   prefix is there), ``unmatched`` when nothing matched; an invented method is ``OTHER``;
 * :func:`track_job` — ``<namespace>.job.runs``, ``.job.duration`` and the gauge that matters,
   ``.job.last_success.timestamp``: alert on its AGE, because nothing else notices work that
-  stopped; :func:`register_scheduler` — ``.scheduler.up`` and ``.scheduler.next_run.timestamp``
-  for an in-process scheduler (APScheduler on a laptop or a VPS);
+  stopped; :func:`record_missed_job` — a run the scheduler dropped, ``outcome="missed"`` on the
+  same counter; :func:`register_scheduler` — ``.scheduler.up`` and
+  ``.scheduler.next_run.timestamp`` for an in-process scheduler (APScheduler on a laptop or a VPS);
 * :func:`instrument_engine` — ``<namespace>.db.query.duration`` (by operation) and
   ``.db.pool.connections`` (in use, idle, overflow) on the app's shared engine (the ``sql``
   extra besides).
@@ -118,6 +119,7 @@ __all__ = [
     "metrics_enabled",
     "one_shot_metrics",
     "parse_otlp_headers",
+    "record_missed_job",
     "register_scheduler",
     "setup_metrics",
     "shutdown_metrics",
@@ -683,7 +685,8 @@ class TrackedJob:
     (keksdose's ``job_runs``), written after the ``async with``."""
 
     name: str
-    #: ``ok``, ``error``, or ``None`` while it runs — and after a cancel, which is not counted.
+    #: ``ok``, ``error``, or ``None`` while it runs — and after a cancel, which is not counted
+    #: (``missed`` is :func:`record_missed_job`'s, for a run that never started).
     outcome: str | None = None
     #: Its wall-clock time, in seconds.
     seconds: float = 0.0
@@ -711,6 +714,26 @@ async def track_job(name: str) -> AsyncIterator[TrackedJob]:
         raise
     run.outcome, run.seconds = "ok", time.perf_counter() - started
     _record_job(run)
+
+
+def record_missed_job(name: str) -> None:
+    """A run of the job ``name`` the in-process scheduler dropped, counted on
+    ``<namespace>.job.runs`` as ``outcome="missed"`` beside the ``ok`` and ``error`` runs
+    (keksdose's ``scheduler._on_job_missed``, 0.35) — APScheduler's ``EVENT_JOB_MISSED``, a run
+    time that passed beyond its grace while the process was busy or asleep::
+
+        def on_job_missed(event: JobExecutionEvent) -> None:
+            logger.warning("scheduled job %s missed its run time", event.job_id)
+            record_missed_job(event.job_id)
+
+        scheduler.add_listener(on_job_missed, EVENT_JOB_MISSED)
+
+    Without it a misfire's one trace is APScheduler's warning in the log, and a dashboard cannot
+    tell "ran and did nothing" from "did not run". :func:`track_job` measures a run that happened;
+    this one never started, so its ``.job.duration`` is 0 s (the histogram's count stays the
+    counter's, as keksdose's dashboards read it) and the last success is left alone. Inert while
+    metrics are off, and never raises."""
+    _record_job(TrackedJob(name, outcome="missed"))
 
 
 @_never_raises
