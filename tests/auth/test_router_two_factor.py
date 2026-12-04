@@ -436,7 +436,7 @@ async def test_without_a_store_there_are_no_two_factor_routes(world: World) -> N
 async def test_the_store_and_the_seal_come_together(world: World) -> None:
     values = {name: getattr(world.deps, name) for name in AuthDeps.__dataclass_fields__}
     for missing in ("two_factor", "secret_seal"):
-        lone = {
+        lone: dict[str, Any] = {
             **values,
             "two_factor": lambda: InMemoryTwoFactorStore(),
             "secret_seal": SecretBox("k"),

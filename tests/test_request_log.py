@@ -483,7 +483,7 @@ async def test_an_error_names_its_class_and_log_lines_logs_its_traceback(caplog:
     crashed, wrote = caplog.records
     assert lines[0]["error"] == "RuntimeError" and "error" not in lines[1]
     assert crashed.levelno == logging.ERROR
-    assert crashed.exc_info is not None and isinstance(crashed.exc_info[1], RuntimeError)
+    assert crashed.exc_info and isinstance(crashed.exc_info[1], RuntimeError)
     assert crashed.getMessage() == (
         f"GET /api/v1/things/1/crash?page=2 -> 500 {lines[0]['duration_ms']:.1f}ms client=127.0.0.1 err=RuntimeError"
     )

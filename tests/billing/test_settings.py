@@ -302,7 +302,7 @@ def test_the_environment_is_read_from_the_keys_prefix() -> None:
 
 def test_a_legacy_key_needs_the_environment_named() -> None:
     """A key from before 2025-05-06 has no prefix."""
-    legacy = {**SECRETS, "billing_api_key": "a" * 50}
+    legacy: dict[str, Any] = {**SECRETS, "billing_api_key": "a" * 50}
     with pytest.raises(ValidationError, match="says neither sandbox nor live"):
         BillingSettings(billing_enabled=True, **legacy)
     assert (

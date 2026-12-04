@@ -171,7 +171,7 @@ async def test_the_app_s_own_service_and_the_plain_answer() -> None:
 #
 # Not subclasses of the kit's: Kurvenschmiede writes the fields out so its frontend's mirror test can
 # read them. mypy --strict runs over this module (``[tool.mypy] files``, ``warn_unused_ignores``), so
-# the deps below type-check with no ``# type: ignore`` — the typed half of this test (0.34.1).
+# the deps below type-check with no ``type: ignore`` comment — the typed half of this test (0.34.1).
 
 
 class SpelledOutUser(BaseModel):
