@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.35.1] (2026-12-04)
+
 ### Fixed
 
 * **at_rest (keksdose): `sealed_columns` walks a schema with a foreign-key cycle without a
