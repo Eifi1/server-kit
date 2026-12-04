@@ -89,8 +89,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
   severity (every 4xx and anything slower a WARNING, an ERROR only when the app raised); and
   `enabled`, `query`, `body` and `client` as `Switch`es, a bool or a function read on every
   request. `log_lines(logger, message=access_message)` writes keksdose's shape,
-  `GET /api/v1/x?q=*** -> 200 12.3ms client=… err=… body=…`. All off by default: kastlan's,
-  Kurvenschmiede's and Staunlabor's lines do not change but for a cancelled request (under Fixed).
+  `GET /api/v1/x?q=*** -> 200 12.3ms client=… err=… body=…`. All off by default: an app that
+  passes none writes the line as before, but for a cancelled request (under Fixed).
   keksdose passes its settings, `_CONTENT_PATHS` as three templates, `{"q", "payee", "memo"}` and
   `_UNLOGGED_BODY_PATHS` (README) and deletes the rest; its method prints as `OTHER` when no route
   can have it, a body as the route read it (`<N bytes, not read>` when the route never did), and a
@@ -182,10 +182,11 @@ entry in the Conventional Commit; this file is assembled from them at release.
   passes a 499 by, no answer of the app's); no `error`, no traceback; and the exception goes on.
   The line now agrees with `MetricsMiddleware`'s counter, which already counted a cancel as 499
   before the answer and its status after it: `CLIENT_CLOSED_REQUEST` moves to `request_log`, and
-  `metrics` re-exports it. **What moves for every app**: kastlan's, Kurvenschmiede's and
-  Staunlabor's lines for a cancelled request were `500` at ERROR since the middleware came in (0.33)
-  and are now `499` at INFO, so a log-based metric or alert on a 5xx counts fewer; keksdose's own
-  middleware wrote no line for one, and the kit's writes `-> 499` at INFO.
+  `metrics` re-exports it. **Who it reaches**: no app runs the kit's middleware yet. Staunlabor
+  keeps its own `staunlabor/request_log.py` (with the same `500` written in a `finally`, its own to
+  fix), Kurvenschmiede and kastlan write no request line through it, and keksdose, moving to it
+  with this release, wrote no line for a cancelled request; the kit's writes `-> 499` at INFO. An
+  app that adopts it from here on counts a closed tab as no 5xx.
 
 ### CI
 
