@@ -30,6 +30,27 @@ entry in the Conventional Commit; this file is assembled from them at release.
   counter, a duration of 0 s, the last success left alone — inert while metrics are off and never
   raising. keksdose's `metrics.record_missed_job` calls it (or goes) and its test drops the pin.
 
+* **version.router (keksdose): `name` and `description` on `health_router` and `version_router`,
+  so an app's OpenAPI document stays its own.** keksdose kept its `/version` because the kit's
+  endpoint is `version_info`: another operation id (`version_info_api_v1_version_get`) and summary
+  in the document its client types are generated from. `name` is the endpoint's name (the
+  operation id `<name>_<path>_get`, the summary), `description` the operation's (`None`: none;
+  the defaults `HEALTH_DESCRIPTION` and `VERSION_DESCRIPTION`). With `health_router(version=…,
+  description=None)` and `version_router(…, name="version")` keksdose's document is the same to
+  the byte: a test builds keksdose's own routes and models beside the kit's and compares them.
+
+### Changed
+
+* **version: the wire shapes write keksdose's schemas into the OpenAPI document.**
+  `HealthResponse.status` is required in an answer's schema, without a default (keksdose's
+  `status: str`), while `HealthResponse(version=…)` still builds with `"ok"`; `HealthResponse`,
+  `VersionResponse`, `ChangelogVersion` and `ChangelogSection` carry no description in the
+  document (their docstrings stay in the code); `VERSION_DESCRIPTION` breaks its line where
+  keksdose's does. No answer changes. **Kurvenschmiede**, the one app on `health_router`, sees its
+  document's `HealthResponse` lose its description and list `status` as required without
+  `"default": "ok"`; kastlan and Staunlabor answer `/health` themselves, and no app mounts
+  `version_router` yet.
+
 ## [0.34.2] (2026-12-04)
 
 ### Fixed

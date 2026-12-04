@@ -3201,8 +3201,8 @@ each answer. The parser and the shapes are layer 1; the routes are `version.rout
 | Area | Names |
 |---|---|
 | The changelog | `parse_changelog(text)` → `list[ChangelogVersion]`, newest first: a `##` heading with a version opens a release (`## [0.32.0] (2026-11-15)`, the release tool's linked form, `## 0.4.1 - 2026-01-01`; `Unreleased` is none), `###` a section, a `-` or `*` bullet an item, an indented line continues it; bullets before any `###` go in "Notes". `load_changelog(path)` (`[]` without the file), `released_at(version, changelog)` (the version's day, else the newest release's) |
-| The shapes | `ChangelogVersion(version, date, sections)`, `ChangelogSection(title, items)` — the raw bullets, which the ui-kit's `ReleaseNotes` reads as they come — `VersionResponse(version, released_at, changelog)`, `HealthResponse(status="ok", version)` |
-| The routes (`version.router`) | `health_router(*, version, path="/health", tags=("health",))`; `version_router(*, version, changelog, path="/version", tags=("version",))`: `GET /version?include_changelog=true`, the changelog read once at the first request that asks, `include_changelog=false` an empty list in the same shape (keksdose's shell needed 20 bytes, not 62,700) |
+| The shapes | `ChangelogVersion(version, date, sections)`, `ChangelogSection(title, items)` — the raw bullets, which the ui-kit's `ReleaseNotes` reads as they come — `VersionResponse(version, released_at, changelog)`, `HealthResponse(status="ok", version)` (`status` required in the document since 0.35, a default only in Python) |
+| The routes (`version.router`) | `health_router(*, version, path="/health", tags=("health",), name="health", description=HEALTH_DESCRIPTION)`; `version_router(*, version, changelog, path="/version", tags=("version",), name="version_info", description=VERSION_DESCRIPTION)`: `GET /version?include_changelog=true`, the changelog read once at the first request that asks, `include_changelog=false` an empty list in the same shape (keksdose's shell needed 20 bytes, not 62,700). `name` is the endpoint's — the operation id `<name>_<path>_get` and the summary — and `description` the operation's (`None`: none), 0.35 |
 
 ```python
 from eifi1_server_kit.version.router import health_router, version_router
@@ -3210,6 +3210,20 @@ from eifi1_server_kit.version.router import health_router, version_router
 app.include_router(health_router(version=__version__), prefix="/api/v1")
 app.include_router(version_router(version=__version__, changelog=ROOT / "CHANGELOG.md"), prefix="/api/v1")
 ```
+
+**The document stays the app's** (0.35). The shapes write into the OpenAPI schema what keksdose's
+own models wrote: no description on a schema (the docstrings stay in the code), every field
+required in an answer, `HealthResponse.status` without a default. With `name` and `description`
+an app keeps its operations as they were, so its generated client types do not move — keksdose's
+two routes, the same document to the byte (a test builds both apps and compares them):
+
+```python
+health_router(version=__version__, description=None)  # its /health had no description
+version_router(version=__version__, changelog=settings.changelog_path, name="version")  # version_api_v1_version_get
+```
+
+keksdose then deletes `adapters/api/version_router.py` and `domain/schemas/version.py`, and keeps
+of `domain/schemas/health.py` only `HostInfoResponse`.
 
 ### `eifi1_server_kit.request_log`
 

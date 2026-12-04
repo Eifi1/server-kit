@@ -8,20 +8,23 @@ No ``from __future__ import annotations``: the routes are read by FastAPI.
 import importlib
 import sys
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from pydantic import BaseModel
 
 from eifi1_server_kit.version import (
     ChangelogSection,
     ChangelogVersion,
+    HealthResponse,
     load_changelog,
     parse_changelog,
     released_at,
 )
 from eifi1_server_kit.version import changelog as changelog_module
-from eifi1_server_kit.version.router import health_router, version_router
+from eifi1_server_kit.version.router import HEALTH_DESCRIPTION, health_router, version_router
 
 CHANGELOG = """# Changelog
 
@@ -151,6 +154,92 @@ async def test_version_without_a_changelog_answers_the_version() -> None:
     app.include_router(version_router(version="0.4.1", changelog=None))
     async with _client(app) as client:
         assert (await client.get("/version")).json() == {"version": "0.4.1", "released_at": None, "changelog": []}
+
+
+# --- keksdose's document (0.35) ----------------------------------------------------------------
+# keksdose's own routes and models as they are written (`adapters/api/health_router.py`,
+# `version_router.py`, `domain/schemas/health.py`, `version.py`): the reference its generated
+# client types are checked against.
+
+
+class Keksdose:
+    """Its models under their own names, which are the schemas' names in the document."""
+
+    class HealthResponse(BaseModel):
+        status: str
+        version: str
+
+    class ChangelogSection(BaseModel):
+        title: str
+        items: list[str] = []
+
+        model_config = {"json_schema_serialization_defaults_required": True}
+
+    class ChangelogVersion(BaseModel):
+        version: str
+        date: str | None
+        sections: list[Keksdose.ChangelogSection] = []
+
+        model_config = {"json_schema_serialization_defaults_required": True}
+
+    class VersionResponse(BaseModel):
+        version: str
+        released_at: str | None
+        changelog: list[Keksdose.ChangelogVersion]
+
+
+def _keksdoses_own_app() -> FastAPI:
+    app = FastAPI()
+
+    @app.get("/api/v1/health", response_model=Keksdose.HealthResponse, tags=["health"])
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "version": "0.4.1"}
+
+    @app.get("/api/v1/version", response_model=Keksdose.VersionResponse, tags=["version"])
+    async def version(include_changelog: bool = True) -> dict[str, Any]:
+        """The running version. Pass ``include_changelog=false`` to omit the release
+        history, which is most of the response."""
+        # A comment after the docstring, as keksdose's: no part of the document.
+        return {"version": "0.4.1", "released_at": None, "changelog": []}
+
+    return app
+
+
+def test_keksdoses_document_is_unchanged_by_taking_the_kits_routes() -> None:
+    """The operation ids, summaries and descriptions, ``status`` required, the schemas without a
+    description: keksdose's OpenAPI, and so its generated client types, stay as they are."""
+    kit = FastAPI()
+    kit.include_router(health_router(version="0.4.1", description=None), prefix="/api/v1")
+    kit.include_router(version_router(version="0.4.1", changelog=None, name="version"), prefix="/api/v1")
+    assert kit.openapi() == _keksdoses_own_app().openapi()
+
+
+def test_the_kits_defaults_name_the_routes_and_describe_them() -> None:
+    """What an app that passes nothing gets: Kurvenschmiede's ``/health`` keeps its description,
+    and the version route is ``version_info`` as before."""
+    app = FastAPI()
+    app.include_router(health_router(version="0.4.1"))
+    app.include_router(version_router(version="0.4.1", changelog=None))
+    app.include_router(
+        version_router(version="0.4.1", changelog=None, path="/about", name="about", description="Ours.")
+    )
+    paths = app.openapi()["paths"]
+    assert paths["/health"]["get"]["operationId"] == "health_health_get"
+    assert paths["/health"]["get"]["description"] == HEALTH_DESCRIPTION
+    assert paths["/version"]["get"]["operationId"] == "version_info_version_get"
+    assert paths["/version"]["get"]["summary"] == "Version Info"
+    assert paths["/version"]["get"]["description"].startswith("The running version.")
+    assert (paths["/about"]["get"]["summary"], paths["/about"]["get"]["description"]) == ("About", "Ours.")
+
+
+def test_health_status_is_required_on_the_wire_and_optional_to_build() -> None:
+    """0.35: ``status`` is in every answer's required list without a default, as keksdose's
+    model had it; built in Python without it, it is still ``ok`` (0.33's callers)."""
+    schema = HealthResponse.model_json_schema(mode="serialization")
+    assert schema["required"] == ["status", "version"]
+    assert schema["properties"]["status"] == {"title": "Status", "type": "string"}
+    assert "description" not in schema
+    assert HealthResponse(version="0.4.1").status == "ok"
 
 
 def test_the_router_names_its_extra_without_fastapi(monkeypatch: pytest.MonkeyPatch) -> None:

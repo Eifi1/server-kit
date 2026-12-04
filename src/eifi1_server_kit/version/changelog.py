@@ -5,6 +5,11 @@ the kit inventory A9): the CHANGELOG.md the release tool writes, parsed into rel
 sections, so the app's changelog page and what's-new dialog (the ui-kit's ``ReleaseNotes``,
 which takes this shape as it comes) need no parser of their own.
 
+**keksdose's document, unchanged** (0.35): the wire shapes write into an app's OpenAPI exactly
+what keksdose's own models wrote — no description on the schemas (the docstrings here are the
+code's, kept out of the document), every field required in an answer, ``HealthResponse.status``
+without a default — so an app that takes the routes regenerates no client type.
+
 Layer 1: Pydantic and the standard library.
 """
 
@@ -12,8 +17,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "ChangelogSection",
@@ -37,10 +43,27 @@ _ITEM = re.compile(r"^[*-]\s+(?P<body>.+)$")
 _NOTES = "Notes"
 
 
+def _without_description(schema: dict[str, Any]) -> None:
+    """A wire shape's schema as keksdose's model wrote it: the class's docstring is the code's,
+    not a description in the app's document (and in its generated client types)."""
+    schema.pop("description", None)
+
+
+def _without_default(schema: dict[str, Any]) -> None:
+    """A field's schema without its default: required and bare in the document, while a
+    caller building the model in Python may still leave it out."""
+    schema.pop("default", None)
+
+
+#: The wire shapes' configuration: every field required in an answer (a default is always
+#: sent), no description.
+_WIRE = ConfigDict(json_schema_serialization_defaults_required=True, json_schema_extra=_without_description)
+
+
 class ChangelogSection(BaseModel):
     """One ``###`` section of a release: its heading as written and its bullets, raw."""
 
-    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+    model_config = _WIRE
 
     #: The heading as written: "Added", "Bug Fixes", "⚠ BREAKING CHANGES"; "Notes" for bullets
     #: under no heading.
@@ -52,7 +75,7 @@ class ChangelogSection(BaseModel):
 class ChangelogVersion(BaseModel):
     """One release of the changelog."""
 
-    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+    model_config = _WIRE
 
     #: ``"0.32.0"``, without brackets.
     version: str
@@ -63,6 +86,8 @@ class ChangelogVersion(BaseModel):
 
 class VersionResponse(BaseModel):
     """``GET /version``'s answer (keksdose's)."""
+
+    model_config = _WIRE
 
     #: The running version.
     version: str
@@ -75,7 +100,12 @@ class VersionResponse(BaseModel):
 class HealthResponse(BaseModel):
     """``GET /health``'s answer: the process answers, and which version it runs."""
 
-    status: str = "ok"
+    model_config = _WIRE
+
+    #: Always ``"ok"``: a process that answers is up. Required in the document (0.35, keksdose's
+    #: ``status: str``), so a client's type has it; ``HealthResponse(version=…)`` still builds.
+    status: str = Field(default="ok", json_schema_extra=_without_default)
+    #: The running version.
     version: str
 
 

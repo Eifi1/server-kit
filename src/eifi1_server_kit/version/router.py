@@ -18,6 +18,15 @@ answers four times::
 The changelog is read once, at the first request that asks for it, and kept for the router's
 life; a missing file is an empty list. Both routes are public and in the OpenAPI schema.
 
+**The document is the app's to keep** (0.35): ``name`` is the endpoint's name — its OpenAPI
+operation id (``<name>_<path>_get``) and summary — and ``description`` the operation's
+description (``None``: none). keksdose's routes, unchanged in its document::
+
+    health_router(version=__version__, description=None)
+    version_router(version=__version__, changelog=settings.changelog_path, name="version")
+
+The endpoints carry no docstring: what the document says is these two arguments.
+
 No ``from __future__ import annotations`` here: FastAPI reads the routes' signatures.
 """
 
@@ -42,27 +51,48 @@ except ImportError as exc:
         "eifi1-server-kit[fastapi]."
     ) from exc
 
-__all__ = ["health_router", "version_router"]
+__all__ = ["HEALTH_DESCRIPTION", "VERSION_DESCRIPTION", "health_router", "version_router"]
+
+#: ``GET /health``'s description in the OpenAPI document, unless the app gives its own.
+HEALTH_DESCRIPTION = "The process answers, and which version it runs."
+#: ``GET /version``'s description, keksdose's to the line break: its generated client types
+#: carry it as written.
+VERSION_DESCRIPTION = (
+    "The running version. Pass ``include_changelog=false`` to omit the release\nhistory, which is most of the response."
+)
 
 
-def health_router(*, version: str, path: str = "/health", tags: Sequence[str] = ("health",)) -> APIRouter:
+def health_router(
+    *,
+    version: str,
+    path: str = "/health",
+    tags: Sequence[str] = ("health",),
+    name: str = "health",
+    description: str | None = HEALTH_DESCRIPTION,
+) -> APIRouter:
     """``GET /health`` answering ``{status: "ok", version}``. ``path`` for an app whose probe
-    is elsewhere."""
+    is elsewhere; ``name`` and ``description`` for its document (``None``: no description)."""
     router = DeferredRouter(tags=list(tags))
 
-    @router.get(path, response_model=HealthResponse)
+    @router.get(path, response_model=HealthResponse, name=name, description=description)
     async def health() -> HealthResponse:
-        """The process answers, and which version it runs."""
-        return HealthResponse(version=version)
+        return HealthResponse(status="ok", version=version)
 
     return router
 
 
 def version_router(
-    *, version: str, changelog: Path | str | None, path: str = "/version", tags: Sequence[str] = ("version",)
+    *,
+    version: str,
+    changelog: Path | str | None,
+    path: str = "/version",
+    tags: Sequence[str] = ("version",),
+    name: str = "version_info",
+    description: str | None = VERSION_DESCRIPTION,
 ) -> APIRouter:
     """``GET /version`` answering the running version, its day and the parsed changelog at
-    ``changelog`` (``None``: none, the list always empty)."""
+    ``changelog`` (``None``: none, the list always empty). ``name`` and ``description`` for the
+    app's document: keksdose's endpoint is ``name="version"``."""
     router = DeferredRouter(tags=list(tags))
     read: list[list[ChangelogVersion]] = []
 
@@ -71,10 +101,8 @@ def version_router(
             read.append(load_changelog(changelog) if changelog is not None else [])
         return read[0]
 
-    @router.get(path, response_model=VersionResponse)
+    @router.get(path, response_model=VersionResponse, name=name, description=description)
     async def version_info(include_changelog: bool = True) -> VersionResponse:
-        """The running version. Pass ``include_changelog=false`` to omit the release history,
-        which is most of the response."""
         known = releases()
         return VersionResponse(
             version=version, released_at=released_at(version, known), changelog=known if include_changelog else []
