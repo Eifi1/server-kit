@@ -7,7 +7,8 @@ detail flat (kastlan ``{thread, messages}``). Ids are ``UUID | int``: keksdose's
 kastlan's integers. An app whose generated client wants ONE id type subclasses the models
 that carry one, narrowing ``id`` (and the fields holding them), and hands the subclasses to
 the service and the router as an :class:`AssistantWire`; keksdose adds its ``data_*`` fields
-to :class:`AssistantStatus` the same way.
+to the status the same way — to :class:`AssistantStatusBase`, whose document has no ``ai``
+(0.35) — and words its link's description in its own :class:`AssistantLink` subclass.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ __all__ = [
     "AssistantLink",
     "AssistantMessageOut",
     "AssistantStatus",
+    "AssistantStatusBase",
     "AssistantThreadDetail",
     "AssistantThreadRow",
     "AssistantThreadsResponse",
@@ -101,14 +103,21 @@ class AssistantAskResponse(BaseModel):
     answer: AssistantMessageOut
 
 
-class AssistantStatus(BaseModel):
-    """What the client needs before it offers the feature at all — the one route that
-    answers while the assistant is off, ``enabled: false``, so the entry point hides."""
+class AssistantStatusBase(BaseModel):
+    """The status without ``ai`` (0.35): an app whose client never had it (keksdose) subclasses
+    this one for its own fields and hands it over as ``AssistantWire.status``; the service fills
+    ``ai`` only into an :class:`AssistantStatus`."""
 
     enabled: bool
     #: Questions left today under every ceiling; -1 when there is none.
     remaining: int
     limit: int
+
+
+class AssistantStatus(AssistantStatusBase):
+    """What the client needs before it offers the feature at all — the one route that
+    answers while the assistant is off, ``enabled: false``, so the entry point hides."""
+
     #: A generative model writes the answers (kastlan's ``ai``): the client says where a
     #: question goes. False: the help texts alone.
     ai: bool = False
@@ -118,12 +127,18 @@ class AssistantStatus(BaseModel):
 class AssistantWire:
     """The models the service answers with and the router declares: the kit's, or an app's
     subclasses of them (narrowed ids, its own status fields; ``ask_body``, 0.35, the body
-    ``POST /ask`` reads — keksdose's holds ``locale`` to 8 characters)."""
+    ``POST /ask`` reads — keksdose's holds ``locale`` to 8 characters).
+
+    0.35: ``link`` is the class :meth:`AssistantService.link_for` builds — an app's subclass,
+    which its ``message`` model names as its ``link``, carries the app's own description into
+    the document — and ``status`` may be an :class:`AssistantStatusBase`, which answers without
+    ``ai`` (the kit's :class:`AssistantStatus` with it stays the default)."""
 
     ask_body: type[AssistantAsk] = AssistantAsk
+    link: type[AssistantLink] = AssistantLink
     message: type[AssistantMessageOut] = AssistantMessageOut
     thread: type[AssistantThreadRow] = AssistantThreadRow
     detail: type[AssistantThreadDetail] = AssistantThreadDetail
     threads: type[AssistantThreadsResponse] = AssistantThreadsResponse
     ask: type[AssistantAskResponse] = AssistantAskResponse
-    status: type[AssistantStatus] = AssistantStatus
+    status: type[AssistantStatusBase] = AssistantStatus

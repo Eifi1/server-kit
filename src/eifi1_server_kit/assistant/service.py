@@ -25,9 +25,9 @@ tokens the failed call was billed and — when tools had already run — what th
 ledger entry is written either way: the ceiling counts an expensive failure too.
 
 **What keksdose's users see stays theirs** (0.35): an empty answer is stored as
-``texts.no_match`` and not answered, and a refusal carries its code on the answer — each the
-kit's default, and each an option an app that never did it turns off
-(``fill_empty_answers=False``, ``coded_refusals=False``).
+``texts.no_match`` and not answered, a refusal carries its code on the answer, and a failing
+model is logged — each the kit's default, and each an option an app that never did it turns off
+(``fill_empty_answers=False``, ``coded_refusals=False``, ``log_model_failures=False``).
 """
 
 from __future__ import annotations
@@ -74,6 +74,7 @@ from eifi1_server_kit.assistant.schemas import (
     AssistantLink,
     AssistantMessageOut,
     AssistantStatus,
+    AssistantStatusBase,
     AssistantThreadDetail,
     AssistantThreadRow,
     AssistantWire,
@@ -150,7 +151,9 @@ class AssistantService:
     (keksdose), it is stored as the model gave it. ``coded_refusals`` (0.35; on by default): a
     refusal answers ``{"detail", "code"}`` (and the quota's ``limit``); off (keksdose), the same
     status and sentence as ``{"detail"}`` alone — :class:`AssistantError` keeps the code either
-    way, for the app's own code."""
+    way, for the app's own code. ``log_model_failures`` (0.35; on by default): a model that
+    fails is a WARNING naming its exception's class; off (keksdose, which records its metric
+    and nothing else), the turn answers from the corpus without a line."""
 
     def __init__(
         self,
@@ -166,6 +169,7 @@ class AssistantService:
         now: Clock = utc_now,
         fill_empty_answers: bool = True,
         coded_refusals: bool = True,
+        log_model_failures: bool = True,
     ) -> None:
         self.store = store
         self.ledger = ledger
@@ -178,6 +182,7 @@ class AssistantService:
         self.now = now
         self.fill_empty_answers = fill_empty_answers
         self.coded_refusals = coded_refusals
+        self.log_model_failures = log_model_failures
 
     # -- the gates ---------------------------------------------------------------------------
 
@@ -188,6 +193,12 @@ class AssistantService:
         """404 ``assistant_disabled`` while the install switch is off."""
         if not self.enabled:
             raise self._refusal(ASSISTANT_DISABLED)
+
+    def offered(self, user: AssistantUser) -> bool:
+        """Whether ``user`` is offered the assistant (0.35): the switch is on, and a demo session
+        is allowed. What :meth:`status` answers as ``enabled`` — an app's ``status_extra`` asks
+        this rather than repeating the rule (keksdose's data counter answers only then)."""
+        return self.enabled and not (user.is_demo and not self.limits.allow_demo)
 
     def limit_for(self, user: AssistantUser) -> int:
         """The per-day ceiling that applies to ``user``: a demo session's own, or the account's."""
@@ -220,15 +231,16 @@ class AssistantService:
         population = max(0, total - await self.demo_used_today())
         return population if per_user < 0 else min(per_user, population)
 
-    async def status(self, user: AssistantUser, **extra: Any) -> AssistantStatus:
-        """``GET /assistant/status``: off (``enabled: false``, 0 left) while the switch is off or
-        for a refused demo session — the entry point hides rather than offering a door that
-        404s or 403s. ``extra`` are the app's own fields (keksdose's ``data_*``)."""
+    async def status(self, user: AssistantUser, **extra: Any) -> AssistantStatusBase:
+        """``GET /assistant/status``: off (``enabled: false``, 0 left) unless :meth:`offered` —
+        the entry point hides rather than offering a door that 404s or 403s. ``extra`` are the
+        app's own fields (keksdose's ``data_*``); ``ai`` is filled when ``wire.status`` is an
+        :class:`AssistantStatus`, and left out of an :class:`AssistantStatusBase` that is not."""
         limit = self.limit_for(user)
-        ai = self.model.generative
-        if not self.enabled or (user.is_demo and not self.limits.allow_demo):
-            return self.wire.status(enabled=False, remaining=0, limit=limit, ai=ai, **extra)
-        return self.wire.status(enabled=True, remaining=await self.remaining(user), limit=limit, ai=ai, **extra)
+        ai = {"ai": self.model.generative} if issubclass(self.wire.status, AssistantStatus) else {}
+        if not self.offered(user):
+            return self.wire.status(enabled=False, remaining=0, limit=limit, **ai, **extra)
+        return self.wire.status(enabled=True, remaining=await self.remaining(user), limit=limit, **ai, **extra)
 
     # -- the conversations -------------------------------------------------------------------
 
@@ -364,10 +376,10 @@ class AssistantService:
             self._log(exc)
             return self._unreachable(question, locale)
 
-    @staticmethod
-    def _log(exc: Exception) -> None:
+    def _log(self, exc: Exception) -> None:
         # The class only: a provider's message can quote the request, i.e. the question.
-        logger.warning("the assistant's model failed (%s); answered from the corpus", type(exc).__name__)
+        if self.log_model_failures:
+            logger.warning("the assistant's model failed (%s); answered from the corpus", type(exc).__name__)
 
     def _unreachable(self, question: str, locale: str) -> AssistantAnswer:
         """The search's best topic, offered as the closest match, or an apology."""
@@ -386,12 +398,12 @@ class AssistantService:
     # -- the wire ----------------------------------------------------------------------------
 
     def link_for(self, topic_id: str | None, locale: str, roles: frozenset[str] = frozenset()) -> AssistantLink | None:
-        """A stored topic id as a link, or ``None``: for an id the corpus no longer has (the
-        button simply stops showing) and for a topic whose roles the reader holds none of."""
+        """A stored topic id as a link (``wire.link``), or ``None``: for an id the corpus no longer
+        has (the button simply stops showing) and for a topic whose roles the reader holds none of."""
         topic = self.corpus.topic(topic_id, locale) if topic_id else None
         if topic is None or (topic.roles and not set(topic.roles) & roles):
             return None
-        return AssistantLink(topic_id=topic.id, title=topic.title, route=topic.link, tour_id=topic.tour_id)
+        return self.wire.link(topic_id=topic.id, title=topic.title, route=topic.link, tour_id=topic.tour_id)
 
     def message_out(
         self, row: AssistantMessageRecord, locale: str, roles: frozenset[str] = frozenset()

@@ -122,6 +122,18 @@ entry in the Conventional Commit; this file is assembled from them at release.
   a longer one a 422); and `AssistantWire.ask_body` is the body `POST /ask` reads, an app's subclass
   of `AssistantAsk` (keksdose's holds `locale` to 8 characters).
 
+* **assistant (keksdose): its OpenAPI document and its answers stay its own.** keksdose's port
+  onto 0.35.0.dev1's service, routes and wire worked, but its document — its client types are
+  generated from it — and a few answers moved. Each is an option now, the kit's default unchanged
+  (a test pins the default document as 0.35.0.dev1 built it): `AssistantStatusBase`, the status
+  without `ai`, which keksdose's `data_*` status subclasses (the service fills `ai` only into an
+  `AssistantStatus`); `AssistantWire.link`, the class `link_for` builds, so keksdose's own
+  `AssistantLink`, named by its message model, carries its description into the document;
+  `AssistantService.offered(user)`, the status's `enabled` (the switch, a refused demo session),
+  which keksdose's `status_extra` asks instead of repeating the rule; and
+  `AssistantService(log_model_failures=False)`, a failed model answered from the corpus without
+  the kit's WARNING (keksdose records its metric alone).
+
 ### Changed
 
 * **version: the wire shapes write keksdose's schemas into the OpenAPI document.**

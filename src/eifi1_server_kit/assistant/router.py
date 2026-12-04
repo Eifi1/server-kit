@@ -34,7 +34,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any, cast
 
-from eifi1_server_kit.assistant.schemas import AssistantAsk, AssistantStatus, AssistantWire
+from eifi1_server_kit.assistant.schemas import AssistantAsk, AssistantStatusBase, AssistantWire
 from eifi1_server_kit.assistant.service import AssistantService, AssistantUser
 from eifi1_server_kit.assistant.tools import NO_TOOLS, Toolkit
 
@@ -112,7 +112,7 @@ def assistant_router(
         service: Service,
         user: User,
         extra: Annotated[Mapping[str, Any], Depends(deps.status_extra)],
-    ) -> AssistantStatus:
+    ) -> AssistantStatusBase:
         """Whether to offer the feature, and how many questions are left today."""
         return await service.status(user, **extra)
 

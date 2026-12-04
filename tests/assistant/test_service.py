@@ -15,9 +15,12 @@ from eifi1_server_kit.assistant import (
     AssistantAnswer,
     AssistantError,
     AssistantLimits,
+    AssistantLink,
+    AssistantMessageOut,
     AssistantModelError,
     AssistantService,
     AssistantStatus,
+    AssistantStatusBase,
     AssistantUser,
     AssistantWire,
     CorpusAssistant,
@@ -79,6 +82,36 @@ async def test_the_status_carries_the_apps_own_fields() -> None:
     )
     status = await service.status(ADA, data_opt_in=True)
     assert isinstance(status, KeksdoseStatus) and status.data_opt_in
+
+
+async def test_a_status_without_ai_is_answered_without_it() -> None:
+    """0.35: keksdose's status never had ``ai``; built on :class:`AssistantStatusBase`, it is
+    answered without one, on and off alike."""
+
+    class KeksdoseStatus(AssistantStatusBase):
+        data_opt_in: bool = False
+
+    store = InMemoryAssistantStore()
+    for enabled in (True, False):
+        service = AssistantService(
+            store,
+            store,
+            ScriptedAssistant(),
+            corpus(),
+            enabled=enabled,
+            wire=AssistantWire(status=KeksdoseStatus),
+            now=lambda: NOW,
+        )
+        status = await service.status(ADA, data_opt_in=True)
+        assert status.model_dump() == {"enabled": enabled, "remaining": 40 * enabled, "limit": 40, "data_opt_in": True}
+
+
+def test_offered_is_what_the_status_answers_as_enabled() -> None:
+    """0.35: the rule an app's ``status_extra`` asks instead of repeating it."""
+    assert make()[0].offered(ADA) and make()[0].offered(DEMO)
+    assert not make(enabled=False)[0].offered(ADA)
+    refused, _, _ = make(allow_demo=False)
+    assert refused.offered(ADA) and not refused.offered(DEMO)
 
 
 async def test_remaining_counts_today_under_every_ceiling() -> None:
@@ -244,6 +277,18 @@ async def test_a_failing_model_answers_from_the_corpus_with_the_tokens_it_was_bi
     assert "AssistantModelError" in caplog.text and secret not in caplog.text
 
 
+async def test_an_app_that_only_counted_model_failures_logs_none(caplog: pytest.LogCaptureFixture) -> None:
+    """0.35, ``log_model_failures=False``: keksdose recorded a failed call's metric and wrote no
+    line; the turn still answers from the corpus."""
+    store = InMemoryAssistantStore()
+    model = ScriptedAssistant(script=[RuntimeError("boom")])
+    service = AssistantService(store, store, model, corpus(), now=lambda: NOW, log_model_failures=False)
+    with caplog.at_level(logging.DEBUG, logger="eifi1_server_kit.assistant"):
+        result = await service.ask(ADA, question="how do I turn on 2fa", locale="en")
+    assert result.answer.topic_id == "setting.twofactor" and not result.answer.answered
+    assert caplog.records == []
+
+
 async def test_any_failure_degrades_and_no_hit_is_an_apology() -> None:
     service, _, _ = make(ScriptedAssistant(script=[RuntimeError("boom")]))
     result = await service.ask(ADA, question="zebra", locale="it")
@@ -328,6 +373,26 @@ async def test_the_wire_answers_with_the_apps_models() -> None:
     )
     out = service.message_out(failed, "en")
     assert (out.role, out.used_data, out.tools_used) == ("ASSISTANT", False, [])
+
+
+async def test_the_links_are_the_apps_own_class() -> None:
+    """0.35, ``wire.link``: keksdose's link carries its own description into the document, so
+    the service builds that class — a message model naming it would refuse the kit's."""
+
+    class KeksdoseLink(AssistantLink):
+        """Where an answer points."""
+
+    class KeksdoseMessage(AssistantMessageOut):
+        link: KeksdoseLink | None = None
+
+    answer = AssistantAnswer(text="See Spending.", topic_id="report.spending", model="m")
+    store = InMemoryAssistantStore()
+    wire = AssistantWire(link=KeksdoseLink, message=KeksdoseMessage)
+    service = AssistantService(store, store, ScriptedAssistant(script=[answer]), corpus(), wire=wire, now=lambda: NOW)
+    assert isinstance(service.link_for("report.spending", "en"), KeksdoseLink)
+    result = await service.ask(ADA, question="spending", locale="en")
+    out = service.message_out(result.answer, "en")
+    assert isinstance(out, KeksdoseMessage) and isinstance(out.link, KeksdoseLink)
 
 
 async def test_uuid_ids_are_the_default() -> None:
