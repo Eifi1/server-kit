@@ -62,10 +62,16 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `localhost` and `.localhost`, loopback, `0.0.0.0`/`::`) and `blank_url` (`BlankUrl`:
   `"deployed"` as before, or `"local"`) make each difference a choice;
   `is_deployed(url, local_origins="this_machine", blank_url="local")` answers keksdose's table
-  unchanged. Two answers move for keksdose, both towards "deployed": Cloud Run's variables count
-  besides the URL (`environ={}` keeps the URL alone), and a value set but unreadable
-  (`keksdose.app` without its scheme), which its reading called a laptop, is a deployment either
-  way. An unknown value is a `ValueError`. The defaults are unchanged.
+  (`test_jwt_secret_gate.py`) unchanged. Beyond it, two kinds of answer move towards "deployed":
+  Cloud Run's variables count besides the URL (`environ={}` keeps the URL alone), and a value set
+  but unreadable (`keksdose.app` without its scheme), which its reading called a laptop, is a
+  deployment either way. Three move towards a laptop, which keksdose's exact set (`localhost`,
+  `127.0.0.1`, `0.0.0.0`, `::1`) called a deployment: a name under `.localhost`
+  (`http://app.localhost:5174`; `localhost.` with its root dot too), any other loopback address
+  (`http://127.0.0.2:8000`, the rest of 127.0.0.0/8) and `::` (`http://[::]:8000`) — each reached
+  from this machine alone, like the four keksdose counted (RFC 6761 for `.localhost`), so a
+  placeholder secret there is no more exposed than on `localhost`. An unknown value is a
+  `ValueError`. The defaults are unchanged.
 
 * **request_log (keksdose): the options keksdose's own line needs, so it can drop its copy.**
   keksdose kept `infrastructure/request_logger.py` and took only `redact_query` and `redact_body`:

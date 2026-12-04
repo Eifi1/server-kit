@@ -1386,7 +1386,7 @@ and their columns stay in the app.
 | The PATCH rule | `apply_patch(obj, update, *, not_nullable, defaults=None, skip=())` → the fields written (`obj=None` when every field is skipped); `PatchNullError` (422, `code: "not_nullable"`, `fields`), `PATCH_NULL_CODE` |
 | The language | `canonical_locale(tag, offered)`, `parse_accept_language(header, offered)`, `profile_update_model(offered, name="ProfileUpdate")` |
 | The app's secrets at start (0.21) | `secret_problems(value, *, name="The secret", min_length=32, placeholders=())` → sentences for the startup log, `[]` for none: not set (`None`, empty, whitespace), a placeholder (`PLACEHOLDER_SECRET`, keksdose's `change[-_]?me` searched anywhere without case, or one of the app's own `placeholders`), too short (`MIN_SECRET_LENGTH` 32, surrounding whitespace not counted); `name` begins each, the value is never in one. A `SecretStr` is read as its text (0.33). `distinct_secrets_problems({name: value, …})` (0.33): each pair that is the same secret (kastlan's "the seal key is the JWT secret") |
-| The startup gate (0.33) | `check_startup(problems, *, deployed, log=None)`: a deployment with any problem raises `StartupRefusedError` (a `RuntimeError`, `.problems`, "Refusing to start a deployment: …; ….") naming them all; a laptop logs each as "… Development only." and boots. `is_deployed(app_base_url, *, environ=None, local_origins="private_network", blank_url="deployed")`: run by Cloud Run (`CLOUD_RUN_VARIABLES`: `K_SERVICE`, `CLOUD_RUN_JOB`) or served from an origin that is not a laptop's — both fail towards "deployed"; an app's explicit signal (Kurvenschmiede's `DEPLOYMENT`) is ORed in. Which origins are a laptop is `local_origins` (`LocalOrigins`, 0.35): `"private_network"`, `origin_is_local` (a LAN address, a `.local`/`.test` name, a dotless machine name), or `"this_machine"`, keksdose's `app_base_url_is_remote` (`localhost` and `.localhost`, loopback, `0.0.0.0`/`::`: a server at home is a deployment). `blank_url` (`BlankUrl`) says what an empty URL is: `"deployed"`, or keksdose's `"local"` — a value set and unreadable (no scheme) is a deployment either way. Which checks run stays the app's |
+| The startup gate (0.33) | `check_startup(problems, *, deployed, log=None)`: a deployment with any problem raises `StartupRefusedError` (a `RuntimeError`, `.problems`, "Refusing to start a deployment: …; ….") naming them all; a laptop logs each as "… Development only." and boots. `is_deployed(app_base_url, *, environ=None, local_origins="private_network", blank_url="deployed")`: run by Cloud Run (`CLOUD_RUN_VARIABLES`: `K_SERVICE`, `CLOUD_RUN_JOB`) or served from an origin that is not a laptop's — both fail towards "deployed"; an app's explicit signal (Kurvenschmiede's `DEPLOYMENT`) is ORed in. Which origins are a laptop is `local_origins` (`LocalOrigins`, 0.35): `"private_network"`, `origin_is_local` (a LAN address, a `.local`/`.test` name, a dotless machine name), or `"this_machine"`, keksdose's `app_base_url_is_remote` widened to all that this machine alone reaches (`localhost` and `.localhost`, loopback, `0.0.0.0`/`::`: a server at home is a deployment). `blank_url` (`BlankUrl`) says what an empty URL is: `"deployed"`, or keksdose's `"local"` — a value set and unreadable (no scheme) is a deployment either way. Which checks run stays the app's |
 
 **One rule for every settings body** (§6.1), whatever its verb — keksdose's push writes
 stay PUT. An omitted field keeps its value; an explicit `null` clears a nullable field;
@@ -4106,15 +4106,20 @@ last two since 0.33), `rp_id_fits` `auth.passkeys`' (0.30). keksdose's gate coun
 machine as a laptop and an empty URL as one (its `app_base_url_is_remote`): since 0.35 that is
 `is_deployed(settings.app_base_url, local_origins="this_machine", blank_url="local")`, which
 `check_startup` and its engine's `hide_parameters` both read; `settings.app_base_url_is_remote`
-can return it, and its table in `test_jwt_secret_gate.py` passes unchanged. Two answers move, both
-towards "deployed": Cloud Run's variables count besides the URL (a Cloud Run job set up without
-`KEKSDOSE_APP_BASE_URL` read as a laptop, so its engine printed a failed statement's values;
-`environ={}` keeps the URL alone), and a URL set without its scheme (`keksdose.app`), which
-keksdose's reading called a laptop, is a deployment. `RelyingParty` itself only warns about an
-origin that does not fit (0.30), and builds all the same: the browser refuses the ceremony
-anyway. So on a laptop whose page does not fit (the dev server opened over the LAN) an app
-does better to ask `rp_id_fits` first and pass neither `passkeys` nor `relying_party`: the
-passkey routes stay unmounted rather than fail in the browser, and the password works.
+can return it, and its table in `test_jwt_secret_gate.py` passes unchanged. Beyond the table, two
+kinds of answer move towards "deployed": Cloud Run's variables count besides the URL (a Cloud Run
+job set up without `KEKSDOSE_APP_BASE_URL` read as a laptop, so its engine printed a failed
+statement's values; `environ={}` keeps the URL alone), and a URL set without its scheme
+(`keksdose.app`), which keksdose's reading called a laptop, is a deployment. Three move towards a
+laptop, which keksdose's exact `localhost`, `127.0.0.1`, `0.0.0.0` and `::1` called a deployment: a
+name under `.localhost` (`http://app.localhost:5174`), any other loopback address
+(`http://127.0.0.2:8000`) and `::` (`http://[::]:8000`) — reached from this machine alone like
+those four (RFC 6761 for `.localhost`), so a placeholder secret there is no more exposed than
+before. `RelyingParty` itself only warns about an origin that does not fit (0.30), and builds
+all the same: the browser refuses the ceremony anyway. So on a laptop whose page does not fit
+(the dev server opened over the LAN) an app does better to ask `rp_id_fits` first and pass
+neither `passkeys` nor `relying_party`: the passkey routes stay unmounted rather than fail in the
+browser, and the password works.
 
 **7. The daily jobs: pruning and the due erasures.** Nothing in a request deletes an ended
 session, an expired link, an invitation never taken up or a spent challenge. Left alone, an

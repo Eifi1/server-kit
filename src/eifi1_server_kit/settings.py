@@ -467,7 +467,11 @@ def is_deployed(
         machine reaches: ``localhost`` and a name under ``.localhost``, a loopback address
         (``127.0.0.1``, ``::1``), ``0.0.0.0`` and ``::``. A private address, a ``.local`` name
         and a dotless machine name are a deployment: a self-install on a server at home is one
-        nobody watches, so its placeholder secret is refused, not warned about.
+        nobody watches, so its placeholder secret is refused, not warned about. Wider than
+        keksdose's exact four (``localhost``, ``127.0.0.1``, ``0.0.0.0``, ``::1``): a
+        ``.localhost`` name (RFC 6761), any other loopback address and ``::`` are a laptop here,
+        reached from this machine alone like those four, so a placeholder secret there is no
+        more exposed than on ``localhost``.
 
     * **an empty URL** — ``blank_url`` (0.35): ``"deployed"`` (the default; the doubt is a
       deployment) or ``"local"`` (keksdose's: an ``app_base_url`` set to nothing is a laptop).
@@ -479,7 +483,7 @@ def is_deployed(
     (Kurvenschmiede's ``KURVENSCHMIEDE_DEPLOYMENT``, kastlan's ``environment``) ORs it in: a
     deployment by either is one. Never the environment's name alone: those default to
     "development", and a deployment that forgot it would boot with a forgeable key. keksdose's
-    reading, with Cloud Run's variables besides::
+    reading, with Cloud Run's variables besides and this machine's wider set above::
 
         deployed = is_deployed(settings.app_base_url, local_origins="this_machine", blank_url="local")
     """
