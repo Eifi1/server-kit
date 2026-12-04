@@ -1,0 +1,476 @@
+{
+  "paths": {
+    "/api/v1/assistant/status": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Assistant Status",
+        "description": "Whether to offer the feature, and how many questions are left today.",
+        "operationId": "assistant_status_api_v1_assistant_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assistant/threads": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "List Assistant Threads",
+        "description": "The caller's conversations, the latest first.",
+        "operationId": "list_assistant_threads_api_v1_assistant_threads_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantThreadsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assistant/threads/{thread_id}": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Read Assistant Thread",
+        "description": "One conversation with its messages; links in ``locale``.",
+        "operationId": "read_assistant_thread_api_v1_assistant_threads__thread_id__get",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Thread Id"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10,
+              "default": "en",
+              "title": "Locale"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantThreadDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Delete Assistant Thread",
+        "description": "Drop a conversation and its messages; the ledger keeps what it cost.",
+        "operationId": "delete_assistant_thread_api_v1_assistant_threads__thread_id__delete",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Thread Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assistant/ask": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Ask Assistant",
+        "description": "Ask in a new conversation, or continue ``thread_id``.",
+        "operationId": "ask_assistant_api_v1_assistant_ask_post",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantAsk"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantAskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "AssistantAsk": {
+      "properties": {
+        "question": {
+          "type": "string",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Question"
+        },
+        "locale": {
+          "type": "string",
+          "maxLength": 10,
+          "title": "Locale",
+          "default": "en"
+        }
+      },
+      "type": "object",
+      "required": [
+        "question"
+      ],
+      "title": "AssistantAsk",
+      "description": "``POST /assistant/ask``'s body."
+    },
+    "AssistantAskResponse": {
+      "properties": {
+        "thread": {
+          "$ref": "#/components/schemas/AssistantThreadRow"
+        },
+        "question": {
+          "$ref": "#/components/schemas/AssistantMessageOut"
+        },
+        "answer": {
+          "$ref": "#/components/schemas/AssistantMessageOut"
+        }
+      },
+      "type": "object",
+      "required": [
+        "thread",
+        "question",
+        "answer"
+      ],
+      "title": "AssistantAskResponse"
+    },
+    "AssistantLink": {
+      "properties": {
+        "topic_id": {
+          "type": "string",
+          "title": "Topic Id"
+        },
+        "title": {
+          "type": "string",
+          "title": "Title"
+        },
+        "route": {
+          "type": "string",
+          "title": "Route"
+        },
+        "tour_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Tour Id"
+        }
+      },
+      "type": "object",
+      "required": [
+        "topic_id",
+        "title",
+        "route"
+      ],
+      "title": "AssistantLink",
+      "description": "Where an answer points, resolved from the stored topic id when it is read: a screen\nrenamed since simply stops offering a button."
+    },
+    "AssistantMessageOut": {
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Id"
+        },
+        "role": {
+          "type": "string",
+          "title": "Role"
+        },
+        "body": {
+          "type": "string",
+          "title": "Body"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "title": "Created At"
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/AssistantLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data_question": {
+          "type": "boolean",
+          "title": "Data Question",
+          "default": false
+        },
+        "used_data": {
+          "type": "boolean",
+          "title": "Used Data",
+          "default": false
+        },
+        "tools_used": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "title": "Tools Used"
+        },
+        "answered": {
+          "type": "boolean",
+          "title": "Answered",
+          "default": true
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "role",
+        "body",
+        "created_at"
+      ],
+      "title": "AssistantMessageOut"
+    },
+    "AssistantStatus": {
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled"
+        },
+        "remaining": {
+          "type": "integer",
+          "title": "Remaining"
+        },
+        "limit": {
+          "type": "integer",
+          "title": "Limit"
+        },
+        "ai": {
+          "type": "boolean",
+          "title": "Ai",
+          "default": false
+        }
+      },
+      "type": "object",
+      "required": [
+        "enabled",
+        "remaining",
+        "limit"
+      ],
+      "title": "AssistantStatus",
+      "description": "What the client needs before it offers the feature at all — the one route that\nanswers while the assistant is off, ``enabled: false``, so the entry point hides."
+    },
+    "AssistantThreadDetail": {
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Id"
+        },
+        "subject": {
+          "type": "string",
+          "title": "Subject"
+        },
+        "last_message_at": {
+          "type": "string",
+          "format": "date-time",
+          "title": "Last Message At"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "title": "Created At"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/components/schemas/AssistantMessageOut"
+          },
+          "type": "array",
+          "title": "Messages"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "subject",
+        "last_message_at",
+        "created_at",
+        "messages"
+      ],
+      "title": "AssistantThreadDetail"
+    },
+    "AssistantThreadRow": {
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Id"
+        },
+        "subject": {
+          "type": "string",
+          "title": "Subject"
+        },
+        "last_message_at": {
+          "type": "string",
+          "format": "date-time",
+          "title": "Last Message At"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "title": "Created At"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "subject",
+        "last_message_at",
+        "created_at"
+      ],
+      "title": "AssistantThreadRow"
+    },
+    "AssistantThreadsResponse": {
+      "properties": {
+        "threads": {
+          "items": {
+            "$ref": "#/components/schemas/AssistantThreadRow"
+          },
+          "type": "array",
+          "title": "Threads"
+        }
+      },
+      "type": "object",
+      "required": [
+        "threads"
+      ],
+      "title": "AssistantThreadsResponse"
+    }
+  }
+}
