@@ -4358,10 +4358,20 @@ With `writes="secret_box"` and no `SecretBoxFormat` on the ring, sealing raises
 
 ```sh
 uv sync
-bash scripts/check.sh      # the audit (high and critical block), ruff, ruff format --check, mypy --strict, pytest + coverage, uv build, the API export
+bash scripts/check.sh      # the audit (high and critical block), ruff, ruff format --check, mypy --strict, ty (prints, never blocks), pytest + coverage, uv build, the API export
 ```
 
 CI (`.github/workflows/ci.yml`) runs the same script on Python 3.14.
+
+**ty, on trial beside mypy** (0.35): `check.sh` runs Astral's [ty](https://docs.astral.sh/ty/)
+(pinned in the dev group, configured in `[tool.ty]`: the same files, Python and environment as
+mypy) right after mypy, prints what it finds and never fails on it; mypy `--strict` stays the
+gate until Marcel decides whether ty joins it or replaces it. `uv run ty check src` is clean:
+where ty and mypy both object to the same deliberate line (a FastAPI route's annotation built
+at runtime from the app's model), the line carries both marks, `# type: ignore[valid-type]  #
+ty: ignore[invalid-type-form]` — ty honours only its own codes. The findings it lists are the
+tests', mostly what mypy's pydantic plugin lets through (`init_typed = false`: a model takes its
+lax inputs, `"CHF"` for an enum) and the deliberate misuse marked for mypy alone.
 
 **The audit blocks on high and critical, as the ui-kit's npm audit does**: `check.sh` starts
 with the kit's own [dependency audit](#the-dependency-audit), the command every backend's

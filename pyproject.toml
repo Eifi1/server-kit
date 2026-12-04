@@ -150,6 +150,11 @@ dev = [
     # The `sync` extra, so the stamping hook and the tombstone filter are tested on SQLite
     # in memory.
     "sqlalchemy[asyncio]>=2.0.0",
+    # Astral's type checker, on trial beside mypy (0.35): `scripts/check.sh` runs it and prints
+    # its findings without failing; mypy --strict stays the gate until Marcel decides. Pinned
+    # exactly, unlike the floors above: each ty release adds and sharpens rules, so a newer one
+    # moves only when this line does, and the trial compares like with like.
+    "ty==1.1.0",
     # The `passkeys` extra, so the passkey ceremonies are tested against py_webauthn's own
     # verification, with a software authenticator in the tests (no browser).
     "webauthn>=2.0.0",
@@ -217,3 +222,24 @@ ignore_missing_imports = true
 init_forbid_extra = true
 init_typed = false
 warn_required_dynamic_aliases = true
+
+# ty (0.35), on trial beside mypy: the same files, the same Python and the same environment,
+# so the two answers compare. `scripts/check.sh` prints its findings and does not fail on them;
+# mypy --strict above stays the gate. ty has no pydantic plugin: a model's `__init__` is typed by
+# its fields (mypy's plugin takes anything, `init_typed = false`), which most of its findings in
+# tests are.
+[tool.ty.environment]
+python-version = "3.14"
+# The project's own environment, the one `uv sync` fills — not whatever interpreter is first on
+# PATH.
+python = ".venv"
+# The apps run on Linux (Cloud Run), and so do CI and the laptops' WSL: one answer everywhere.
+python-platform = "linux"
+
+[tool.ty.src]
+include = ["src", "tests", "scripts"]
+
+[tool.ty.analysis]
+# mypy's `ignore_missing_imports` for google-cloud-storage above, in ty's words: the package
+# ships no types (no py.typed), so its client and bucket are Any and the store's stubs pass.
+replace-imports-with-any = ["google.cloud.storage.**"]

@@ -111,6 +111,19 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `"default": "ok"`; kastlan and Staunlabor answer `/health` themselves, and no app mounts
   `version_router` yet.
 
+### CI
+
+* **ty: Astral's type checker on trial beside mypy (Marcel, 2026-12-04).** `ty==1.1.0` in the
+  dev group and `[tool.ty]` (the files, Python and environment mypy checks; google-cloud-storage
+  read as Any, as mypy's `ignore_missing_imports` does). `scripts/check.sh` runs `ty check`
+  after mypy and prints what it finds without failing; mypy `--strict` stays the gate until the
+  decision. `src` is clean: the context managers are annotated `Generator`/`AsyncGenerator`
+  (typeshed deprecates `Iterator` there), the feedback store's ordering helpers keep their
+  query's columns (SQLAlchemy 2.1's `Select[Any]` is one column), two value-or-function reads
+  test the value's type instead of `callable()`, and the lines both checkers object to on
+  purpose — FastAPI annotations built from the app's models, the type-variable defaults — carry
+  ty's own `# ty: ignore[…]` beside mypy's. No behaviour changes.
+
 ## [0.34.2] (2026-12-04)
 
 ### Fixed
