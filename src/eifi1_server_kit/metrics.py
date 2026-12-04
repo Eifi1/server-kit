@@ -23,8 +23,9 @@ metrics are off and NEVER raises: a broken metric must not take down a login or 
   prefix is there), ``unmatched`` when nothing matched; an invented method is ``OTHER``;
 * :func:`track_job` — ``<namespace>.job.runs``, ``.job.duration`` and the gauge that matters,
   ``.job.last_success.timestamp``: alert on its AGE, because nothing else notices work that
-  stopped; :func:`register_scheduler` — ``.scheduler.up`` and ``.scheduler.next_run.timestamp``
-  for an in-process scheduler (APScheduler on a laptop or a VPS);
+  stopped; :func:`record_missed_job` — a run the scheduler dropped, ``outcome="missed"`` on the
+  same counter; :func:`register_scheduler` — ``.scheduler.up`` and
+  ``.scheduler.next_run.timestamp`` for an in-process scheduler (APScheduler on a laptop or a VPS);
 * :func:`instrument_engine` — ``<namespace>.db.query.duration`` (by operation) and
   ``.db.pool.connections`` (in use, idle, overflow) on the app's shared engine (the ``sql``
   extra besides).
@@ -60,7 +61,7 @@ import re
 import socket
 import time
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -85,7 +86,7 @@ except ImportError as exc:
     ) from exc
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from eifi1_server_kit.request_log import UNMATCHED, method_label, route_template
+from eifi1_server_kit.request_log import CLIENT_CLOSED_REQUEST, UNMATCHED, method_label, route_template
 
 if TYPE_CHECKING:
     from opentelemetry.metrics import Counter as OtelCounter
@@ -118,6 +119,7 @@ __all__ = [
     "metrics_enabled",
     "one_shot_metrics",
     "parse_otlp_headers",
+    "record_missed_job",
     "register_scheduler",
     "setup_metrics",
     "shutdown_metrics",
@@ -142,10 +144,6 @@ HTTP_BUCKETS = (0.01, 0.05, 0.1, 0.5, 1.0, 5.0)
 JOB_BUCKETS = (0.1, 0.5, 1.0, 5.0, 15.0, 60.0, 300.0, 900.0)
 #: ``<namespace>.db.query.duration``'s boundaries.
 DB_BUCKETS = (0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1.0, 5.0)
-
-#: The status of a request whose client went away before it was answered (nginx's): a person
-#: closing a tab is not a server error and must never page anyone.
-CLIENT_CLOSED_REQUEST = 499
 
 _NAMESPACE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _QUERY_STARTED = "eifi1_server_kit.metrics.query_started"
@@ -424,7 +422,7 @@ def shutdown_metrics() -> None:
 
 
 @contextlib.contextmanager
-def one_shot_metrics(settings: MetricsSettings, *, namespace: str, job: str) -> Iterator[bool]:
+def one_shot_metrics(settings: MetricsSettings, *, namespace: str, job: str) -> Generator[bool]:
     """Metrics for a process that runs one job and exits (a Cloud Run Job, keksdose's
     ``python -m keksdose.jobs <name>``); yields whether they are live::
 
@@ -683,7 +681,8 @@ class TrackedJob:
     (keksdose's ``job_runs``), written after the ``async with``."""
 
     name: str
-    #: ``ok``, ``error``, or ``None`` while it runs — and after a cancel, which is not counted.
+    #: ``ok``, ``error``, or ``None`` while it runs — and after a cancel, which is not counted
+    #: (``missed`` is :func:`record_missed_job`'s, for a run that never started).
     outcome: str | None = None
     #: Its wall-clock time, in seconds.
     seconds: float = 0.0
@@ -692,7 +691,7 @@ class TrackedJob:
 
 
 @contextlib.asynccontextmanager
-async def track_job(name: str) -> AsyncIterator[TrackedJob]:
+async def track_job(name: str) -> AsyncGenerator[TrackedJob]:
     """Measure one run of the job ``name``: ``<namespace>.job.runs`` by outcome,
     ``.job.duration``, and on success ``.job.last_success.timestamp``::
 
@@ -711,6 +710,26 @@ async def track_job(name: str) -> AsyncIterator[TrackedJob]:
         raise
     run.outcome, run.seconds = "ok", time.perf_counter() - started
     _record_job(run)
+
+
+def record_missed_job(name: str) -> None:
+    """A run of the job ``name`` the in-process scheduler dropped, counted on
+    ``<namespace>.job.runs`` as ``outcome="missed"`` beside the ``ok`` and ``error`` runs
+    (keksdose's ``scheduler._on_job_missed``, 0.35) — APScheduler's ``EVENT_JOB_MISSED``, a run
+    time that passed beyond its grace while the process was busy or asleep::
+
+        def on_job_missed(event: JobExecutionEvent) -> None:
+            logger.warning("scheduled job %s missed its run time", event.job_id)
+            record_missed_job(event.job_id)
+
+        scheduler.add_listener(on_job_missed, EVENT_JOB_MISSED)
+
+    Without it a misfire's one trace is APScheduler's warning in the log, and a dashboard cannot
+    tell "ran and did nothing" from "did not run". :func:`track_job` measures a run that happened;
+    this one never started, so its ``.job.duration`` is 0 s (the histogram's count stays the
+    counter's, as keksdose's dashboards read it) and the last success is left alone. Inert while
+    metrics are off, and never raises."""
+    _record_job(TrackedJob(name, outcome="missed"))
 
 
 @_never_raises
@@ -865,7 +884,7 @@ class CapturedMetrics:
 
 
 @contextlib.contextmanager
-def capture_metrics(namespace: str = "app", settings: MetricsSettings | None = None) -> Iterator[CapturedMetrics]:
+def capture_metrics(namespace: str = "app", settings: MetricsSettings | None = None) -> Generator[CapturedMetrics]:
     """Metrics live for a test, into memory — no exporter thread, no network — and off again
     after; whatever was live before is shut down first, or it would win::
 

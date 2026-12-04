@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
@@ -127,7 +127,7 @@ async def test_a_refused_grant_has_no_tools_and_says_why() -> None:
 
 async def test_each_run_is_isolated_when_the_app_says_how() -> None:
     @asynccontextmanager
-    async def savepoint(context: Context) -> AsyncIterator[None]:
+    async def savepoint(context: Context) -> AsyncGenerator[None]:
         context.isolated.append("begin")
         try:
             yield

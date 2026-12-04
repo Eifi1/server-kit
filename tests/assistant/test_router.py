@@ -13,11 +13,13 @@ from typing import Annotated, Any
 
 import httpx
 import pytest
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import APIRouter, FastAPI, Header, HTTPException
+from pydantic import Field
 
 from eifi1_server_kit.app_routes import mount
 from eifi1_server_kit.assistant import (
     AssistantAnswer,
+    AssistantAsk,
     AssistantLimits,
     AssistantMessageOut,
     AssistantService,
@@ -57,6 +59,7 @@ class World:
         self.wire = AssistantWire()
         self.toolkits: list[Toolkit[Any]] = []
         self.guarded = 0
+        self.options: dict[str, Any] = {}
 
     def service(self) -> AssistantService:
         return AssistantService(
@@ -68,6 +71,7 @@ class World:
             limits=self.limits,
             wire=self.wire,
             now=lambda: NOW,
+            **self.options,
         )
 
 
@@ -259,6 +263,67 @@ async def test_while_off_only_the_status_answers(client: Sign, world: World) -> 
     assert world.toolkits == []
 
 
+async def test_an_ask_while_off_signs_in_and_reads_its_body_first(client: Sign, world: World) -> None:
+    """0.35, keksdose's order: the sign-in, the body, then the switch — a switched-off install
+    tells an anonymous caller to sign in and a malformed body that it is one (each was a 404)."""
+    world.enabled = False
+    assert (await client("nobody").post(ASK, json={"question": "hi"})).status_code == 401
+    malformed = await client("ada").post(ASK, json={"question": ""})
+    assert malformed.status_code == 422 and [error["loc"] for error in malformed.json()["detail"]] == [
+        ["body", "question"]
+    ]
+    assert world.model.calls == [] and world.store.entries == []
+
+
+async def test_a_toolkit_may_be_a_function_of_the_validated_body(client: Sign, world: World) -> None:
+    """0.35: keksdose's tools write their headlines in the ask's ``locale``. Its toolkit
+    dependency answers a function of the body — the app's ``ask_body``, read once — called once
+    the switch and the ask guards have let the question through."""
+
+    class KeksdoseAsk(AssistantAsk):
+        locale: str = Field(default="en", max_length=8)
+
+    seen: list[AssistantAsk] = []
+
+    async def toolkit(x_data: Annotated[str | None, Header()] = None) -> Callable[[AssistantAsk], Toolkit[Any]]:
+        def for_ask(body: AssistantAsk) -> Toolkit[Any]:
+            seen.append(body)
+            return Toolkit.granted([], DataAccess(False, x_data or "opted_out"), body.locale)
+
+        return for_ask
+
+    world.wire = AssistantWire(ask_body=KeksdoseAsk)
+    app = app_for(world, toolkit=toolkit)
+    ada, bo = client("ada", app), client("bo", app)
+    assert (await ada.post(ASK, json={"question": "hi", "locale": "de-CH"})).status_code == 201
+    assert isinstance(seen[0], KeksdoseAsk) and world.model.calls[0].toolkit.context == "de-CH"
+    malformed = await ada.post(ASK, json={"question": "", "locale": "zh-Hant-TW"})
+    assert malformed.status_code == 422, "each error once: the body is read in one place"
+    assert sorted(error["loc"][-1] for error in malformed.json()["detail"]) == ["locale", "question"]
+    world.lapsed.add(2)
+    assert (await bo.post(ASK, json={"question": "hi"})).status_code == 402
+    world.enabled = False
+    assert (await ada.post(ASK, json={"question": "hi"})).status_code == 404
+    assert len(seen) == 1
+
+
+async def test_the_apps_own_routes_follow_the_status_behind_the_guards(client: Sign, world: World) -> None:
+    """0.35, ``after_status``: keksdose's ``PUT /data-consent`` on the kit's prefix and tags, its
+    guards in front, answering while the switch is off as the status does."""
+    consent = APIRouter()
+
+    @consent.put("/data-consent")
+    async def set_data_consent() -> dict[str, bool]:
+        return {"data_opt_in": True}
+
+    world.enabled = False
+    app = app_for(world, after_status=consent)
+    answered = await client("ada", app).put("/api/v1/assistant/data-consent")
+    assert answered.status_code == 200 and answered.json() == {"data_opt_in": True}
+    assert world.guarded == 1
+    assert list(app.openapi()["paths"])[:2] == ["/api/v1/assistant/status", "/api/v1/assistant/data-consent"]
+
+
 async def test_kastlans_integer_ids_and_role_gated_links(client: Sign) -> None:
     world = World(int_ids=True)
     world.model.script += [
@@ -305,6 +370,55 @@ async def test_an_app_narrows_the_ids_in_its_schema() -> None:
     transport = httpx.ASGITransport(app=app_for(world))
     async with httpx.AsyncClient(transport=transport, base_url="http://test", headers={"X-User": "ada"}) as ada:
         assert (await ada.post(ASK, json={"question": "hi"})).status_code == 201
+
+
+async def test_keksdose_s_refusals_are_its_sentences_alone(client: Sign, world: World) -> None:
+    """``coded_refusals=False``: the status and the sentence keksdose's ``HTTPException`` s
+    answered, with no code and no limit beside them."""
+    world.options = {"coded_refusals": False}
+    ada, bo = client("ada"), client("bo")
+    thread_id = (await ada.post(ASK, json={"question": "hi"})).json()["thread"]["id"]
+    theirs = await bo.get(f"/api/v1/assistant/threads/{thread_id}")
+    assert (theirs.status_code, theirs.json()) == (404, {"detail": "Conversation not found"})
+    blank = await ada.post(ASK, json={"question": "   "})
+    assert (blank.status_code, blank.json()) == (400, {"detail": "Empty question"})
+    await ada.post(ASK, json={"question": "two"})
+    await ada.post(ASK, json={"question": "three"})
+    spent = await ada.post(ASK, json={"question": "four"})
+    assert (spent.status_code, spent.json()) == (429, {"detail": "Daily limit of 3 questions reached"})
+    world.enabled = False
+    off = await ada.get("/api/v1/assistant/threads")
+    assert (off.status_code, off.json()) == (404, {"detail": "The help assistant is not available"})
+
+
+async def test_the_locale_caps_are_the_app_s(client: Sign, world: World) -> None:
+    """The thread's ``?locale=`` is held to 10 characters unless the app takes any (keksdose's,
+    whose links then fall back to the corpus's default language); the ask body's cap is its
+    ``wire.ask_body``'s (keksdose's 8)."""
+
+    class KeksdoseAsk(AssistantAsk):
+        locale: str = Field(default="en", max_length=8)
+
+    ada = client("ada")
+    world.model.script.append(AssistantAnswer(text="Open Security.", topic_id="setting.twofactor", model="m"))
+    thread_id = (await ada.post(ASK, json={"question": "hi", "locale": "zh-Hant-TW"})).json()["thread"]["id"]
+    detail = f"/api/v1/assistant/threads/{thread_id}"
+    assert (await ada.get(detail, params={"locale": "zh-Hant-TW"})).status_code == 200
+    assert (await ada.get(detail, params={"locale": "x" * 11})).status_code == 422
+
+    world.wire = AssistantWire(ask_body=KeksdoseAsk)
+    app = app_for(world, locale_max_length=None)
+    ada = client("ada", app)
+    unbounded = await ada.get(detail, params={"locale": "x" * 40})
+    assert unbounded.status_code == 200
+    assert unbounded.json()["messages"][1]["link"]["title"] == "Two-factor authentication"
+    assert (await ada.post(ASK, json={"question": "hi", "locale": "zh-Hant-TW"})).status_code == 422
+    assert (await ada.post(ASK, json={"question": "hi", "locale": "de-CH"})).status_code == 201
+    schema = app.openapi()
+    assert schema["components"]["schemas"]["KeksdoseAsk"]["properties"]["locale"]["maxLength"] == 8
+    parameters = schema["paths"]["/api/v1/assistant/threads/{thread_id}"]["get"]["parameters"]
+    [locale] = [parameter for parameter in parameters if parameter["name"] == "locale"]
+    assert "maxLength" not in locale["schema"]
 
 
 def test_the_module_names_its_extra_without_fastapi(monkeypatch: pytest.MonkeyPatch) -> None:

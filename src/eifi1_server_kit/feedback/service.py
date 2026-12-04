@@ -633,7 +633,7 @@ class FeedbackService[RowT: FeedbackRow]:
         actor: FeedbackActor,
         entries: Sequence[PublicListEntry[Any]],
         *,
-        model: type[ItemT] = FeedbackPublicListItem,  # type: ignore[assignment]
+        model: type[ItemT] = FeedbackPublicListItem,  # type: ignore[assignment]  # ty: ignore[invalid-parameter-default]
     ) -> list[ItemT]:
         """A page of the public list (§9.3, §9.10): titles only, the author's first name,
         the counts the repository's SQL gave; one call to ``people`` for the page."""
@@ -661,7 +661,7 @@ class FeedbackService[RowT: FeedbackRow]:
         actor: FeedbackActor,
         row: PublicFeedbackRow,
         *,
-        model: type[DetailT] = FeedbackPublicResponse,  # type: ignore[assignment]
+        model: type[DetailT] = FeedbackPublicResponse,  # type: ignore[assignment]  # ty: ignore[invalid-parameter-default]
     ) -> DetailT:
         """The public detail (§9.3, §9.10): the public body (:func:`public_body`), the
         replies as others see them, the counts — visible comments only — and the first
@@ -838,7 +838,7 @@ class FeedbackService[RowT: FeedbackRow]:
         actor: FeedbackActor,
         feedback_id: int,
         *,
-        model: type[CommentT] = FeedbackCommentResponse,  # type: ignore[assignment]
+        model: type[CommentT] = FeedbackCommentResponse,  # type: ignore[assignment]  # ty: ignore[invalid-parameter-default]
     ) -> list[CommentT]:
         """A report's comments, oldest first, for whoever sees it (§9.8, §9.9; else 404).
         A hidden one: its writer and an admin read it (``hidden`` true); anyone else gets
@@ -856,7 +856,7 @@ class FeedbackService[RowT: FeedbackRow]:
         payload: FeedbackCommentCreate,
         *,
         limiter: SlidingWindowRateLimiter | None = None,
-        model: type[CommentT] = FeedbackCommentResponse,  # type: ignore[assignment]
+        model: type[CommentT] = FeedbackCommentResponse,  # type: ignore[assignment]  # ty: ignore[invalid-parameter-default]
     ) -> CommentT:
         """A comment (§9.8): refused for a demo; the window charged before the work
         (429); 404 unless the actor sees the report for its comments; on any status, never
@@ -883,7 +883,7 @@ class FeedbackService[RowT: FeedbackRow]:
         comment_id: int,
         payload: FeedbackCommentHide,
         *,
-        model: type[CommentT] = FeedbackCommentResponse,  # type: ignore[assignment]
+        model: type[CommentT] = FeedbackCommentResponse,  # type: ignore[assignment]  # ty: ignore[invalid-parameter-default]
     ) -> CommentT:
         """Hide or unhide a comment (§9.8), an admin only (403 "Insufficient role"; a demo
         refused first); 404 "Comment not found". Sets or clears ``hidden_at`` /

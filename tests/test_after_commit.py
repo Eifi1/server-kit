@@ -15,7 +15,7 @@ On SQLite in memory through aiosqlite, as the kit's other ``sql`` tests.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
@@ -49,7 +49,7 @@ async def db(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
 
 
 @asynccontextmanager
-async def _database() -> AsyncIterator[Database]:
+async def _database() -> AsyncGenerator[Database]:
     database = Database(DatabaseSettings(database_url="sqlite+aiosqlite://"), hide_parameters=True)
     try:
         yield database

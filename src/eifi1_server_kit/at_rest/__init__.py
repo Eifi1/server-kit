@@ -19,7 +19,8 @@ stays readable; what a person wrote is ciphertext.
   start), :func:`key_ring_is_shipped` (evidence of a local database).
 * The ways onto it (:mod:`eifi1_server_kit.at_rest.formats`) — :class:`PrefixedAesGcm` and
   :func:`derive_key` (kastlan's ``enc1:`` and ``KENC1``), :class:`SecretBoxFormat` (the seal's
-  ``enc:v1:``), :class:`RingSeal` (the ring as the account layer's ``SecretSeal``).
+  ``enc:v1:``), :class:`RingSeal` (the ring as the account layer's ``SecretSeal``; with
+  ``writes="secret_box"`` the release that reads both and still writes ``enc:v1:``).
 * With the ``sql`` extra: the column types (:mod:`eifi1_server_kit.at_rest.sql`) and the
   rotation job, its status and its command line (:mod:`eifi1_server_kit.at_rest.rotation`).
 
@@ -39,6 +40,7 @@ from eifi1_server_kit.at_rest.ring import (
     KeyRingError,
     LegacyFormat,
     RingSource,
+    SealWrites,
     Stored,
     generate_key,
     key_id_of,
@@ -63,6 +65,7 @@ __all__ = [
     "PrefixedAesGcm",
     "RingSeal",
     "RingSource",
+    "SealWrites",
     "SecretBoxFormat",
     "Stored",
     "derive_key",

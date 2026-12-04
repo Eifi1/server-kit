@@ -457,7 +457,7 @@ async def test_the_sign_in_binds_the_account_before_the_challenge_s_hook(world: 
 # Not subclasses of the kit's: Kurvenschmiede writes the fields out so its frontend's mirror test
 # can read them. mypy --strict runs over this module (``[tool.mypy] files``, ``warn_unused_ignores``),
 # so the ``replace`` below — checked against ``AuthDeps``' fields like its constructor — needs no
-# ``# type: ignore``: the typed half of this test (0.34.1).
+# ``type: ignore`` comment: the typed half of this test (0.34.1).
 
 
 class SpelledOutUser(BaseModel):

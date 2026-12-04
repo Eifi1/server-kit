@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import io
 from collections import Counter
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,9 +19,11 @@ from sqlalchemy import Column, Integer, MetaData, String, Table, insert, select,
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from eifi1_server_kit.at_rest import (
+    TEXT_PREFIX,
     DecryptionError,
     KeyRing,
     PrefixedAesGcm,
+    RingSeal,
     SecretBoxFormat,
     derive_key,
     key_id_of,
@@ -29,6 +31,7 @@ from eifi1_server_kit.at_rest import (
     parse_key_ring,
 )
 from eifi1_server_kit.at_rest.rotation import (
+    HELD_FOR_ROLLBACK,
     LEGACY,
     Rotation,
     Transaction,
@@ -40,7 +43,7 @@ from eifi1_server_kit.at_rest.rotation import (
     stored_key_problems,
 )
 from eifi1_server_kit.at_rest.sql import EncryptedJson, EncryptedText, SealedColumn, sealed_columns
-from eifi1_server_kit.auth.seal import SecretBox, totp_secret_aad
+from eifi1_server_kit.auth.seal import SEALED_PREFIX, SecretBox, totp_secret_aad
 from eifi1_server_kit.database import Database, DatabaseSettings, DatabaseUnreachableError
 from tests.at_rest.test_formats import KASTLAN_INFO, ROOT, kastlan_value
 
@@ -83,7 +86,7 @@ def transactions(engine: AsyncEngine) -> Transaction:
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
     @asynccontextmanager
-    async def transaction() -> AsyncIterator[AsyncSession]:
+    async def transaction() -> AsyncGenerator[AsyncSession]:
         async with sessions() as session, session.begin():
             yield session
 
@@ -214,7 +217,7 @@ async def test_a_value_deleted_after_it_was_counted_is_no_problem(world: World) 
     calls = 0
 
     @asynccontextmanager
-    async def deleting() -> AsyncIterator[AsyncSession]:
+    async def deleting() -> AsyncGenerator[AsyncSession]:
         nonlocal calls
         calls += 1
         async with base() as session:
@@ -315,6 +318,91 @@ async def test_the_seals_totp_secrets_move_onto_the_ring_each_bound_to_its_row(t
         await engine.dispose()
 
 
+# --- release N: a column whose seal still writes the box's enc:v1: (0.35) --------------------
+
+KEKSDOSE_LABEL = b"keksdose.secret_box.v1"
+TOTP_KEYS = "operator-key-made-up-for-this-test"
+
+
+@dataclass
+class Keksdose:
+    """keksdose's users table with two second factors the box sealed and one account without."""
+
+    engine: AsyncEngine
+    users: Table
+    ring: KeyRing
+
+    def transaction(self) -> Transaction:
+        return transactions(self.engine)
+
+    async def secrets(self) -> list[tuple[int, str]]:
+        async with self.engine.connect() as connection:
+            query = select(self.users).where(self.users.c.totp_secret.is_not(None)).order_by(self.users.c.id)
+            return [(user_id, secret) for user_id, secret in (await connection.execute(query)).all()]
+
+
+def totp_context(key: tuple[Any, ...]) -> bytes:
+    return totp_secret_aad(key[0])
+
+
+@pytest.fixture
+async def keksdose(tmp_path: Path) -> AsyncIterator[Keksdose]:
+    box = SecretBox(TOTP_KEYS, label=KEKSDOSE_LABEL)
+    ring = parse_key_ring(new_key_entry("k1"), name="KEKSDOSE_DATA_KEYS", legacy=[SecretBoxFormat(box)])
+    metadata = MetaData()
+    users = Table("users", metadata, Column("id", Integer, primary_key=True), Column("totp_secret", String(255)))
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'keksdose.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(metadata.create_all)
+        await connection.execute(
+            insert(users), [{"id": i, "totp_secret": box.seal(f"SECRET{i}", aad=totp_secret_aad(i))} for i in (7, 9)]
+        )
+        await connection.execute(insert(users), [{"id": 8, "totp_secret": None}])
+    yield Keksdose(engine, users, ring)
+    await engine.dispose()
+
+
+async def test_release_n_holds_its_totp_column_back_in_a_run_and_a_dry_run(keksdose: Keksdose) -> None:
+    """The column built from the seal that still writes ``enc:v1:`` is neither re-sealed nor
+    counted: every value stays one the release before opens, and the report says why."""
+    seal = RingSeal(lambda: keksdose.ring, writes="secret_box")
+    totp = seal.column(keksdose.users, "totp_secret", context=totp_context)
+    assert (totp.writes, totp.stored_as, totp.label) == ("secret_box", "text", "users.totp_secret")
+    before = await keksdose.secrets()
+    for dry_run in (True, False):
+        rotation = await rotate(keksdose.transaction(), keksdose.ring, [totp], dry_run=dry_run)
+        assert rotation.moved == rotation.skipped == {"users.totp_secret": 0}
+        assert rotation.held_back == {"users.totp_secret": HELD_FOR_ROLLBACK}
+    assert await keksdose.secrets() == before
+    release_before = SecretBox(TOTP_KEYS, label=KEKSDOSE_LABEL)
+    assert [release_before.unseal(secret, aad=totp_secret_aad(i)) for i, secret in before] == ["SECRET7", "SECRET9"]
+    # the visible sign that N+1's rotation is still due
+    assert await key_status(keksdose.transaction(), keksdose.ring, [totp]) == {
+        "users.totp_secret": Counter({LEGACY: 2})
+    }
+
+
+async def test_a_hand_built_column_that_writes_the_boxs_values_is_held_back_too(keksdose: Keksdose) -> None:
+    totp = SealedColumn(keksdose.users, "totp_secret", context=totp_context, stored_as="text", writes="secret_box")
+    before = await keksdose.secrets()
+    rotation = await rotate(keksdose.transaction(), keksdose.ring, [totp])
+    assert (rotation.total_moved, rotation.held_back) == (0, {"users.totp_secret": HELD_FOR_ROLLBACK})
+    assert await keksdose.secrets() == before
+
+
+async def test_flipping_the_seal_to_the_ring_rotates_the_same_column(keksdose: Keksdose) -> None:
+    """Release N+1: the same construction, the seal now writing ``"ring"``, moves the box's
+    values onto the ring, and each still opens through the seal."""
+    seal = RingSeal(lambda: keksdose.ring)
+    totp = seal.column(keksdose.users, "totp_secret", context=totp_context)
+    rotation = await rotate(keksdose.transaction(), keksdose.ring, [totp])
+    assert (rotation.moved, rotation.held_back) == ({"users.totp_secret": 2}, {})
+    after = await keksdose.secrets()
+    assert all(secret.startswith(f"{TEXT_PREFIX}k1:") for _, secret in after)
+    assert [seal.unseal(secret, aad=totp_secret_aad(i)) for i, secret in after] == ["SECRET7", "SECRET9"]
+    assert await key_status(keksdose.transaction(), keksdose.ring, [totp]) == {"users.totp_secret": Counter({"k1": 2})}
+
+
 def test_a_page_holds_at_least_one_row() -> None:
     with pytest.raises(ValueError, match="at least one row"):
         asyncio.run(rotate(lambda: None, BOTH, [], batch=0))  # type: ignore[arg-type,return-value]
@@ -411,6 +499,56 @@ def test_the_command_says_when_the_app_wrote_meanwhile(
     monkeypatch.setattr("eifi1_server_kit.at_rest.rotation.rotate", busy)
     assert command(url, rings) == 0
     assert "1 value(s) were changed by the app while this ran and were kept as written" in capsys.readouterr().out
+
+
+def test_the_command_says_which_column_it_held_back_and_why(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """An operator running release N's rotation sees the TOTP column named, untouched, beside
+    the columns it re-sealed."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'cli.db'}"
+    rings = Rings()
+    box = SecretBox(TOTP_KEYS, label=KEKSDOSE_LABEL)
+    metadata = schema(rings)
+    users = Table("users", metadata, Column("id", Integer, primary_key=True), Column("totp_secret", String(255)))
+
+    async def seed() -> None:
+        engine = create_async_engine(url)
+        async with engine.begin() as connection:
+            await connection.run_sync(metadata.create_all)
+            await connection.execute(insert(metadata.tables["notes"]), [{"id": 1, "title": "t1"}])
+            await connection.execute(insert(users), [{"id": 7, "totp_secret": box.seal("S", aad=totp_secret_aad(7))}])
+        await engine.dispose()
+
+    asyncio.run(seed())
+    ring = parse_key_ring(f"{NEW},{OLD}", name="GARDEN_DATA_KEYS", legacy=[SecretBoxFormat(box)])
+    seal = RingSeal(ring, writes="secret_box")
+
+    def current() -> KeyRing:
+        rings.now = ring
+        return ring
+
+    for argv in (["--dry-run"], []):
+        assert (
+            rotation_command(
+                argv,
+                ring=current,
+                columns=lambda: [*sealed_columns(metadata), seal.column(users, "totp_secret", context=totp_context)],
+                database=lambda: _ExitWatch(DatabaseSettings(database_url=url), hide_parameters=False),
+                variable="GARDEN_DATA_KEYS",
+            )
+            == 0
+        )
+        printed = capsys.readouterr().out
+        assert f"{'users.totp_secret':45} held back: {HELD_FOR_ROLLBACK}" in printed
+        assert "notes.title" in printed and "1 value(s)" in printed
+
+    async def stored() -> str:
+        engine = create_async_engine(url)
+        async with engine.connect() as connection:
+            value = (await connection.execute(select(users.c.totp_secret))).scalar_one()
+        await engine.dispose()
+        return str(value)
+
+    assert asyncio.run(stored()).startswith(SEALED_PREFIX)
 
 
 def test_the_command_answers_1_for_what_the_operator_must_mend(

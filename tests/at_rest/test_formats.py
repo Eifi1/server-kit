@@ -26,6 +26,7 @@ from eifi1_server_kit.at_rest import (
 )
 from eifi1_server_kit.auth.ports import SecretSeal
 from eifi1_server_kit.auth.seal import (
+    SEALED_PREFIX,
     SecretBox,
     SecretKeyMissingError,
     SecretUnreadableError,
@@ -135,6 +136,56 @@ def test_the_ring_is_the_account_layers_seal_and_still_opens_the_boxs_values() -
         seal.unseal(by_ring, aad=totp_secret_aad(8))
     with pytest.raises(SecretUnreadableError):
         RingSeal(ring).unseal(ring.seal_text(b"\xff\xfe", b"x"), aad=b"x")
+
+
+def test_the_release_before_the_rings_writes_what_the_plain_box_opens() -> None:
+    """Release N of the move (0.35, keksdose's TOTP secrets): it reads both, and every value it
+    writes is ``enc:v1:`` — a rollback to the release before, which knows only its own
+    ``SecretBox``, opens each one, so no second factor is lost."""
+    keys, label = "operator-key-made-up-for-this-test", b"keksdose.secret_box.v1"
+    ring = parse_key_ring(new_key_entry("k1"), legacy=[SecretBoxFormat(SecretBox(keys, label=label))])
+    release_n: SecretSeal = RingSeal(lambda: ring, writes="secret_box")
+    sealed = release_n.seal(SECRET, aad=totp_secret_aad(7))
+    assert sealed.startswith(SEALED_PREFIX) and SECRET not in sealed
+    release_before = SecretBox(keys, label=label)  # the previous release's own code path, built anew
+    assert release_before.unseal(sealed, aad=totp_secret_aad(7)) == SECRET
+    with pytest.raises(SecretUnreadableError):
+        release_before.unseal(sealed, aad=totp_secret_aad(8))
+    # …and it reads what release N+1 wrote, so a rollback from N+1 to N loses nothing either.
+    by_next = RingSeal(ring).seal(SECRET, aad=totp_secret_aad(7))
+    assert by_next.startswith(f"{TEXT_PREFIX}k1:")
+    assert release_n.unseal(by_next, aad=totp_secret_aad(7)) == release_n.unseal(sealed, aad=totp_secret_aad(7))
+    with pytest.raises(SecretUnreadableError, match="does not open"):
+        release_n.unseal(sealed, aad=totp_pending_secret_aad(7))
+
+
+def test_switching_to_the_rings_format_later_reads_both() -> None:
+    """Release N+1 writes ``ring:v1:`` and opens what N and the release before wrote; the
+    rotation's re-seal reads the same. The box that seals is the ring's first SecretBoxFormat,
+    wherever it stands among the legacy readers."""
+    box = SecretBox("operator-key-made-up-for-this-test", label=b"keksdose.secret_box.v1")
+    ring = parse_key_ring(new_key_entry("k1"), legacy=[PrefixedAesGcm(b"enc1:", [kastlan_key()]), SecretBoxFormat(box)])
+    before = box.seal(SECRET, aad=totp_secret_aad(1))
+    by_n = RingSeal(ring, writes="secret_box").seal(SECRET, aad=totp_secret_aad(2))
+    release_next = RingSeal(ring)
+    assert release_next.writes == "ring"
+    by_next = release_next.seal(SECRET, aad=totp_secret_aad(3))
+    assert by_next.startswith(f"{TEXT_PREFIX}k1:") and ring.is_current(by_next) and not ring.is_current(by_n)
+    for user_id, value in enumerate((before, by_n, by_next), start=1):
+        assert release_next.unseal(value, aad=totp_secret_aad(user_id)) == SECRET
+
+
+def test_writing_the_boxs_format_needs_the_box_on_the_ring() -> None:
+    """Nothing is written in another format instead: no box on the ring, or a box with no key,
+    is the seal's missing key (the two-factor routes' 503)."""
+    bare = parse_key_ring(new_key_entry("k1"), name="APP_DATA_KEYS")
+    with pytest.raises(SecretKeyMissingError, match="APP_DATA_KEYS carries no SecretBoxFormat"):
+        RingSeal(bare, writes="secret_box").seal(SECRET, aad=b"x")
+    keyless = parse_key_ring(new_key_entry("k1"), legacy=[SecretBoxFormat(SecretBox(""))])
+    with pytest.raises(SecretKeyMissingError, match="no key is configured"):
+        RingSeal(keyless, writes="secret_box").seal(SECRET, aad=b"x")
+    with pytest.raises(ValueError, match="writes is one of 'ring', 'secret_box', not 'enc:v1:'"):
+        RingSeal(bare, writes="enc:v1:")  # type: ignore[arg-type]
 
 
 def test_a_ring_that_cannot_be_had_is_the_seals_missing_key() -> None:

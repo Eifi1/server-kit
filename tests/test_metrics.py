@@ -57,6 +57,7 @@ from eifi1_server_kit.metrics import (
     metrics_enabled,
     one_shot_metrics,
     parse_otlp_headers,
+    record_missed_job,
     register_scheduler,
     setup_metrics,
     shutdown_metrics,
@@ -460,6 +461,18 @@ async def test_a_cancelled_job_is_not_counted() -> None:
             raise asyncio.CancelledError
     assert run.outcome is None
     assert captured.points("kd.job.runs") == []
+
+
+def test_a_missed_run_is_counted_beside_the_others_with_no_time_and_no_success() -> None:
+    """keksdose's APScheduler listener (``scheduler._on_job_missed``) on the public name: the
+    run counter by ``outcome="missed"``, a duration of 0 s, the last success untouched."""
+    record_missed_job("recurring")  # off: nothing, and no error
+    with capture_metrics("kd") as captured:
+        record_missed_job("recurring")
+    assert _number(captured.points("kd.job.runs", {"job_name": "recurring", "outcome": "missed"})).value == 1
+    duration = _histogram(captured.points("kd.job.duration", {"job_name": "recurring"}))
+    assert (duration.count, duration.sum) == (1, 0.0)
+    assert captured.points("kd.job.last_success.timestamp") == []
 
 
 async def test_a_job_runs_and_raises_alike_while_metrics_are_off() -> None:

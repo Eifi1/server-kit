@@ -440,7 +440,7 @@ async def test_a_crash_is_a_500_with_an_error_id_its_log_line_quotes(caplog: pyt
     assert re.fullmatch(r"[0-9a-f]{8}", body["error_id"])
     (record,) = [r for r in caplog.records if r.name == "eifi1_server_kit.errors"]
     assert record.getMessage() == f"[{body['error_id']}] unhandled error on GET /api/v1/things/{{token}}/crash"
-    assert record.exc_info is not None and isinstance(record.exc_info[1], RuntimeError)
+    assert record.exc_info and isinstance(record.exc_info[1], RuntimeError)
     assert TOKEN_IN_PATH not in record.getMessage()  # the template, never the path as sent
 
 

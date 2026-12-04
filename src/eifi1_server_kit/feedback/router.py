@@ -293,7 +293,7 @@ def feedback_router[RowT: FeedbackRow](
         dependencies=[Depends(deps.demo_guard("feedback"))],
     )
     async def create(
-        payload: create_model,  # type: ignore[valid-type]
+        payload: create_model,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         actor: Annotated[FeedbackActor, Depends(deps.actor)],
         service: Service,
     ) -> FeedbackResponse:
@@ -312,7 +312,7 @@ def feedback_router[RowT: FeedbackRow](
         for a demo or a spent window."""
         return await service.report_crash(actor, payload, limiter=deps.limiters(request).crash)
 
-    @router.get("/my", response_model=list[response_model])  # type: ignore[valid-type]
+    @router.get("/my", response_model=list[response_model])  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
     async def list_my(
         actor: Annotated[FeedbackActor, Depends(deps.actor)],
         service: Service,
@@ -322,7 +322,7 @@ def feedback_router[RowT: FeedbackRow](
 
     @router.get(
         "",
-        response_model=list[response_model],  # type: ignore[valid-type]
+        response_model=list[response_model],  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         dependencies=[Depends(deps.admin_guard)],
     )
     async def list_all(
@@ -348,7 +348,7 @@ def feedback_router[RowT: FeedbackRow](
         )
         async def create_reply(
             feedback_id: int,
-            payload: reply_model,  # type: ignore[valid-type]
+            payload: reply_model,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
             actor: Annotated[FeedbackActor, Depends(deps.actor)],
             service: Service,
         ) -> FeedbackResponse:
@@ -367,7 +367,7 @@ def feedback_router[RowT: FeedbackRow](
         )
         async def create_rework(
             feedback_id: int,
-            payload: rework_model,  # type: ignore[valid-type]
+            payload: rework_model,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
             actor: Annotated[FeedbackActor, Depends(deps.actor)],
             service: Service,
         ) -> FeedbackResponse:
@@ -383,7 +383,7 @@ def feedback_router[RowT: FeedbackRow](
     )
     async def update(
         feedback_id: int,
-        payload: update_model,  # type: ignore[valid-type]
+        payload: update_model,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         actor: Annotated[FeedbackActor, Depends(deps.actor)],
         service: Service,
     ) -> FeedbackResponse:
@@ -402,7 +402,7 @@ def _public_routes(router: APIRouter, deps: FeedbackDeps[Any], Service: Any) -> 
     comment_create_model = deps.comment_model
     Actor = Annotated[FeedbackActor, Depends(deps.actor)]  # noqa: N806
 
-    @router.get("/public", response_model=list[item_model])  # type: ignore[valid-type]
+    @router.get("/public", response_model=list[item_model])  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
     async def list_public(
         actor: Actor,
         service: Service,
@@ -426,7 +426,7 @@ def _public_routes(router: APIRouter, deps: FeedbackDeps[Any], Service: Any) -> 
         result: FeedbackPublicResponse = await service.public_view(actor, row, model=detail_model)
         return result
 
-    @router.get("/{feedback_id}/comments", response_model=list[comment_model])  # type: ignore[valid-type]
+    @router.get("/{feedback_id}/comments", response_model=list[comment_model])  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
     async def list_comments(feedback_id: int, actor: Actor, service: Service) -> list[FeedbackCommentResponse]:
         """A report's comments, oldest first."""
         return list(await service.comments(actor, feedback_id, model=comment_model))
@@ -439,7 +439,7 @@ def _public_routes(router: APIRouter, deps: FeedbackDeps[Any], Service: Any) -> 
     )
     async def create_comment(
         feedback_id: int,
-        payload: comment_create_model,  # type: ignore[valid-type]
+        payload: comment_create_model,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         request: Request,
         actor: Actor,
         service: Service,

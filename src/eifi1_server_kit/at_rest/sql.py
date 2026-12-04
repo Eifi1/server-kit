@@ -46,7 +46,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
 
-from eifi1_server_kit.at_rest.ring import Context, RingSource, resolve_ring
+from eifi1_server_kit.at_rest.ring import Context, RingSource, SealWrites, _check_writes, resolve_ring
 
 try:
     from sqlalchemy import LargeBinary, MetaData, Table, Text
@@ -124,7 +124,7 @@ class EncryptedType(TypeDecorator[_T]):
         self.stored_as: StoredAs = stored_as
 
     @property
-    def _static_cache_key(self) -> tuple[Any, ...]:
+    def _static_cache_key(self) -> tuple[Any, ...]:  # ty: ignore[incompatible-property-override] — as SQLAlchemy's own
         """Every setting that changes the SQL's processing: SQLAlchemy's own key reads only the
         positional arguments, and two columns of one context but another ring or storage must
         never share a compiled statement's bind processors."""
@@ -209,19 +209,25 @@ type ColumnContext = Context | Callable[[tuple[Any, ...]], Context]
 @dataclass(frozen=True)
 class SealedColumn:
     """A column whose values the ring sealed, for the rotation: the ``table``, the ``column``'s
-    name, the ``context`` each value is bound to, and how it is stored. :func:`sealed_columns`
-    finds the typed ones; one sealed by hand (the TOTP secret through
-    :class:`~eifi1_server_kit.at_rest.formats.RingSeal`) is written out::
+    name, the ``context`` each value is bound to, how it is stored, and what its seal ``writes``.
+    :func:`sealed_columns` finds the typed ones; one sealed through
+    :class:`~eifi1_server_kit.at_rest.formats.RingSeal` (the TOTP secret) is built by the seal,
+    which knows what it writes::
 
-        SealedColumn(User.__table__, "totp_secret", context=lambda key: totp_secret_aad(key[0]), stored_as="text")
+        totp_seal.column(User.__table__, "totp_secret", context=lambda key: totp_secret_aad(key[0]))
 
-    The table needs a primary key: the rotation pages by it and writes back by it.
+    ``writes`` (0.35, :data:`~eifi1_server_kit.at_rest.SealWrites`): ``"secret_box"`` is a
+    column whose seal still writes the box's ``enc:v1:`` (release N of the move onto the ring),
+    which the rotation holds back — re-sealed in ``ring:v1:``, its values would be lost to a
+    rollback to the release before. The table needs a primary key: the rotation pages by it and
+    writes back by it.
     """
 
     table: Table
     column: str
     context: ColumnContext
     stored_as: StoredAs = "bytes"
+    writes: SealWrites = "ring"
 
     def __post_init__(self) -> None:
         if self.column not in self.table.c:
@@ -230,6 +236,7 @@ class SealedColumn:
             raise ValueError(f"{self.table.name} has no primary key: the rotation pages and writes back by it")
         if self.stored_as not in ("bytes", "text"):
             raise ValueError(f"stored_as is 'bytes' or 'text', not {self.stored_as!r}")
+        _check_writes(self.writes)
 
     @property
     def label(self) -> str:
@@ -238,7 +245,7 @@ class SealedColumn:
 
     def context_for(self, key: tuple[Any, ...]) -> Context:
         """The context of the row whose primary key is ``key``."""
-        return self.context(key) if callable(self.context) else self.context
+        return self.context if isinstance(self.context, str | bytes) else self.context(key)
 
 
 def sealed_columns(metadata: MetaData) -> list[SealedColumn]:

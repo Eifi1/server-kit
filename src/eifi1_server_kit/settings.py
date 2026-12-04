@@ -52,12 +52,14 @@ rules differ per app, and the kit's checks are pieces of the list (:func:`secret
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import re
 import types
 from collections.abc import Collection, Iterable, Mapping, MutableMapping, Sequence
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, SecretStr
 
@@ -71,6 +73,8 @@ __all__ = [
     "MIN_SECRET_LENGTH",
     "PATCH_NULL_CODE",
     "PLACEHOLDER_SECRET",
+    "BlankUrl",
+    "LocalOrigins",
     "PatchNullError",
     "StartupRefusedError",
     "apply_patch",
@@ -430,7 +434,21 @@ def distinct_secrets_problems(secrets: Mapping[str, str | SecretStr | None]) -> 
 CLOUD_RUN_VARIABLES = ("K_SERVICE", "CLOUD_RUN_JOB")
 
 
-def is_deployed(app_base_url: str, *, environ: Mapping[str, str] | None = None) -> bool:
+#: :func:`is_deployed`'s ``local_origins``: which origins are a laptop.
+type LocalOrigins = Literal["private_network", "this_machine"]
+#: :func:`is_deployed`'s ``blank_url``: what an empty ``app_base_url`` is.
+type BlankUrl = Literal["deployed", "local"]
+_LOCAL_ORIGINS: tuple[LocalOrigins, ...] = ("private_network", "this_machine")
+_BLANK_URLS: tuple[BlankUrl, ...] = ("deployed", "local")
+
+
+def is_deployed(
+    app_base_url: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+    local_origins: LocalOrigins = "private_network",
+    blank_url: BlankUrl = "deployed",
+) -> bool:
     """Is this instance a deployment — served from an origin the internet can reach, or run by
     Cloud Run? (Staunlabor's ``Settings.deployed``, 0.33)::
 
@@ -438,21 +456,66 @@ def is_deployed(app_base_url: str, *, environ: Mapping[str, str] | None = None) 
 
     * **Cloud Run** — :data:`CLOUD_RUN_VARIABLES` in ``environ`` (the process's own unless
       given): a service or a job there is a deployment, whatever its URL;
-    * **the origin** — not :func:`~eifi1_server_kit.dev_switch.origin_is_local`: a public host,
-      and anything unreadable. ``localhost``, a ``.local`` or ``.test`` name, a private
-      address (a phone on the desk opening the dev server over the LAN) and, since 0.34, a
-      machine's name without a dot (``http://bench-laptop:5175``) are a laptop.
+    * **the origin** — not a laptop's: a public host, and anything unreadable. Which origins
+      are a laptop is ``local_origins`` (0.35):
+
+      * ``"private_network"`` (the default) —
+        :func:`~eifi1_server_kit.dev_switch.origin_is_local`: ``localhost``, a ``.local`` or
+        ``.test`` name, a private address (a phone on the desk opening the dev server over the
+        LAN) and, since 0.34, a machine's name without a dot (``http://bench-laptop:5175``);
+      * ``"this_machine"`` (keksdose's ``app_base_url_is_remote``) — only what nothing but this
+        machine reaches: ``localhost`` and a name under ``.localhost``, a loopback address
+        (``127.0.0.1``, ``::1``), ``0.0.0.0`` and ``::``. A private address, a ``.local`` name
+        and a dotless machine name are a deployment: a self-install on a server at home is one
+        nobody watches, so its placeholder secret is refused, not warned about. Wider than
+        keksdose's exact four (``localhost``, ``127.0.0.1``, ``0.0.0.0``, ``::1``): a
+        ``.localhost`` name (RFC 6761), any other loopback address and ``::`` are a laptop here,
+        reached from this machine alone like those four, so a placeholder secret there is no
+        more exposed than on ``localhost``.
+
+    * **an empty URL** — ``blank_url`` (0.35): ``"deployed"`` (the default; the doubt is a
+      deployment) or ``"local"`` (keksdose's: an ``app_base_url`` set to nothing is a laptop).
+      Only a blank value: one that is set and unreadable (``keksdose.app`` without its scheme)
+      is a deployment either way, where keksdose's own reading called it a laptop.
 
     Both signals fail towards "deployed", so an instance that forgot a variable is still
     treated as the one the internet reaches. An app with an explicit signal of its own
     (Kurvenschmiede's ``KURVENSCHMIEDE_DEPLOYMENT``, kastlan's ``environment``) ORs it in: a
     deployment by either is one. Never the environment's name alone: those default to
-    "development", and a deployment that forgot it would boot with a forgeable key.
+    "development", and a deployment that forgot it would boot with a forgeable key. keksdose's
+    reading, with Cloud Run's variables besides and this machine's wider set above::
+
+        deployed = is_deployed(settings.app_base_url, local_origins="this_machine", blank_url="local")
     """
+    if local_origins not in _LOCAL_ORIGINS:
+        raise ValueError(f"local_origins is one of {', '.join(map(repr, _LOCAL_ORIGINS))}, not {local_origins!r}")
+    if blank_url not in _BLANK_URLS:
+        raise ValueError(f"blank_url is one of {', '.join(map(repr, _BLANK_URLS))}, not {blank_url!r}")
     variables = os.environ if environ is None else environ
     if any(variables.get(name) for name in CLOUD_RUN_VARIABLES):
         return True
+    if not app_base_url.strip():
+        return blank_url == "deployed"
+    if local_origins == "this_machine":
+        return not _origin_is_this_machine(app_base_url)
     return not origin_is_local(app_base_url)
+
+
+def _origin_is_this_machine(url: str) -> bool:
+    """Is the site at ``url`` reached from this machine alone: ``localhost`` or a name under
+    ``.localhost`` (RFC 6761: loopback, whatever the network), a loopback address, or the
+    unspecified one a dev server bound to every interface prints? Unreadable is not."""
+    try:
+        host = (urlsplit(url.strip()).hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
 
 
 class StartupRefusedError(RuntimeError):

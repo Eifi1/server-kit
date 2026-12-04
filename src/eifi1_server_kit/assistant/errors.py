@@ -11,6 +11,10 @@ as ``{"detail": …, "code": …}`` (and the quota's ``limit``).
 * ``assistant_demo_refused`` (403): the operator turned the assistant off for demo sessions;
   "not for this kind of account", so the client offers no counter.
 * ``assistant_quota`` (429): the day's questions are used up — the person's, or all demos'.
+
+An app whose clients read the sentence alone (keksdose's router answered ``HTTPException`` s)
+raises them with ``coded=False`` (the service's ``coded_refusals=False``, 0.35): the same status
+and sentence, answered ``{"detail": …}`` alone, as before.
 """
 
 from __future__ import annotations
@@ -62,13 +66,19 @@ _DETAIL: Mapping[str, str] = {
 
 
 class AssistantError(Exception):
-    """A coded refusal; ``limit`` (the quota's) is in ``extra`` and so on the answer."""
+    """A coded refusal; ``limit`` (the quota's) is in ``extra`` and so on the answer.
+
+    ``coded=False`` (0.35) keeps the code and the limit on the exception, for the app's own
+    code, and off the answer: ``{"detail": …}`` alone (``coded`` is what the contract handler
+    reads)."""
 
     #: The code's own, set per instance (:class:`~eifi1_server_kit.auth.AuthError`'s pattern).
     status_code: int = 400
 
-    def __init__(self, code: AssistantErrorCode, *, limit: int | None = None) -> None:
+    def __init__(self, code: AssistantErrorCode, *, limit: int | None = None, coded: bool = True) -> None:
         super().__init__(_DETAIL[code].format(limit=limit))
         self.code: AssistantErrorCode = code
         self.status_code = _STATUS[code]
         self.extra: dict[str, int] = {"limit": limit} if limit is not None else {}
+        #: Whether the answer carries the code (and ``extra``) beside the sentence.
+        self.coded = coded

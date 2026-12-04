@@ -484,7 +484,7 @@ def caller_address(settings: EdgeConfig | Callable[[], EdgeConfig], *, edge_head
 
     def address(request: Request) -> str:
         current = settings() if callable(settings) else settings
-        return request_client_ip(request, current, edge_header=edge_header)
+        return request_client_ip(request, current, edge_header=edge_header)  # ty: ignore[invalid-argument-type] — no EdgeConfig is callable
 
     return address
 

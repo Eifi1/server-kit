@@ -427,7 +427,8 @@ async def _urls_named(
         )
     for model in (replies, comments):
         if model is not None:
-            urls |= set(await session.scalars(select(model.attachment_url).where(model.attachment_url.is_not(None))))
+            named = await session.scalars(select(model.attachment_url).where(model.attachment_url.is_not(None)))
+            urls.update(url for url in named if url is not None)  # the WHERE left NULL out; the type learns it here
     return urls
 
 
@@ -488,7 +489,7 @@ class SqlFeedbackRepository[ReportT: FeedbackColumns]:
         demo account where the model has the column, else ``None`` for every account."""
         return _people(self._accounts)
 
-    def _newest_first(self, query: Select[Any]) -> Select[Any]:
+    def _newest_first[*Ts](self, query: Select[*Ts]) -> Select[*Ts]:
         model = self._model
         return query.order_by(model.created_at.desc(), model.id.desc())
 
@@ -654,7 +655,7 @@ class SqlFeedbackReplyStore[ReplyT: FeedbackReplyColumns]:
         self._uploads = uploads
         self._policy = policy
 
-    def _oldest_first(self, query: Select[Any]) -> Select[Any]:
+    def _oldest_first[*Ts](self, query: Select[*Ts]) -> Select[*Ts]:
         return query.order_by(self._model.created_at, self._model.id)
 
     async def for_reports(self, ids: Collection[int]) -> Mapping[int, Sequence[ReplyT]]:
@@ -715,7 +716,7 @@ class SqlFeedbackCommentStore[CommentT: FeedbackCommentColumns]:
         self._uploads = uploads
         self._policy = policy
 
-    def _oldest_first(self, query: Select[Any]) -> Select[Any]:
+    def _oldest_first[*Ts](self, query: Select[*Ts]) -> Select[*Ts]:
         return query.order_by(self._model.created_at, self._model.id)
 
     async def for_report(self, feedback_id: int) -> Sequence[CommentT]:

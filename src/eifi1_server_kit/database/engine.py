@@ -25,9 +25,10 @@ happens, and the kit's stores flush and never commit.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from typing import Any
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from functools import partial
+from typing import Any, overload
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -115,7 +116,7 @@ class DatabaseUnreachableError(RuntimeError):
 
 
 @asynccontextmanager
-async def unit_of_work(session: AsyncSession) -> AsyncIterator[AsyncSession]:
+async def unit_of_work(session: AsyncSession) -> AsyncGenerator[AsyncSession]:
     """Commit ``session`` when the block ends cleanly, roll it back when it raises::
 
         async with database.sessions() as session, unit_of_work(session):
@@ -155,7 +156,7 @@ class Database:
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 
     @asynccontextmanager
-    async def unit_of_work(self) -> AsyncIterator[AsyncSession]:
+    async def unit_of_work(self) -> AsyncGenerator[AsyncSession]:
         """A session of its own, committed when the block ends cleanly and rolled back when it
         raises (:func:`unit_of_work`), closed either way — the request's, and a job's that
         commits once::
@@ -199,10 +200,28 @@ class Database:
         await self.engine.dispose()
 
 
-@asynccontextmanager
-async def background_session(
-    settings: DatabaseSettings, *, hide_parameters: bool, **engine_options: Any
-) -> AsyncIterator[AsyncSession]:
+@overload  # pragma: no cover - a signature for the type checker
+def background_session(
+    settings: DatabaseSettings,
+    *,
+    hide_parameters: bool,
+    prepare: Callable[[AsyncSession], Awaitable[object]] | None = None,
+    **engine_options: Any,
+) -> AbstractAsyncContextManager[AsyncSession]: ...
+@overload  # pragma: no cover - a signature for the type checker
+def background_session(
+    *,
+    engine_factory: Callable[[], AsyncEngine],
+    prepare: Callable[[AsyncSession], Awaitable[object]] | None = None,
+) -> AbstractAsyncContextManager[AsyncSession]: ...
+def background_session(
+    settings: DatabaseSettings | None = None,
+    *,
+    hide_parameters: bool | None = None,
+    engine_factory: Callable[[], AsyncEngine] | None = None,
+    prepare: Callable[[AsyncSession], Awaitable[object]] | None = None,
+    **engine_options: Any,
+) -> AbstractAsyncContextManager[AsyncSession]:
     """A session for a background job outside a request, on a SHORT-LIVED engine of its own
     with exactly one connection, disposed when the block ends (keksdose's)::
 
@@ -217,11 +236,39 @@ async def background_session(
     the job's (some commit per item, some never, some swallow a failing item); wrap the block
     in :func:`unit_of_work` for one commit at the end. :func:`release_for_long_wait` lets the
     one connection go during a long wait.
+
+    **The app's own engine** (0.35, keksdose's): ``engine_factory`` in place of the settings
+    builds the job's engine the way the app builds every engine — its SQLite PRAGMAs, its Cloud
+    SQL socket, its own ``hide_parameters`` rule, and the guard its tests put on that one
+    function (read when the job starts, so a test's patch holds). The block still disposes it,
+    and :func:`release_for_long_wait` still lets its connection go::
+
+        background_session(engine_factory=lambda: create_engine(job=True), prepare=enable_bypass_rls)
+
+    ``prepare`` runs on the new session before the block does (keksdose's cross-tenant
+    ``enable_bypass_rls``, which re-arms itself on every later transaction).
     """
-    engine = create_database_engine(settings, hide_parameters=hide_parameters, job=True, **engine_options)
+    if engine_factory is not None:
+        if settings is not None or hide_parameters is not None or engine_options:
+            raise TypeError("background_session takes an engine_factory or the settings, not both")
+        return _job_session(engine_factory, prepare)
+    if settings is None or hide_parameters is None:
+        raise TypeError("background_session takes the settings and hide_parameters, or an engine_factory")
+    return _job_session(
+        partial(create_database_engine, settings, hide_parameters=hide_parameters, job=True, **engine_options), prepare
+    )
+
+
+@asynccontextmanager
+async def _job_session(
+    engine_factory: Callable[[], AsyncEngine], prepare: Callable[[AsyncSession], Awaitable[object]] | None
+) -> AsyncGenerator[AsyncSession]:
+    engine = engine_factory()
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
             session.info[_JOB_ENGINE] = engine
+            if prepare is not None:
+                await prepare(session)
             yield session
     finally:
         await engine.dispose()

@@ -588,7 +588,7 @@ def test_mail_message(locale: str | None, *, app_name: str, backend: str, sent_a
 
 
 # pytest collects a ``test_*`` function an app's test module imports; this one is not a test.
-test_mail_message.__test__ = False  # type: ignore[attr-defined]
+test_mail_message.__test__ = False  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
 
 
 class Mailer(Protocol):
@@ -951,7 +951,7 @@ class SettingsMailer:
 
     def _current(self) -> MailConfig:
         settings = self._settings
-        return settings() if callable(settings) else settings
+        return settings() if callable(settings) else settings  # ty: ignore[invalid-explicit-return] — no MailConfig is callable
 
     @property
     def backend(self) -> MailBackend:

@@ -14,7 +14,7 @@ import importlib
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -22,7 +22,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import String, func, select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from eifi1_server_kit.database import (
@@ -40,6 +40,7 @@ from eifi1_server_kit.database.dependencies import (
     RequestSession,
     commit_boundary,
     database_of,
+    session_dependencies,
 )
 
 POSTGRES_URL = "postgresql+asyncpg://app:secret-password@db.example.com:5432/app"
@@ -267,6 +268,67 @@ async def test_release_for_long_wait_only_commits_a_request_s_session(database: 
     assert await _count(database) == 1
 
 
+async def test_a_background_session_on_the_app_s_own_engine_factory(
+    database: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """keksdose's: the job's engine is the app's ``create_engine(job=True)`` (its PRAGMAs, its
+    socket, its tests' guard), looked up when the job starts, and ``prepare`` arms the session
+    (its RLS bypass) before the block runs. Disposed at the end and by a long wait, as ever."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'app.db'}"
+    built: list[AsyncEngine] = []
+    prepared: list[bool] = []
+
+    def create_engine() -> AsyncEngine:
+        built.append(create_database_engine(DatabaseSettings(database_url=url), hide_parameters=False, job=True))
+        return built[-1]
+
+    async def bypass(session: AsyncSession) -> None:
+        prepared.append(session.in_transaction())
+        session.info["bypass"] = True
+
+    disposed: list[object] = []
+    original = AsyncEngine.dispose
+
+    async def counting(self: AsyncEngine, close: bool = True) -> None:
+        disposed.append(self)
+        await original(self, close)
+
+    monkeypatch.setattr(AsyncEngine, "dispose", counting)
+    async with background_session(engine_factory=lambda: create_engine(), prepare=bypass) as session:
+        assert session.bind is built[0] and session.info["bypass"] is True
+        session.add(Note(text="a job's"))
+        await release_for_long_wait(session)
+        assert disposed == [built[0]]
+        session.add(Note(text="after the wait"))
+        await session.commit()
+    assert prepared == [False] and disposed == [built[0], built[0]]
+    assert await _count(database) == 2
+
+    def guarded() -> AsyncEngine:
+        raise RuntimeError("a test tried to open a database that is not a test database")
+
+    with pytest.raises(RuntimeError, match="not a test database"):
+        async with background_session(engine_factory=guarded):
+            pass  # pragma: no cover - never entered
+    assert len(disposed) == 2
+
+
+async def test_a_background_session_takes_the_settings_or_an_engine_factory(tmp_path: Path) -> None:
+    settings = DatabaseSettings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'app.db'}")
+
+    def factory() -> AsyncEngine:
+        return create_database_engine(settings, hide_parameters=True, job=True)
+
+    refused: list[Any] = [
+        lambda: background_session(settings, hide_parameters=True, engine_factory=factory),
+        lambda: background_session(engine_factory=factory, pool_pre_ping=True),  # type: ignore[call-overload]
+        lambda: background_session(settings),  # type: ignore[call-overload]
+    ]
+    for call in refused:
+        with pytest.raises(TypeError, match="engine_factory"):
+            call()
+
+
 # --- the request's session ---------------------------------------------------------------------
 
 
@@ -350,6 +412,54 @@ async def test_an_app_without_its_database_says_what_to_set() -> None:
         database_of(Request({"type": "http", "app": app}))
     async with _client(app) as client:
         assert (await client.get("/probe")).status_code == 500
+
+
+async def test_session_dependencies_read_the_app_s_own_factory_on_every_request(
+    database: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """keksdose's: no ``app.state.database``; a module-level factory its ``client`` fixture
+    rebinds per test while one app serves them all. The split (lifetime and boundary) and the
+    route's own unit of work, each committing before the answer."""
+    other = Database(
+        DatabaseSettings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'other.db'}"), hide_parameters=True
+    )
+    async with other.engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory: dict[str, async_sessionmaker[AsyncSession]] = {"now": database.sessions}
+    deps = session_dependencies(lambda: factory["now"])
+    app = FastAPI(dependencies=[Depends(deps.commit_boundary, scope="function")])
+
+    async def author(session: Annotated[AsyncSession, Depends(deps.db_session)]) -> str:
+        session.add(Note(text="by a dependency"))
+        return "dependency"
+
+    @app.post("/notes", status_code=201)
+    async def add_note(
+        by: Annotated[str, Depends(author)], session: Annotated[AsyncSession, Depends(deps.db_session)]
+    ) -> dict[str, int]:
+        session.add(Note(text=f"by the route, beside the {by}'s"))
+        return {"pending": len(session.new)}
+
+    @app.post("/own", status_code=201)
+    async def own(text: str, session: Annotated[AsyncSession, deps.request_session]) -> None:
+        session.add(Note(text=text))
+        if text == "refused":
+            raise HTTPException(409, "refused after the write")
+
+    async def refuse(_self: AsyncSession) -> None:
+        raise RuntimeError("the database went away at the commit")
+
+    async with _client(app) as client:
+        assert (await client.post("/notes")).json() == {"pending": 2}  # one session for both
+        factory["now"] = other.sessions  # the next test's database, the same app
+        assert (await client.post("/notes")).status_code == 201
+        assert (await client.post("/own", params={"text": "kept"})).status_code == 201
+        assert (await client.post("/own", params={"text": "refused"})).status_code == 409
+        with monkeypatch.context() as patch:
+            patch.setattr(AsyncSession, "commit", refuse)
+            assert (await client.post("/notes")).status_code == 500
+    assert (await _count(database), await _count(other)) == (2, 3)
+    await other.dispose()
 
 
 # --- the extras --------------------------------------------------------------------------------

@@ -90,7 +90,7 @@ class PriceBook:
         whose ``since`` has come (the first before any has)."""
         steps = self.prices.get(model or "")
         if steps is None:
-            return self._fallback() if callable(self._fallback) else self._fallback
+            return self._fallback if isinstance(self._fallback, tuple) else self._fallback()
         day = on or self._today()
         price = next((step for step in reversed(steps) if step.since <= day), steps[0])
         return price.per_mtok_input, price.per_mtok_output

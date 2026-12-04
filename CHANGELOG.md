@@ -10,6 +10,199 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.35.0] (2026-12-04)
+
+### Added
+
+* **at_rest (keksdose): `RingSeal(ring, writes="secret_box")`, the release that reads both and
+  still writes the box's `enc:v1:`.** The first `ring:v1:` value a ring-sealing release writes is
+  one the release before cannot open, so a rollback past the switch lost that account's second
+  factor. `writes` (`SealWrites`: `"ring"`, the default and the behaviour so far, or
+  `"secret_box"`) moves the box's values onto the ring in two releases: N seals with the box of
+  the ring's first `SecretBoxFormat` and opens both, so what it writes opens with the plain
+  `SecretBox` of the release before; N+1 writes `ring:v1:`, which N still opens. With no
+  `SecretBoxFormat` on the ring, `"secret_box"` refuses to seal (`SecretKeyMissingError`, the
+  two-factor routes' 503) rather than write anything else. The README's "Adopting encryption at
+  rest" has keksdose's recipe.
+
+* **at_rest (keksdose, Marcel): the rotation holds back a column whose seal still writes the
+  box's `enc:v1:`.** Release N's rule — the TOTP columns are not rotated, or their `ring:v1:`
+  values are lost to a rollback to the release before — was the README's alone. `SealedColumn`
+  takes `writes` (`SealWrites`, now in `at_rest.ring`; an unknown value is a `ValueError`), and
+  `RingSeal.column(table, column, *, context)` builds the column from the seal, stored as text and
+  carrying its `writes`, so one object decides what is written and what the rotation may do.
+  `rotate` neither re-seals nor counts a `writes="secret_box"` column, in a run and a dry run
+  alike: `Rotation.held_back` (new, defaulting to empty) names it with `HELD_FOR_ROLLBACK`, and
+  `rotation_command` prints `<table.column>  held back: …`. `key_status` still counts its values
+  `(legacy)`. Flipping the seal to `writes="ring"` (release N+1) rotates the same column list;
+  that flip is also the emergency rotation in release N, giving up the rollback to the release
+  before.
+
+* **metrics (keksdose): `record_missed_job(name)`, a run the scheduler dropped.** keksdose counted
+  APScheduler's `EVENT_JOB_MISSED` as `outcome="missed"` on `<namespace>.job.runs` through the
+  kit's private `_record_job`, and pinned that name in a test: `track_job` measures a run that
+  happened, and a missed one never starts. The public call records what keksdose recorded — the
+  counter, a duration of 0 s, the last success left alone — inert while metrics are off and never
+  raising. keksdose's `metrics.record_missed_job` calls it (or goes) and its test drops the pin.
+
+* **version.router (keksdose): `name` and `description` on `health_router` and `version_router`,
+  so an app's OpenAPI document stays its own.** keksdose kept its `/version` because the kit's
+  endpoint is `version_info`: another operation id (`version_info_api_v1_version_get`) and summary
+  in the document its client types are generated from. `name` is the endpoint's name (the
+  operation id `<name>_<path>_get`, the summary), `description` the operation's (`None`: none;
+  the defaults `HEALTH_DESCRIPTION` and `VERSION_DESCRIPTION`). With `health_router(version=…,
+  description=None)` and `version_router(…, name="version")` keksdose's document is the same to
+  the byte: a test builds keksdose's own routes and models beside the kit's and compares them.
+  The routers are the `fastapi` extra's, imported from the submodule —
+  `from eifi1_server_kit.version.router import health_router, version_router` — and not from
+  `eifi1_server_kit.version`, which stays layer 1 (Pydantic and the standard library).
+
+* **settings (keksdose): `is_deployed` takes `local_origins` and `blank_url`, the two places
+  keksdose's `app_base_url_is_remote` reads a URL otherwise.** keksdose counts only this machine
+  as a laptop — a private address, a `.local` name and a dotless machine name are a deployment
+  (a self-install on a server at home is one nobody watches) — and an empty URL as a laptop; the
+  kit counted the first three as a laptop and the empty URL as a deployment, so keksdose kept its
+  own property for `check_startup` and its engine's `hide_parameters`. `local_origins`
+  (`LocalOrigins`: `"private_network"`, `origin_is_local` as before, or `"this_machine"`:
+  `localhost` and `.localhost`, loopback, `0.0.0.0`/`::`) and `blank_url` (`BlankUrl`:
+  `"deployed"` as before, or `"local"`) make each difference a choice;
+  `is_deployed(url, local_origins="this_machine", blank_url="local")` answers keksdose's table
+  (`test_jwt_secret_gate.py`) unchanged. Beyond it, two kinds of answer move towards "deployed":
+  Cloud Run's variables count besides the URL (`environ={}` keeps the URL alone), and a value set
+  but unreadable (`keksdose.app` without its scheme), which its reading called a laptop, is a
+  deployment either way. Three move towards a laptop, which keksdose's exact set (`localhost`,
+  `127.0.0.1`, `0.0.0.0`, `::1`) called a deployment: a name under `.localhost`
+  (`http://app.localhost:5174`; `localhost.` with its root dot too), any other loopback address
+  (`http://127.0.0.2:8000`, the rest of 127.0.0.0/8) and `::` (`http://[::]:8000`) — each reached
+  from this machine alone, like the four keksdose counted (RFC 6761 for `.localhost`), so a
+  placeholder secret there is no more exposed than on `localhost`. An unknown value is a
+  `ValueError`. The defaults are unchanged.
+
+* **request_log (keksdose): the options keksdose's own line needs, so it can drop its copy.**
+  keksdose kept `infrastructure/request_logger.py` and took only `redact_query` and `redact_body`:
+  the kit's line wrote the route's template and never the address, rated a 4xx and a slow request
+  INFO and logged no traceback, and read its switches once. `RequestLogMiddleware` gains
+  `path=True` (the line's `path`, the path as sent, named by the `message`) with `content_paths`
+  (route templates whose segments are content — a map tile, an unsubscribe token — printed as the
+  template however the path is spelt, a request no route matches included; `…/{token}/all` kept
+  apart); `client=True` (the peer's address as `client`); `errors=True` (the class of the
+  `Exception` the app raised as `error`, and `log_lines` logs its traceback; a cancel names none,
+  under Fixed); `client_errors=True`, `slow_after` and `error_severity="raised"` for keksdose's
+  severity (every 4xx and anything slower a WARNING, an ERROR only when the app raised); and
+  `enabled`, `query`, `body` and `client` as `Switch`es, a bool or a function read on every
+  request. `log_lines(logger, message=access_message)` writes keksdose's shape,
+  `GET /api/v1/x?q=*** -> 200 12.3ms client=… err=… body=…`. All off by default: an app that
+  passes none writes the line as before, but for a cancelled request (under Fixed).
+  keksdose passes its settings, `_CONTENT_PATHS` as three templates, `{"q", "payee", "memo"}` and
+  `_UNLOGGED_BODY_PATHS` (README) and deletes the rest; its method prints as `OTHER` when no route
+  can have it, a body as the route read it (`<N bytes, not read>` when the route never did), and a
+  control character in a path as `%XX`.
+
+* **database (keksdose): jobs on the app's own engine, and the request's session without
+  `app.state.database`.** keksdose kept its `background_session`, `release_for_long_wait`,
+  `get_db_session` and `commit_boundary`: the kit's job session built its engine from the
+  settings, past keksdose's `create_engine` (its SQLite PRAGMAs and busy timeout, its Cloud SQL
+  socket, its `hide_parameters` rule, and the guard its tests put on that function), and the
+  kit's request dependencies read `app.state.database`, which keksdose's module-level factory,
+  rebound per test, is not. `background_session(engine_factory=…, prepare=…)` builds the job's
+  engine with the app's function, looked up when the job starts, and runs `prepare` on the new
+  session first (keksdose's RLS bypass); the block disposes the engine and
+  `release_for_long_wait` lets its connection go, as with the settings, which still work as
+  before (`prepare` too). `database.dependencies.session_dependencies(sessions)` →
+  `SessionDependencies`: `db_session`, `commit_boundary`, `request_unit_of_work` and
+  `request_session` over the app's own session factory, asked on every request.
+
+* **assistant (keksdose): the service and the routes can answer as keksdose's did.** keksdose took
+  the corpus, Gemini and the price book (0.34) and kept its service, router and wire, because the
+  kit's would change what its users and its API see. Each difference is an option now, the kit's
+  behaviour the default: `AssistantService(fill_empty_answers=False)` stores an empty answer as the
+  model gave it (the kit's: `texts.no_match`, not answered); `AssistantService(coded_refusals=False)`
+  answers a refusal with its status and sentence alone, `{"detail": …}`, as keksdose's
+  `HTTPException`s did — `AssistantError(…, coded=False)`, whose code stays on the exception, and
+  `contract_error_response` leaves out the code and `extra` of any refusal whose `coded` is false;
+  `AssistantDeps(locale_max_length=None)` takes a thread's `?locale=` of any length (the kit's: 10,
+  a longer one a 422); and `AssistantWire.ask_body` is the body `POST /ask` reads, an app's subclass
+  of `AssistantAsk` (keksdose's holds `locale` to 8 characters).
+
+* **assistant (keksdose): its OpenAPI document and its answers stay its own.** keksdose's port
+  onto 0.35.0.dev1's service, routes and wire worked, but its document — its client types are
+  generated from it — and a few answers moved. Each is an option now, the kit's default unchanged
+  (a test pins the default document as 0.35.0.dev1 built it): `AssistantStatusBase`, the status
+  without `ai`, which keksdose's `data_*` status subclasses (the service fills `ai` only into an
+  `AssistantStatus`); `AssistantWire.link`, the class `link_for` builds, so keksdose's own
+  `AssistantLink`, named by its message model, carries its description into the document;
+  `AssistantService.offered(user)`, the status's `enabled` (the switch, a refused demo session),
+  which keksdose's `status_extra` asks instead of repeating the rule; and
+  `AssistantService(log_model_failures=False)`, a failed model answered from the corpus without
+  the kit's WARNING (keksdose records its metric alone). On the routes: `AssistantDeps.operations`
+  (`AssistantOperations` of `AssistantOperation(name, description=None)` for `status`,
+  `list_threads`, `read_thread`, `ask` and `delete_thread`), each route's name — its operation id
+  and summary — and description, the kit's by default (the endpoints lost their docstrings, which
+  FastAPI would put in place of a `None`); `AssistantDeps.after_status`, the app's own router put
+  right after `GET /status` under the kit's prefix, tags and guards, where keksdose's
+  `PUT /data-consent` sat in its document; and a `toolkit` dependency may answer a function of the
+  validated body (`wire.ask_body`) instead of a `Toolkit`, so keksdose's tools write their
+  headlines in the ask's `locale` without declaring the body under the kit's parameter name —
+  which also read it twice, a malformed body's errors listed twice in the 422. With
+  `operations`, `after_status`, `wire` (its status on `AssistantStatusBase`, its `link`, its
+  `ask_body`) and `locale_max_length=None`, keksdose's document is the same to the byte — a test
+  builds keksdose's own routes and models beside the kit's and compares them —, and with the
+  service's three switches off its answers are its own. One thing moves for keksdose and stays: a
+  thread's `last_message_at` is the answer's time, where keksdose's was the question's.
+
+### Changed
+
+* **version: the wire shapes write keksdose's schemas into the OpenAPI document.**
+  `HealthResponse.status` is required in an answer's schema, without a default (keksdose's
+  `status: str`), while `HealthResponse(version=…)` still builds with `"ok"`; `HealthResponse`,
+  `VersionResponse`, `ChangelogVersion` and `ChangelogSection` carry no description in the
+  document (their docstrings stay in the code); `VERSION_DESCRIPTION` breaks its line where
+  keksdose's does. No answer changes. **Kurvenschmiede**, the one app on `health_router`, sees its
+  document's `HealthResponse` lose its description and list `status` as required without
+  `"default": "ok"`; kastlan and Staunlabor answer `/health` themselves, and no app mounts
+  `version_router` yet.
+
+* **assistant: `POST /assistant/ask` signs in and reads its body before the switch.** The switch
+  was a route dependency, checked first: a switched-off install answered an anonymous ask 404
+  where keksdose's own answered 401, and a malformed body 404 where it answered 422. It is
+  checked once the user and the body are resolved, so the order is 401, 422, then 404 — then the
+  `ask_guards` (402) and the toolkit, as before; a lapsed account's ask while off is still the
+  404. No app mounts the kit's assistant routes yet (kastlan's port is paused); the README
+  described the switch first, and now describes this order.
+
+### Fixed
+
+* **request_log: a cancelled request is the client's 499 at INFO, not a server error.**
+  `RequestLogMiddleware` took every `BaseException` for a crash, so the `asyncio.CancelledError` of
+  a client that hung up or a server that stops was written as `500` at ERROR — and, with this
+  release's `errors=True`, as `err=CancelledError` with a traceback through `log_lines`: an error
+  alert could fire on a closed tab. An `Exception` is written as before (500 when nothing was sent,
+  its `error`, its traceback). Anything else — a `CancelledError`, `KeyboardInterrupt`,
+  `SystemExit` — is a request its client never got an answer to: `CLIENT_CLOSED_REQUEST` (499) when
+  no answer had started, else the answer's status; rated as a request that did not raise (INFO,
+  unless it was slower than `slow_after` or an answered status says otherwise; `client_errors`
+  passes a 499 by, no answer of the app's); no `error`, no traceback; and the exception goes on.
+  The line now agrees with `MetricsMiddleware`'s counter, which already counted a cancel as 499
+  before the answer and its status after it: `CLIENT_CLOSED_REQUEST` moves to `request_log`, and
+  `metrics` re-exports it. **Who it reaches**: no app runs the kit's middleware yet. Staunlabor
+  keeps its own `staunlabor/request_log.py` (with the same `500` written in a `finally`, its own to
+  fix), Kurvenschmiede and kastlan write no request line through it, and keksdose, moving to it
+  with this release, wrote no line for a cancelled request; the kit's writes `-> 499` at INFO. An
+  app that adopts it from here on counts a closed tab as no 5xx.
+
+### CI
+
+* **ty: Astral's type checker on trial beside mypy (Marcel, 2026-12-04).** `ty==1.1.0` in the
+  dev group and `[tool.ty]` (the files, Python and environment mypy checks; google-cloud-storage
+  read as Any, as mypy's `ignore_missing_imports` does). `scripts/check.sh` runs `ty check`
+  after mypy and prints what it finds without failing; mypy `--strict` stays the gate until the
+  decision. `src` is clean: the context managers are annotated `Generator`/`AsyncGenerator`
+  (typeshed deprecates `Iterator` there), the feedback store's ordering helpers keep their
+  query's columns (SQLAlchemy 2.1's `Select[Any]` is one column), two value-or-function reads
+  test the value's type instead of `callable()`, and the lines both checkers object to on
+  purpose — FastAPI annotations built from the app's models, the type-variable defaults — carry
+  ty's own `# ty: ignore[…]` beside mypy's. No behaviour changes.
+
 ## [0.34.2] (2026-12-04)
 
 ### Fixed
