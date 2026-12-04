@@ -3286,7 +3286,7 @@ app.add_middleware(  # keksdose's own line (0.35): the path, the address, its se
 | Field | What |
 |---|---|
 | `route` | The matched route's TEMPLATE (`/api/v1/feedback/{feedback_id}`, also for an included router on FastAPI 0.15x: `route_template(scope)`), never the path as sent — a path can carry an id, a place or a token; `unmatched` (`UNMATCHED`) for a request no route matched |
-| `method`, `status` | `OTHER` for a method no route can have; 500 when the app raised before it answered |
+| `method`, `status` | `OTHER` for a method no route can have; 500 when the app raised before it answered; `CLIENT_CLOSED_REQUEST` (499) when it was cancelled before (0.35: below the table) |
 | `severity`, `message` | ERROR for a 5xx, WARNING for a 429, else INFO; `"GET /api/v1/x/{id} 200 12 ms"`. keksdose's rule (0.35) is three options: `client_errors=True` (every 4xx a WARNING), `slow_after=1.0` (a request over a second a WARNING at least), `error_severity="raised"` (an ERROR only when the app raised; a 5xx it answered itself, its 502 for an address service that did not answer, a WARNING) |
 | `duration_ms`, `cpu_ms` | The time in the app, and its share of the process's CPU (`CpuShares`: each stretch divided among the requests in flight, so the shares add up to what the instance used) |
 | `event`, `cold`, `budget_refused` | `api_request` (`EVENT`), the first request this middleware saw (a fresh instance), a 429 the app answered itself |
@@ -3295,7 +3295,7 @@ app.add_middleware(  # keksdose's own line (0.35): the path, the address, its se
 | `body` (`body=True`) | A POST's, PUT's or PATCH's JSON body up to 1 MB, as the route read it (a tee on `receive`: nothing read for the log alone), `redact_body`-ed on parsed JSON and cut at 1,000 characters; otherwise `<N bytes, not JSON>` or `<N bytes, not read>`; `<not logged>` under `unlogged_bodies` (a prefix, slashes squeezed, any case) |
 | `path` (`path=True`, 0.35) | The path as sent, which the `message` then names in place of the template (keksdose logs it on purpose). A path under one of `content_paths` — route templates whose segments are content: a map tile's `{z}/{x}/{y}` (a place), an unsubscribe link's `{token}` (a credential) — prints as that template however it is spelt, matched by the template's head (up to its first `{`) as a prefix, slashes squeezed, any case, so a request no route matches cannot print it either; templates under one head part by their literal ends (`…/{token}/all` apart from `…/{token}`). A control character prints as `%XX` |
 | `client` (`client=True`, 0.35) | The address the request came from (the ASGI server's peer; `?` without one) |
-| `error` (`errors=True`, 0.35) | The class of the exception the app raised; `log_lines` logs the line with its traceback |
+| `error` (`errors=True`, 0.35) | The class of the `Exception` the app raised; `log_lines` logs the line with its traceback. A cancel has none |
 
 `root` is the prefix covered (`"/api"`; `None` for every request). `write` takes each line:
 `json_lines(stream=None)` (the default: one JSON object per line on standard output, which Cloud
@@ -3309,6 +3309,14 @@ request through with no line. **By default no address, no path, no header, no id
 privacy policy names what the log holds, and the per-address budget's key is the limiter's.
 `client=True` and `path=True` are for an app whose policy names them (keksdose's). The error
 handlers (`errors`, `unhandled_errors=True`) name a crash's route by the same template.
+
+**A cancel is no server error** (0.35). A `BaseException` that is no `Exception` — the
+`asyncio.CancelledError` of a client that hung up or a server that stops, a `KeyboardInterrupt` —
+writes the line of a request its client never got an answer to: `CLIENT_CLOSED_REQUEST` (499), or
+the status of an answer that had started; rated as a request that did not raise (INFO, unless it
+was slower than `slow_after` or an answered status says otherwise; `client_errors` passes a 499
+by), with no `error` and so no traceback; then it goes on. `MetricsMiddleware` counts it the same
+way. Before 0.35 such a request was a `500` at ERROR.
 
 ### `eifi1_server_kit.metrics`
 
@@ -3392,7 +3400,7 @@ and the method `OTHER` for one no route can have (`request_log.method_label`): a
 counts, never the number of series. Latency is not split by status (that multiplies the
 histogram's series for a percentile nobody reads); the status is on the counter. A client gone
 before the answer is `CLIENT_CLOSED_REQUEST` (499), not a 5xx; a cancel after the answer started
-keeps its status.
+keeps its status — as the request log's line has it (0.35).
 
 **Jobs**: `async with track_job("fx_refresh") as run:` measures one run and raises what it
 raises; afterwards `run` (`TrackedJob`) holds `outcome`, `seconds` and `error` for the app's own

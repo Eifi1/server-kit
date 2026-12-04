@@ -74,14 +74,15 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `path=True` (the line's `path`, the path as sent, named by the `message`) with `content_paths`
   (route templates whose segments are content — a map tile, an unsubscribe token — printed as the
   template however the path is spelt, a request no route matches included; `…/{token}/all` kept
-  apart); `client=True` (the peer's address as `client`); `errors=True` (the raised exception's
-  class as `error`, and `log_lines` logs its traceback); `client_errors=True`, `slow_after` and
-  `error_severity="raised"` for keksdose's severity (every 4xx and anything slower a WARNING, an
-  ERROR only when the app raised); and `enabled`, `query`, `body` and `client` as `Switch`es, a
-  bool or a function read on every request. `log_lines(logger, message=access_message)` writes
-  keksdose's shape, `GET /api/v1/x?q=*** -> 200 12.3ms client=… err=… body=…`. All off by
-  default: kastlan's, Kurvenschmiede's and Staunlabor's lines do not change. keksdose passes its
-  settings, `_CONTENT_PATHS` as three templates, `{"q", "payee", "memo"}` and
+  apart); `client=True` (the peer's address as `client`); `errors=True` (the class of the
+  `Exception` the app raised as `error`, and `log_lines` logs its traceback; a cancel names none,
+  under Fixed); `client_errors=True`, `slow_after` and `error_severity="raised"` for keksdose's
+  severity (every 4xx and anything slower a WARNING, an ERROR only when the app raised); and
+  `enabled`, `query`, `body` and `client` as `Switch`es, a bool or a function read on every
+  request. `log_lines(logger, message=access_message)` writes keksdose's shape,
+  `GET /api/v1/x?q=*** -> 200 12.3ms client=… err=… body=…`. All off by default: kastlan's,
+  Kurvenschmiede's and Staunlabor's lines do not change but for a cancelled request (under Fixed).
+  keksdose passes its settings, `_CONTENT_PATHS` as three templates, `{"q", "payee", "memo"}` and
   `_UNLOGGED_BODY_PATHS` (README) and deletes the rest; its method prints as `OTHER` when no route
   can have it, a body as the route read it (`<N bytes, not read>` when the route never did), and a
   control character in a path as `%XX`.
@@ -123,6 +124,25 @@ entry in the Conventional Commit; this file is assembled from them at release.
   document's `HealthResponse` lose its description and list `status` as required without
   `"default": "ok"`; kastlan and Staunlabor answer `/health` themselves, and no app mounts
   `version_router` yet.
+
+### Fixed
+
+* **request_log: a cancelled request is the client's 499 at INFO, not a server error.**
+  `RequestLogMiddleware` took every `BaseException` for a crash, so the `asyncio.CancelledError` of
+  a client that hung up or a server that stops was written as `500` at ERROR — and, with this
+  release's `errors=True`, as `err=CancelledError` with a traceback through `log_lines`: an error
+  alert could fire on a closed tab. An `Exception` is written as before (500 when nothing was sent,
+  its `error`, its traceback). Anything else — a `CancelledError`, `KeyboardInterrupt`,
+  `SystemExit` — is a request its client never got an answer to: `CLIENT_CLOSED_REQUEST` (499) when
+  no answer had started, else the answer's status; rated as a request that did not raise (INFO,
+  unless it was slower than `slow_after` or an answered status says otherwise; `client_errors`
+  passes a 499 by, no answer of the app's); no `error`, no traceback; and the exception goes on.
+  The line now agrees with `MetricsMiddleware`'s counter, which already counted a cancel as 499
+  before the answer and its status after it: `CLIENT_CLOSED_REQUEST` moves to `request_log`, and
+  `metrics` re-exports it. **What moves for every app**: kastlan's, Kurvenschmiede's and
+  Staunlabor's lines for a cancelled request were `500` at ERROR since the middleware came in (0.33)
+  and are now `499` at INFO, so a log-based metric or alert on a 5xx counts fewer; keksdose's own
+  middleware wrote no line for one, and the kit's writes `-> 499` at INFO.
 
 ### CI
 

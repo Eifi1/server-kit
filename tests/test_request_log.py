@@ -5,6 +5,7 @@ nothing of the visitor.
 No ``from __future__ import annotations``: the routes below are read by FastAPI.
 """
 
+import asyncio
 import io
 import json
 import logging
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse
 from starlette.applications import Starlette
 
 from eifi1_server_kit.request_log import (
+    CLIENT_CLOSED_REQUEST,
     EVENT,
     FREE_TEXT_QUERY_KEYS,
     UNMATCHED,
@@ -494,6 +496,85 @@ async def test_an_error_names_its_class_and_log_lines_logs_its_traceback(caplog:
     plain: list[RequestLogLine] = []
     await _send(_app(plain), "GET", "/api/v1/things/1/crash")
     assert "error" not in plain[0]
+
+
+# --- a cancel (0.35): the client hung up or the server stops, which is no server error ---------
+
+
+def _raising(error: BaseException, *, answer_first: bool) -> Any:
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        if answer_first:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise error
+
+    return app
+
+
+async def _drive(middleware: RequestLogMiddleware) -> None:
+    scope = {"type": "http", "method": "GET", "path": "/api/v1/things/1", "query_string": b"", "headers": []}
+
+    async def receive() -> Any:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: Any) -> None:
+        return None
+
+    await middleware(scope, receive, send)
+
+
+@pytest.mark.parametrize("error_severity", ["5xx", "raised"])
+async def test_a_cancel_is_a_499_info_line_with_no_error_and_goes_on(
+    error_severity: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A cancel before the answer is the client's 499, after it the answer's status; neither is
+    an ERROR, names an error or logs a traceback. What the app raises is as before."""
+    lines: list[RequestLogLine] = []
+    writer = log_lines(logging.getLogger("demoapp.request"), message=access_message)
+
+    def both(line: RequestLogLine) -> None:
+        lines.append(line)
+        writer(line)
+
+    def middleware(error: BaseException, *, answer_first: bool = False) -> RequestLogMiddleware:
+        app = _raising(error, answer_first=answer_first)
+        return RequestLogMiddleware(app, write=both, errors=True, error_severity=error_severity)
+
+    with caplog.at_level(logging.INFO, logger="demoapp.request"):
+        with pytest.raises(asyncio.CancelledError):
+            await _drive(middleware(asyncio.CancelledError()))
+        with pytest.raises(asyncio.CancelledError):
+            await _drive(middleware(asyncio.CancelledError(), answer_first=True))
+        with pytest.raises(RuntimeError):
+            await _drive(middleware(RuntimeError("down")))
+    gone, answered, crashed = lines
+    assert (gone["status"], gone["severity"], gone["budget_refused"]) == (CLIENT_CLOSED_REQUEST, "INFO", False)
+    assert (answered["status"], answered["severity"]) == (200, "INFO")
+    assert "error" not in gone and "error" not in answered
+    assert (crashed["status"], crashed["severity"], crashed["error"]) == (500, "ERROR", "RuntimeError")
+    records = caplog.records
+    assert [(record.levelno, record.exc_info) for record in records[:2]] == [(logging.INFO, None)] * 2
+    assert records[0].getMessage() == f"GET unmatched -> 499 {gone['duration_ms']:.1f}ms"
+    assert records[2].levelno == logging.ERROR
+    assert records[2].exc_info and isinstance(records[2].exc_info[1], RuntimeError)
+
+
+async def test_keksdose_s_rule_rates_a_cancel_as_a_request_that_did_not_raise() -> None:
+    """A 499 is no answer of the app's, so ``client_errors`` passes it by; a cancel after more
+    than ``slow_after`` is still slow."""
+    lines: list[RequestLogLine] = []
+    ticks = iter([10.0, 10.2, 20.0, 21.5])
+    middleware = RequestLogMiddleware(
+        _raising(asyncio.CancelledError(), answer_first=False),
+        write=lines.append,
+        client_errors=True,
+        slow_after=1.0,
+        error_severity="raised",
+        clock=lambda: next(ticks),
+    )
+    for _ in range(2):
+        with pytest.raises(asyncio.CancelledError):
+            await _drive(middleware)
+    assert [(line["status"], line["severity"]) for line in lines] == [(499, "INFO"), (499, "WARNING")]
 
 
 def test_access_message_names_the_route_without_a_path() -> None:

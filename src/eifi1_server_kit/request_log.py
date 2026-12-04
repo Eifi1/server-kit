@@ -39,6 +39,7 @@ from typing import Literal, TextIO
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 __all__ = [
+    "CLIENT_CLOSED_REQUEST",
     "EVENT",
     "FREE_TEXT_QUERY_KEYS",
     "SECRET_KEYS",
@@ -60,6 +61,10 @@ __all__ = [
 EVENT = "api_request"
 #: The route of a request no route matched: its path is the sender's own text, never written.
 UNMATCHED = "unmatched"
+#: The status of a request whose client went away before it was answered (nginx's): a person
+#: closing a tab is not a server error and must never page anyone. The request log's and
+#: :class:`~eifi1_server_kit.metrics.MetricsMiddleware`'s, which re-exports it.
+CLIENT_CLOSED_REQUEST = 499
 #: One request's line, as the writer gets it.
 type RequestLogLine = dict[str, object]
 #: An on/off option read on EVERY request: a bool, or a function the middleware asks each time
@@ -354,11 +359,12 @@ class RequestLogMiddleware:
     The line: ``severity`` (ERROR for a 5xx, WARNING for a 429, else INFO), ``message``
     (``"GET /api/v1/x/{id} 200 12 ms"``), ``event`` (:data:`EVENT`), ``route`` (the template, or
     :data:`UNMATCHED`), ``method`` (``OTHER`` for one no route can have), ``status`` (500 when the
-    app raised before it answered), ``duration_ms``, ``cpu_ms`` (:class:`CpuShares`), ``cold``
-    (the first request this middleware saw: one app per process, so the request that met a fresh
-    instance), ``budget_refused`` (a 429 the app answered itself — a per-address budget), each of
-    ``flags`` (``{"cached": ("x-app-cache", "hit")}``: true when the answer carries that header
-    with that value), and, switched on:
+    app raised before it answered, :data:`CLIENT_CLOSED_REQUEST` when it was cancelled before),
+    ``duration_ms``, ``cpu_ms`` (:class:`CpuShares`), ``cold`` (the first request this middleware
+    saw: one app per process, so the request that met a fresh instance), ``budget_refused`` (a 429
+    the app answered itself — a per-address budget), each of ``flags`` (``{"cached":
+    ("x-app-cache", "hit")}``: true when the answer carries that header with that value), and,
+    switched on:
 
     * ``query=True`` — the query string through :func:`redact_query` (``secret_keys``,
       ``free_text_keys``), when there is one;
@@ -386,11 +392,18 @@ class RequestLogMiddleware:
     read on every request (keksdose's settings, which a test flips). Off, ``enabled`` passes the
     request through with no line.
 
-    The severity (0.35): ``client_errors=True`` makes every 4xx a WARNING, not only a 429;
-    ``slow_after`` (seconds) makes a request that took longer a WARNING at least;
+    The severity (0.35): ``client_errors=True`` makes every 4xx the app answered a WARNING, not
+    only a 429; ``slow_after`` (seconds) makes a request that took longer a WARNING at least;
     ``error_severity="raised"`` makes only a request the app raised on an ERROR, and a 5xx it
     answered itself (keksdose's 502 for an address service that did not answer) a WARNING.
     keksdose's rule is all three.
+
+    **A cancel is no server error** (0.35): a ``BaseException`` that is no ``Exception`` — the
+    ``asyncio.CancelledError`` of a client that hung up or a server that stops, a
+    ``KeyboardInterrupt`` — writes the line of a request its client never got an answer to,
+    :data:`CLIENT_CLOSED_REQUEST` (499), or the status of an answer that had started; rated as a
+    request that did not raise (INFO, unless it was slow or an answer's status says otherwise), with
+    no ``error`` and so no traceback; then it goes on. An ``Exception`` is the raised request above.
 
     ``root`` is the prefix the log covers (``None``: every HTTP request); ``write`` takes each
     line (:func:`json_lines` by default, :func:`log_lines` for ``logging``).
@@ -453,14 +466,15 @@ class RequestLogMiddleware:
         cold = not self._served
         self._served = True
         status = 500  # what the client gets when the app raises before it answers
+        answered = False
         flagged: dict[str, bool] = dict.fromkeys(self._flags, False)
         body = _BodyNote(scope, self._unlogged) if scope.get("method") in _WRITES and _on(self._body) else None
         request = _Request(query=_on(self._query), client=_on(self._client), cold=cold, body=body)
 
         async def noting_send(message: Message) -> None:
-            nonlocal status
+            nonlocal status, answered
             if message["type"] == "http.response.start":
-                status = message["status"]
+                status, answered = message["status"], True
                 headers = message.get("headers", [])
                 for name, (header, value) in self._flags.items():
                     flagged[name] = any(key.lower() == header and got == value for key, got in headers)
@@ -470,21 +484,28 @@ class RequestLogMiddleware:
         mark = self._cpu.enter()
         try:
             await self.app(scope, body.tee(receive) if body is not None else receive, noting_send)
-        except BaseException as exc:
+        except Exception as exc:
             # Written while the exception is being handled, so a writer can log its traceback.
             seconds, cpu_seconds = self._clock() - started, self._cpu.leave(mark)
-            self._write(self._line(scope, request, status, seconds, cpu_seconds, flagged, exc))
+            self._write(self._line(scope, request, status, answered, seconds, cpu_seconds, flagged, exc))
+            raise
+        except BaseException:
+            # A cancel (the client hung up, the server stops) is no Exception and no server error:
+            # a request its client never got an answer to, unless one had started, and no error.
+            seconds, cpu_seconds = self._clock() - started, self._cpu.leave(mark)
+            status = status if answered else CLIENT_CLOSED_REQUEST
+            self._write(self._line(scope, request, status, answered, seconds, cpu_seconds, flagged, None))
             raise
         seconds, cpu_seconds = self._clock() - started, self._cpu.leave(mark)
-        self._write(self._line(scope, request, status, seconds, cpu_seconds, flagged, None))
+        self._write(self._line(scope, request, status, answered, seconds, cpu_seconds, flagged, None))
 
-    def _severity(self, status: int, seconds: float, raised: bool) -> str:
+    def _severity(self, status: int, answered: bool, seconds: float, raised: bool) -> str:
         if raised if self._error_on_raise else status >= 500:
             return "ERROR"
         if (
             status == 429
             or status >= 500
-            or (self._client_errors and status >= 400)
+            or (self._client_errors and answered and status >= 400)
             or (self._slow_after is not None and seconds > self._slow_after)
         ):
             return "WARNING"
@@ -495,6 +516,7 @@ class RequestLogMiddleware:
         scope: Scope,
         request: _Request,
         status: int,
+        answered: bool,
         seconds: float,
         cpu_seconds: float,
         flagged: Mapping[str, bool],
@@ -505,7 +527,7 @@ class RequestLogMiddleware:
         method = method_label(scope["method"])
         duration_ms = round(seconds * 1000, 1)
         line: RequestLogLine = {
-            "severity": self._severity(status, seconds, raised is not None),
+            "severity": self._severity(status, answered, seconds, raised is not None),
             "message": f"{method} {route if path is None else path} {status} {duration_ms:.0f} ms",
             "event": EVENT,
             "route": route,

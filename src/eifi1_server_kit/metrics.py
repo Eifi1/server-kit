@@ -86,7 +86,7 @@ except ImportError as exc:
     ) from exc
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from eifi1_server_kit.request_log import UNMATCHED, method_label, route_template
+from eifi1_server_kit.request_log import CLIENT_CLOSED_REQUEST, UNMATCHED, method_label, route_template
 
 if TYPE_CHECKING:
     from opentelemetry.metrics import Counter as OtelCounter
@@ -144,10 +144,6 @@ HTTP_BUCKETS = (0.01, 0.05, 0.1, 0.5, 1.0, 5.0)
 JOB_BUCKETS = (0.1, 0.5, 1.0, 5.0, 15.0, 60.0, 300.0, 900.0)
 #: ``<namespace>.db.query.duration``'s boundaries.
 DB_BUCKETS = (0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1.0, 5.0)
-
-#: The status of a request whose client went away before it was answered (nginx's): a person
-#: closing a tab is not a server error and must never page anyone.
-CLIENT_CLOSED_REQUEST = 499
 
 _NAMESPACE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _QUERY_STARTED = "eifi1_server_kit.metrics.query_started"
