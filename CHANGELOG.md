@@ -132,7 +132,21 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `AssistantService.offered(user)`, the status's `enabled` (the switch, a refused demo session),
   which keksdose's `status_extra` asks instead of repeating the rule; and
   `AssistantService(log_model_failures=False)`, a failed model answered from the corpus without
-  the kit's WARNING (keksdose records its metric alone).
+  the kit's WARNING (keksdose records its metric alone). On the routes: `AssistantDeps.operations`
+  (`AssistantOperations` of `AssistantOperation(name, description=None)` for `status`,
+  `list_threads`, `read_thread`, `ask` and `delete_thread`), each route's name — its operation id
+  and summary — and description, the kit's by default (the endpoints lost their docstrings, which
+  FastAPI would put in place of a `None`); `AssistantDeps.after_status`, the app's own router put
+  right after `GET /status` under the kit's prefix, tags and guards, where keksdose's
+  `PUT /data-consent` sat in its document; and a `toolkit` dependency may answer a function of the
+  validated body (`wire.ask_body`) instead of a `Toolkit`, so keksdose's tools write their
+  headlines in the ask's `locale` without declaring the body under the kit's parameter name —
+  which also read it twice, a malformed body's errors listed twice in the 422. With
+  `operations`, `after_status`, `wire` (its status on `AssistantStatusBase`, its `link`, its
+  `ask_body`) and `locale_max_length=None`, keksdose's document is the same to the byte — a test
+  builds keksdose's own routes and models beside the kit's and compares them —, and with the
+  service's three switches off its answers are its own. One thing moves for keksdose and stays: a
+  thread's `last_message_at` is the answer's time, where keksdose's was the question's.
 
 ### Changed
 
@@ -145,6 +159,14 @@ entry in the Conventional Commit; this file is assembled from them at release.
   document's `HealthResponse` lose its description and list `status` as required without
   `"default": "ok"`; kastlan and Staunlabor answer `/health` themselves, and no app mounts
   `version_router` yet.
+
+* **assistant: `POST /assistant/ask` signs in and reads its body before the switch.** The switch
+  was a route dependency, checked first: a switched-off install answered an anonymous ask 404
+  where keksdose's own answered 401, and a malformed body 404 where it answered 422. It is
+  checked once the user and the body are resolved, so the order is 401, 422, then 404 — then the
+  `ask_guards` (402) and the toolkit, as before; a lapsed account's ask while off is still the
+  404. No app mounts the kit's assistant routes yet (kastlan's port is paused); the README
+  described the switch first, and now describes this order.
 
 ### Fixed
 

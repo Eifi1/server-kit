@@ -13,7 +13,7 @@ from typing import Annotated, Any
 
 import httpx
 import pytest
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import APIRouter, FastAPI, Header, HTTPException
 from pydantic import Field
 
 from eifi1_server_kit.app_routes import mount
@@ -261,6 +261,67 @@ async def test_while_off_only_the_status_answers(client: Sign, world: World) -> 
     ):
         assert response.status_code == 404 and response.json()["code"] == "assistant_disabled"
     assert world.toolkits == []
+
+
+async def test_an_ask_while_off_signs_in_and_reads_its_body_first(client: Sign, world: World) -> None:
+    """0.35, keksdose's order: the sign-in, the body, then the switch — a switched-off install
+    tells an anonymous caller to sign in and a malformed body that it is one (each was a 404)."""
+    world.enabled = False
+    assert (await client("nobody").post(ASK, json={"question": "hi"})).status_code == 401
+    malformed = await client("ada").post(ASK, json={"question": ""})
+    assert malformed.status_code == 422 and [error["loc"] for error in malformed.json()["detail"]] == [
+        ["body", "question"]
+    ]
+    assert world.model.calls == [] and world.store.entries == []
+
+
+async def test_a_toolkit_may_be_a_function_of_the_validated_body(client: Sign, world: World) -> None:
+    """0.35: keksdose's tools write their headlines in the ask's ``locale``. Its toolkit
+    dependency answers a function of the body — the app's ``ask_body``, read once — called once
+    the switch and the ask guards have let the question through."""
+
+    class KeksdoseAsk(AssistantAsk):
+        locale: str = Field(default="en", max_length=8)
+
+    seen: list[AssistantAsk] = []
+
+    async def toolkit(x_data: Annotated[str | None, Header()] = None) -> Callable[[AssistantAsk], Toolkit[Any]]:
+        def for_ask(body: AssistantAsk) -> Toolkit[Any]:
+            seen.append(body)
+            return Toolkit.granted([], DataAccess(False, x_data or "opted_out"), body.locale)
+
+        return for_ask
+
+    world.wire = AssistantWire(ask_body=KeksdoseAsk)
+    app = app_for(world, toolkit=toolkit)
+    ada, bo = client("ada", app), client("bo", app)
+    assert (await ada.post(ASK, json={"question": "hi", "locale": "de-CH"})).status_code == 201
+    assert isinstance(seen[0], KeksdoseAsk) and world.model.calls[0].toolkit.context == "de-CH"
+    malformed = await ada.post(ASK, json={"question": "", "locale": "zh-Hant-TW"})
+    assert malformed.status_code == 422, "each error once: the body is read in one place"
+    assert sorted(error["loc"][-1] for error in malformed.json()["detail"]) == ["locale", "question"]
+    world.lapsed.add(2)
+    assert (await bo.post(ASK, json={"question": "hi"})).status_code == 402
+    world.enabled = False
+    assert (await ada.post(ASK, json={"question": "hi"})).status_code == 404
+    assert len(seen) == 1
+
+
+async def test_the_apps_own_routes_follow_the_status_behind_the_guards(client: Sign, world: World) -> None:
+    """0.35, ``after_status``: keksdose's ``PUT /data-consent`` on the kit's prefix and tags, its
+    guards in front, answering while the switch is off as the status does."""
+    consent = APIRouter()
+
+    @consent.put("/data-consent")
+    async def set_data_consent() -> dict[str, bool]:
+        return {"data_opt_in": True}
+
+    world.enabled = False
+    app = app_for(world, after_status=consent)
+    answered = await client("ada", app).put("/api/v1/assistant/data-consent")
+    assert answered.status_code == 200 and answered.json() == {"data_opt_in": True}
+    assert world.guarded == 1
+    assert list(app.openapi()["paths"])[:2] == ["/api/v1/assistant/status", "/api/v1/assistant/data-consent"]
 
 
 async def test_kastlans_integer_ids_and_role_gated_links(client: Sign) -> None:

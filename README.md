@@ -3533,7 +3533,7 @@ the kit's (keksdose's `PUT /assistant/data-consent`, its admin transcripts).
 | Texts | `AssistantTexts` (keksdose's sentences in en/de/fr/it, picked with `mail.pick`; `refusals` by reason, the app's), `DEFAULT_TEXTS` |
 | Wire shapes | keksdose's, names and fields: `AssistantAsk` (`question` 1–500, `locale` "en"), `AssistantLink(topic_id, title, route, tour_id)`, `AssistantMessageOut` (`role`, `link`, `data_question`, `used_data`, `tools_used`, `answered`), `AssistantThreadRow`, `AssistantThreadDetail` (flat, with `messages`), `AssistantThreadsResponse` (`{threads}`), `AssistantAskResponse` (`{thread, question, answer}`), `AssistantStatus` (`enabled`, `remaining`, `limit`, `ai`) on `AssistantStatusBase` (0.35: the three without `ai`, for a client that never had it), `AssistantWire` (an app's subclasses: one id type, its status fields; 0.35: `ask_body`, the body `POST /ask` reads — keksdose's `locale` holds 8 characters —, `link`, the class `link_for` builds, so the app's own description of it is the document's, and a `status` on `AssistantStatusBase`), `MAX_QUESTION` |
 | Refusals | `AssistantError(code, *, limit=None, coded=True)`: `assistant_disabled` 404, `assistant_not_found` 404, `assistant_empty_question` 400, `assistant_demo_refused` 403, `assistant_quota` 429 (`limit` on the answer) — answered by `install_contract_error_handlers`; `coded=False` (0.35, the service's `coded_refusals=False`) answers the sentence alone and keeps the code on the exception |
-| Routes (`assistant.router`) | `AssistantDeps(service=, user=, toolkit=, status_extra=, guards=(), ask_guards=(), thread_id_type=uuid.UUID, wire=, locale_max_length=10)` (`None`, 0.35: the thread's `?locale=` of any length, keksdose's), `assistant_router(deps, *, prefix="/assistant", tags=("assistant",))` → a `DeferredRouter`: `GET /status` (answers while off), `GET /threads`, `GET /threads/{id}?locale=`, `POST /ask?thread_id=` (201; the switch, then `ask_guards` — the billing gate —, then the app's `toolkit`), `DELETE /threads/{id}` (204) |
+| Routes (`assistant.router`) | `AssistantDeps(service=, user=, toolkit=, status_extra=, guards=(), ask_guards=(), thread_id_type=uuid.UUID, wire=, locale_max_length=10, operations=AssistantOperations(), after_status=None)` — 0.35: `locale_max_length=None` takes the thread's `?locale=` of any length (keksdose's); `toolkit` may answer, instead of a `Toolkit`, a function of the validated body (a `wire.ask_body`) answering one, for tools that need the question (keksdose's headlines in the ask's `locale`; not a dependency on the body, which FastAPI would validate once per reader, listing a malformed body's errors as often); a `status_extra` field that answers only while the feature is offered asks `service.offered(user)`; `operations` holds the five routes' `AssistantOperation(name, description=None)` — the operation id `<name>_<path>_<method>`, the summary and the description, the kit's by default (`status`, `list_threads`, `read_thread`, `ask`, `delete_thread`); `after_status` is the app's own router, with no prefix or tags of its own, put right after `GET /status` under the kit's prefix, tags and `guards` (keksdose's `PUT /data-consent`). `assistant_router(deps, *, prefix="/assistant", tags=("assistant",))` → a `DeferredRouter` (built at once with an `after_status`): `GET /status` (answers while off), `GET /threads`, `GET /threads/{id}?locale=`, `POST /ask?thread_id=` (201; the sign-in, the body, the switch — 401, 422, then 404, keksdose's order, 0.35; the switch came first —, then `ask_guards` — the billing gate —, then the app's `toolkit`), `DELETE /threads/{id}` (204) |
 | Gemini (`assistant.gemini`) | `GeminiAssistant(corpus, prompts, *, model, location, project=None, client=None, max_output_tokens=800, timeout_s=30, thinking_budget=0, tool_rounds=2, calls_per_round=3, context_topics=5, index_links=True, record=None, kind="assistant")`: keyless `genai.Client(vertexai=True, …)` built on first use; a turn without tools is one JSON request, a truncated, empty or unreadable reply an `AssistantModelError` with its tokens; with `system_with_tools` and a granted toolkit, the function-calling loop (the last round without tools; a round's turn cut to its answered calls, thought signatures kept); one `ModelCall` per request to `record`; `usage_tokens(response)` (thinking tokens bill as output) |
 | Testing (`assistant.testing`) | `InMemoryAssistantStore(*, int_ids=False, demo_users=())` (both ports; `entries` is the ledger), `ScriptedAssistant(script=[answers or exceptions])` (`calls`: what reached the model) |
 
@@ -3561,6 +3561,7 @@ async def assistant_service(session: DbSession) -> AssistantService:
 mount(app, assistant_router(AssistantDeps(
     service=assistant_service, user=assistant_user, toolkit=assistant_toolkit,
     ask_guards=(refuse_lapsed,), status_extra=data_status, wire=WIRE,
+    operations=OPERATIONS, after_status=consent_router,  # keksdose's document, 0.35
 )), prefix="/api/v1")
 install_contract_error_handlers(app)
 ```
@@ -3585,6 +3586,8 @@ own does, and `render_corpus` writes both files byte for byte.
 | An empty answer | stored empty | `NO_ANSWER` | `texts.no_match`, not answered; `fill_empty_answers=False` stores it empty (0.35) |
 | A refusal | `{"detail"}` (`HTTPException`) | its own | `{"detail", "code"}` (and `limit`); `coded_refusals=False` answers `{"detail"}` (0.35) |
 | The locale | the ask body's 8 characters, the thread's `?locale=` any | — | 10 and 10; `wire.ask_body` and `locale_max_length=None` keep keksdose's (0.35) |
+| The document | its endpoints' names and docstrings, `/data-consent` after `/status`, its `AssistantLink`'s description | — | the kit's names and descriptions; `operations`, `after_status` and `wire.link` keep keksdose's (0.35) |
+| `POST /ask` while off | 401 unsigned, 422 malformed, then 404 | — | the same (0.35; the switch answered first before) |
 | System prompt | first content (no tools), `system_instruction` (tools) | `system_instruction` | `system_instruction` on both paths |
 | Commit | flushes | the service commits | flushes; the app's session commits |
 | Retention | none | 90 days, daily | `delete_expired_conversations`, opt-in |
@@ -3612,12 +3615,16 @@ own does, and `render_corpus` writes both files byte for byte.
   (`PRICE_BOOK`'s prices stay, as a `PriceBook`), and from `assistant_router.py` the five routes
   (`/data-consent` stays). Its `assistant_threads`/`messages`/`usage` tables stay; it writes
   `SqlAssistantStore` over them (both ports). It subclasses the five wire models to keep
-  `string` ids in its generated client, and `AssistantStatus` for its `data_*` fields. Changes it
-  sees: the no-tools request sends the system prompt as `system_instruction`; `remaining` stays
-  -1 for no ceiling. The rest it keeps with the 0.35 options: `fill_empty_answers=False` (an empty
-  answer stored empty), `coded_refusals=False` (its refusals `{"detail"}` alone),
-  `locale_max_length=None` (the thread detail's `locale` of any length) and its `AssistantAsk` as
-  `wire.ask_body` (the ask's `locale` held to 8).
+  `string` ids in its generated client, and `AssistantStatusBase` for its `data_*` fields (no
+  `ai`). Changes it sees: the no-tools request sends the system prompt as `system_instruction`;
+  `remaining` stays -1 for no ceiling; a thread's `last_message_at` is its answer's time (its own
+  was the question's). The rest it keeps with the 0.35 options: `fill_empty_answers=False` (an
+  empty answer stored empty), `coded_refusals=False` (its refusals `{"detail"}` alone),
+  `log_model_failures=False` (its metric and no log line), `locale_max_length=None` (the thread
+  detail's `locale` of any length), its `AssistantAsk` as `wire.ask_body` (the ask's `locale` held
+  to 8), its `AssistantLink` as `wire.link`, its endpoints' names and docstrings as `operations`,
+  `PUT /data-consent` as `after_status` and a toolkit answering a function of the body (its tools'
+  headlines in the ask's `locale`); its `status_extra` asks `service.offered(user)`.
 * **kastlan** (paused) deletes `help_corpus_service.py` (`HelpCorpus(…, default_locale="de-CH",
   tour_query="tour", tuning=SearchTuning(short_tokens={"qr"}, kind_weights={"tour": 0.75},
   infix_min=5, drop_common_tokens=True))`), `assistant_provider.py` (its `SYSTEM_PROMPT` as
