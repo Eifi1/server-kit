@@ -191,6 +191,9 @@ def test_a_sealed_column_by_hand_binds_each_row_and_is_checked() -> None:
         SealedColumn(keyless, "value", context="x")
     with pytest.raises(ValueError, match="stored_as is 'bytes' or 'text'"):
         SealedColumn(users, "totp_secret", context="x", stored_as="json")  # type: ignore[arg-type]
+    assert entry.writes == "ring"  # what a typed column's ring writes, and a hand-built one's default
+    with pytest.raises(ValueError, match="writes is one of 'ring', 'secret_box', not 'enc:v1:'"):
+        SealedColumn(users, "totp_secret", context="x", stored_as="text", writes="enc:v1:")  # type: ignore[arg-type]
 
 
 def test_a_migration_writes_the_storage_type() -> None:

@@ -23,6 +23,19 @@ entry in the Conventional Commit; this file is assembled from them at release.
   two-factor routes' 503) rather than write anything else. The README's "Adopting encryption at
   rest" has keksdose's recipe.
 
+* **at_rest (keksdose, Marcel): the rotation holds back a column whose seal still writes the
+  box's `enc:v1:`.** Release N's rule — the TOTP columns are not rotated, or their `ring:v1:`
+  values are lost to a rollback to the release before — was the README's alone. `SealedColumn`
+  takes `writes` (`SealWrites`, now in `at_rest.ring`; an unknown value is a `ValueError`), and
+  `RingSeal.column(table, column, *, context)` builds the column from the seal, stored as text and
+  carrying its `writes`, so one object decides what is written and what the rotation may do.
+  `rotate` neither re-seals nor counts a `writes="secret_box"` column, in a run and a dry run
+  alike: `Rotation.held_back` (new, defaulting to empty) names it with `HELD_FOR_ROLLBACK`, and
+  `rotation_command` prints `<table.column>  held back: …`. `key_status` still counts its values
+  `(legacy)`. Flipping the seal to `writes="ring"` (release N+1) rotates the same column list;
+  that flip is also the emergency rotation in release N, giving up the rollback to the release
+  before.
+
 * **metrics (keksdose): `record_missed_job(name)`, a run the scheduler dropped.** keksdose counted
   APScheduler's `EVENT_JOB_MISSED` as `outcome="missed"` on `<namespace>.job.runs` through the
   kit's private `_record_job`, and pinned that name in a test: `track_job` measures a run that

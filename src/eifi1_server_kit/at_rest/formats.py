@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import binascii
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from eifi1_server_kit.at_rest.ring import (
     KEY_BYTES,
@@ -31,8 +31,10 @@ from eifi1_server_kit.at_rest.ring import (
     KeyRing,
     KeyRingError,
     RingSource,
+    SealWrites,
     _aesgcm,
     _b64decode,
+    _check_writes,
     _where,
     resolve_ring,
 )
@@ -44,19 +46,15 @@ from eifi1_server_kit.auth.seal import (
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy import Table
+
+    from eifi1_server_kit.at_rest.sql import ColumnContext, SealedColumn
     from eifi1_server_kit.auth.seal import SecretBox
 
-__all__ = ["PrefixedAesGcm", "RingSeal", "SealWrites", "SecretBoxFormat", "derive_key"]
+__all__ = ["PrefixedAesGcm", "RingSeal", "SecretBoxFormat", "derive_key"]
 
 _NONCE_BYTES = 12
 _TAG_BYTES = 16
-
-#: What :class:`RingSeal` seals new values in: ``"ring"``, the ring's text form
-#: (``ring:v1:<kid>:…``), or ``"secret_box"``, the seal's ``enc:v1:`` through the ring's
-#: :class:`SecretBoxFormat` — for the release that already reads both and must not yet write what
-#: the release before it cannot open.
-type SealWrites = Literal["ring", "secret_box"]
-_SEAL_WRITES: tuple[SealWrites, ...] = ("ring", "secret_box")
 
 
 def derive_key(material: str | bytes, *, info: bytes, salt: bytes | None = None) -> bytes:
@@ -153,8 +151,8 @@ class RingSeal:
         AuthDeps(..., secret_seal=RingSeal(ring))
 
     Values the box sealed still open; every new one, and every one the rotation re-seals
-    (``SealedColumn(users, "totp_secret", context=lambda key: totp_secret_aad(key[0]),
-    stored_as="text")``), is the ring's. The errors are the seal's, as the port says: a ring that
+    (``seal.column(users, "totp_secret", context=lambda key: totp_secret_aad(key[0]))``), is the
+    ring's. The errors are the seal's, as the port says: a ring that
     cannot be had (the source raises :class:`~eifi1_server_kit.at_rest.KeyRingError`) is
     :class:`~eifi1_server_kit.auth.seal.SecretKeyMissingError`, a value that does not open
     :class:`~eifi1_server_kit.auth.seal.SecretUnreadableError` — the two-factor routes' 503.
@@ -167,13 +165,13 @@ class RingSeal:
     * release N, ``RingSeal(ring, writes="secret_box")`` — reads both, and seals every new value
       with the box of the ring's first :class:`SecretBoxFormat`, in ``enc:v1:``, which the
       release before opens with its plain ``SecretBox``. The ring's keys are configured already:
-      a rollback from N+1 lands here and must open what N+1 wrote. The TOTP columns stay out of
-      the rotation (it would re-seal them in ``ring:v1:``);
+      a rollback from N+1 lands here and must open what N+1 wrote. The TOTP columns, built with
+      :meth:`column`, are held back by the rotation, which would re-seal them in ``ring:v1:``;
     * release N+1, ``RingSeal(ring)`` (``writes="ring"``, the default) — writes ``ring:v1:``;
       rolling back to N still opens it, and N is the oldest release to roll back to from here.
-      The rotation may now re-seal the box's values, and the :class:`SecretBoxFormat` comes off
-      once :func:`~eifi1_server_kit.at_rest.rotation.key_status` counts no ``(legacy)`` value;
-      the box's keys stay configured while N is a rollback target (N seals with them).
+      The same columns now rotate, and the :class:`SecretBoxFormat` comes off once
+      :func:`~eifi1_server_kit.at_rest.rotation.key_status` counts no ``(legacy)`` value; the
+      box's keys stay configured while N is a rollback target (N seals with them).
 
     With ``writes="secret_box"`` and no :class:`SecretBoxFormat` on the ring, sealing raises
     :class:`~eifi1_server_kit.auth.seal.SecretKeyMissingError`, as the box itself does without a
@@ -181,8 +179,7 @@ class RingSeal:
     """
 
     def __init__(self, ring: RingSource, *, writes: SealWrites = "ring") -> None:
-        if writes not in _SEAL_WRITES:
-            raise ValueError(f"writes is one of {', '.join(map(repr, _SEAL_WRITES))}, not {writes!r}")
+        _check_writes(writes)
         self.ring = ring
         self.writes: SealWrites = writes
 
@@ -204,6 +201,24 @@ class RingSeal:
             return ring.open(sealed, aad).decode("utf-8")
         except (DecryptionError, UnicodeDecodeError) as exc:
             raise SecretUnreadableError(str(exc)) from exc
+
+    def column(self, table: Table, column: str, *, context: ColumnContext) -> SealedColumn:
+        """The rotation's entry for a column this seal writes (the ``sql`` extra), carrying its
+        ``writes`` — so one object decides both what is written and what the rotation may do::
+
+            totp_seal = RingSeal(active_ring, writes="secret_box")  # release N; N+1 drops writes=
+            AuthDeps(..., secret_seal=totp_seal)
+            columns = [
+                *sealed_columns(Base.metadata),
+                totp_seal.column(users, "totp_secret", context=lambda key: totp_secret_aad(key[0])),
+            ]  # and the pending twin, under totp_pending_secret_aad
+
+        While the seal writes ``"secret_box"`` the rotation holds the column back and its values
+        stay as they are; flipped to ``"ring"``, the same list rotates them. Stored as text: a
+        seal's values are strings."""
+        from eifi1_server_kit.at_rest.sql import SealedColumn
+
+        return SealedColumn(table, column, context, stored_as="text", writes=self.writes)
 
 
 def _box_of(ring: KeyRing) -> SecretBox:

@@ -27,7 +27,7 @@ stays readable; what a person wrote is ciphertext.
 Needs the ``seal`` extra (pyca's ``cryptography``) to seal or open, imported then.
 """
 
-from eifi1_server_kit.at_rest.formats import PrefixedAesGcm, RingSeal, SealWrites, SecretBoxFormat, derive_key
+from eifi1_server_kit.at_rest.formats import PrefixedAesGcm, RingSeal, SecretBoxFormat, derive_key
 from eifi1_server_kit.at_rest.ring import (
     DEFAULT_DIGEST_LABEL,
     ENVELOPE_VERSION,
@@ -40,6 +40,7 @@ from eifi1_server_kit.at_rest.ring import (
     KeyRingError,
     LegacyFormat,
     RingSource,
+    SealWrites,
     Stored,
     generate_key,
     key_id_of,

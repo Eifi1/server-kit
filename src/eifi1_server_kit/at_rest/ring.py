@@ -48,7 +48,7 @@ import os
 import re
 from collections.abc import Callable, Iterable
 from datetime import date
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import SecretStr
 
@@ -66,6 +66,7 @@ __all__ = [
     "KeyRingError",
     "LegacyFormat",
     "RingSource",
+    "SealWrites",
     "Stored",
     "generate_key",
     "key_id_of",
@@ -102,6 +103,21 @@ _ENTRY_SEPARATORS = re.compile(r"[,\n]")
 type Context = str | bytes
 #: A stored value as a driver hands it back.
 type Stored = bytes | bytearray | memoryview | str
+#: What a seal writes (0.35): ``"ring"``, the ring's own envelope, or ``"secret_box"``, the seal's
+#: ``enc:v1:`` through the ring's :class:`~eifi1_server_kit.at_rest.formats.SecretBoxFormat` — for
+#: the release that already reads both and must not yet write what the release before it cannot
+#: open. :class:`~eifi1_server_kit.at_rest.formats.RingSeal` writes it, and a
+#: :class:`~eifi1_server_kit.at_rest.sql.SealedColumn` carries it, so the rotation leaves alone a
+#: column whose seal still writes the box's values.
+type SealWrites = Literal["ring", "secret_box"]
+_SEAL_WRITES: tuple[SealWrites, ...] = ("ring", "secret_box")
+
+
+def _check_writes(writes: object) -> None:
+    """:class:`ValueError` for anything that is not a :data:`SealWrites`: a typo is never read
+    as either."""
+    if writes not in _SEAL_WRITES:
+        raise ValueError(f"writes is one of {', '.join(map(repr, _SEAL_WRITES))}, not {writes!r}")
 
 
 class KeyRingError(ValueError):

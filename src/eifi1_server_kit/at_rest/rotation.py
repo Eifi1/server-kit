@@ -24,6 +24,15 @@ compare-and-set on the value that was read, so one the app changed in between �
 key already — is left as the app wrote it and counted as skipped. A second run re-seals what is
 still stale.
 
+**A column whose seal still writes the box's ``enc:v1:`` is held back** (0.35): a
+:class:`~eifi1_server_kit.at_rest.sql.SealedColumn` with ``writes="secret_box"`` — built by
+:meth:`RingSeal.column <eifi1_server_kit.at_rest.formats.RingSeal.column>` in release N of the
+move onto the ring — is neither re-sealed nor counted, in a run or a dry run: re-sealed in
+``ring:v1:``, its values would be lost to a rollback to the release before. :class:`Rotation`
+names it in ``held_back`` with the reason, :func:`rotation_command` prints that, and
+:func:`key_status` still counts its values ``(legacy)``: the rotation N+1 has to run. Flipping
+the seal to ``writes="ring"`` (N+1) rotates the same column list.
+
 :func:`rotation_command` is the command line around it (``--new-key``, ``--status``,
 ``--dry-run``), for an app's ``python -m <app>.reencrypt``; :func:`stored_key_problems` is
 kastlan's start-up proof that the ring opens what is stored.
@@ -37,7 +46,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol, TextIO, cast
 
 from eifi1_server_kit.at_rest.ring import (
@@ -66,6 +75,7 @@ except ImportError as exc:
 
 __all__ = [
     "BATCH",
+    "HELD_FOR_ROLLBACK",
     "LEGACY",
     "Rotation",
     "RotationDatabase",
@@ -89,14 +99,24 @@ _HEADER_READ = max(2 + 32, len(TEXT_PREFIX) + 32 + 1)
 type Transaction = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
+#: Why a column with ``writes="secret_box"`` is held back: :attr:`Rotation.held_back`'s answer.
+HELD_FOR_ROLLBACK = (
+    'its seal still writes enc:v1: (writes="secret_box"), so a rollback to the release before opens every '
+    'value; it rotates once the seal writes "ring"'
+)
+
+
 @dataclass(frozen=True)
 class Rotation:
     """What a run did, per column (``table.column``): values re-sealed (``moved``; with
-    ``dry_run``, the values that would be), and values the app changed between the read and the
-    write-back, left as written (``skipped``)."""
+    ``dry_run``, the values that would be), values the app changed between the read and the
+    write-back, left as written (``skipped``), and the columns not touched at all, each with the
+    reason (``held_back``, 0.35: a seal that still writes the box's ``enc:v1:``,
+    :data:`HELD_FOR_ROLLBACK`). A held-back column is 0 in ``moved`` and ``skipped``."""
 
     moved: dict[str, int]
     skipped: dict[str, int]
+    held_back: dict[str, str] = field(default_factory=dict)
 
     @property
     def total_moved(self) -> int:
@@ -203,14 +223,20 @@ async def rotate(
 
     ``dry_run`` counts them and writes nothing. A value that does not open raises
     :class:`~eifi1_server_kit.at_rest.DecryptionError` naming the column and the row; the pages
-    before it stay committed, and a second run goes on from there.
+    before it stay committed, and a second run goes on from there. A column whose seal still
+    writes the box's ``enc:v1:`` (``writes="secret_box"``) is held back, in a run and a dry run
+    alike: its values stay as they are, and :attr:`Rotation.held_back` says why.
     """
     if batch < 1:
         raise ValueError("a page holds at least one row")
     moved: dict[str, int] = {}
     skipped: dict[str, int] = {}
+    held_back: dict[str, str] = {}
     for entry in columns:
         moved[entry.label] = skipped[entry.label] = 0
+        if entry.writes == "secret_box":
+            held_back[entry.label] = HELD_FOR_ROLLBACK
+            continue
         stale = not_(_starts_with(entry, _marker(entry, ring.current)))
         if dry_run:
             async with transaction() as session:
@@ -226,7 +252,7 @@ async def rotate(
                 done, missed = await _write_back(session, entry, ring, page)
             moved[entry.label] += done
             skipped[entry.label] += missed
-    return Rotation(moved=moved, skipped=skipped)
+    return Rotation(moved=moved, skipped=skipped, held_back=held_back)
 
 
 async def key_status(
@@ -345,6 +371,8 @@ async def _command(
         for label, count in rotation.moved.items():
             if count:
                 print(f"{label:45} {count}", file=out)
+        for label, reason in rotation.held_back.items():
+            print(f"{label:45} held back: {reason}", file=out)
         verb = "would be re-sealed" if dry_run else "re-sealed"
         print(f"\n{rotation.total_moved} value(s) {verb} under {ring.current!r}.", file=out)
         if rotation.total_skipped:
