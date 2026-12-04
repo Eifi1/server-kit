@@ -210,7 +210,7 @@ def teams_router(deps: TeamsDeps, *, prefix: str = "/teams", tags: Sequence[str]
     @router.post("/{team_id}/members", response_model=TeamOut, dependencies=guards)
     async def add_member(
         team_id: int,
-        payload: member_model,  # type: ignore[valid-type]
+        payload: member_model,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         user: User,
         service: Service,
         if_match: IfMatch = None,
@@ -312,7 +312,7 @@ def teams_admin_router(deps: TeamsDeps, *, prefix: str = "/admin/teams", tags: S
     @router.post("/{team_id}/members", response_model=TeamOut)
     async def add_team_member(
         team_id: int,
-        payload: member_model,  # type: ignore[valid-type]
+        payload: member_model,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         admin: Admin,
         service: Service,
     ) -> TeamOut:

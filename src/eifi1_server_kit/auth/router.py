@@ -323,7 +323,7 @@ def _build(deps: AuthDeps) -> _Built:
     if (deps.two_factor is None) != (deps.secret_seal is None):
         raise ValueError("auth_router: two_factor and secret_seal come together, or neither")
     token_model = _answers(
-        deps.token_model or TokenResponse[deps.me_model],  # type: ignore[name-defined]
+        deps.token_model or TokenResponse[deps.me_model],  # type: ignore[name-defined]  # ty: ignore[invalid-type-form]
         _SESSION_FIELDS,
         "the session answers",
     )
@@ -559,7 +559,7 @@ def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = 
     register_model = built.register_model
 
     @router.post("/register", response_model=token_model, status_code=status.HTTP_201_CREATED)
-    async def register(payload: register_model, request: Request, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]
+    async def register(payload: register_model, request: Request, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """Sign up (§4.2–§4.4), signed in on the answer."""
         issued = await accounts.register(payload, ip=deps.client_address(request), device=_device(request))
         return await session_answer(accounts, issued)
@@ -577,7 +577,7 @@ def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = 
     set_password_model = deps.set_password_model
 
     @router.post("/login/set-password", response_model=token_model)
-    async def set_password(payload: set_password_model, request: Request, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]
+    async def set_password(payload: set_password_model, request: Request, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """The forced change, from the sign-in's challenge; then a session."""
         issued = await accounts.set_password(payload, ip=deps.client_address(request), device=_device(request))
         return await session_answer(accounts, issued)
@@ -622,14 +622,14 @@ def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = 
     profile_model = built.profile_model
 
     @router.patch("/me", response_model=me_model)
-    async def update_me(payload: profile_model, user: User, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]
+    async def update_me(payload: profile_model, user: User, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """The name, the language, the text size, the contrast, the device's zone."""
         return await accounts.me(await accounts.update_profile(user, payload), me_model)
 
     password_change_model = deps.password_change_model
 
     @router.post("/me/password", response_model=token_model, dependencies=_guards(deps, "changing the password"))
-    async def change_password(payload: password_change_model, signed: Signed, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]
+    async def change_password(payload: password_change_model, signed: Signed, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """A new password: every other session ends, the caller's goes on with a fresh pair."""
         return await session_answer(accounts, await accounts.change_password(signed, payload))
 
@@ -647,7 +647,7 @@ def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = 
         status_code=status.HTTP_202_ACCEPTED,
         dependencies=address_guards,
     )
-    async def request_email_change(payload: email_change_model, user: User, accounts: Accounts) -> EmailChangeState:  # type: ignore[valid-type]
+    async def request_email_change(payload: email_change_model, user: User, accounts: Accounts) -> EmailChangeState:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """A new address: a link to it, a notice to the old one; nothing changes yet."""
         body = cast(EmailChangeRequest, payload)
         return await accounts.request_email_change(user, body.new_email, body.password)
@@ -686,7 +686,7 @@ def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = 
         status_code=status.HTTP_202_ACCEPTED,
         dependencies=_guards(deps, "deleting the account"),
     )
-    async def request_deletion(payload: deletion_model, user: User, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]
+    async def request_deletion(payload: deletion_model, user: User, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """Delete the account: deactivated now, erased later (user-admin §6.4)."""
         body = cast(DeletionRequest, payload)
         done = await accounts.request_deletion(user, body.password, body.confirm_email)
@@ -863,7 +863,7 @@ def _passkey_routes(
     passkey_login_model = deps.passkey_login_model
 
     @router.post("/passkey/login/finish", response_model=token_model | deps.challenge_model)
-    async def finish_passkey_login(payload: passkey_login_model, request: Request, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]
+    async def finish_passkey_login(payload: passkey_login_model, request: Request, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """Sign in with a passkey: a session, or the forced change's challenge."""
         outcome = await accounts.finish_passkey_login(payload, ip=deps.client_address(request), device=_device(request))
         return await sign_in_answer(accounts, outcome)
@@ -913,14 +913,14 @@ def invitations_admin_router(
     def issued(fields: Mapping[str, Any]) -> BaseModel:
         return issued_model.model_validate({**fields, "mail_backend": deps.mail_backend})
 
-    @router.get("", response_model=list[row_model], dependencies=guards)  # type: ignore[valid-type]
+    @router.get("", response_model=list[row_model], dependencies=guards)  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
     async def list_invitations(accounts: Accounts) -> list[BaseModel]:
         """Every invitation not accepted (and the accepted ones with
         ``AccountPolicy.list_accepted_invitations``), newest first; never a link."""
         return [row_model.model_validate(fields) for fields in await accounts.invitation_rows()]
 
     @router.post("", response_model=issued_model, status_code=status.HTTP_201_CREATED, dependencies=guards)
-    async def create_invitation(payload: create_model, admin: Admin, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]
+    async def create_invitation(payload: create_model, admin: Admin, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """Invite an address, in the invitee's language."""
         return issued(await accounts.create_invitation(admin, payload, show_link=show_link))
 

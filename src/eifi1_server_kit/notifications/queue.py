@@ -343,7 +343,7 @@ class QueueService:
     ) -> None:
         ids = [item.id for item in items]
         if _takes_now(self.port.still_wanted):
-            wanted = await self.port.still_wanted(user_id, type_id, channel, now=now)  # type: ignore[call-arg]
+            wanted = await self.port.still_wanted(user_id, type_id, channel, now=now)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
         else:
             wanted = await self.port.still_wanted(user_id, type_id, channel)
         if wanted is False:

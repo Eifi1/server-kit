@@ -261,7 +261,7 @@ def shared_dependency_analysis() -> Generator[None]:
             hit = cache[key] = original(**arguments)
         return hit
 
-    fastapi_dependencies.get_dependant = get_dependant
+    fastapi_dependencies.get_dependant = get_dependant  # ty: ignore[invalid-assignment] — the swap is the point
     try:
         yield
     finally:

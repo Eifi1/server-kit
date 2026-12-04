@@ -124,7 +124,7 @@ class EncryptedType(TypeDecorator[_T]):
         self.stored_as: StoredAs = stored_as
 
     @property
-    def _static_cache_key(self) -> tuple[Any, ...]:
+    def _static_cache_key(self) -> tuple[Any, ...]:  # ty: ignore[incompatible-property-override] — as SQLAlchemy's own
         """Every setting that changes the SQL's processing: SQLAlchemy's own key reads only the
         positional arguments, and two columns of one context but another ring or storage must
         never share a compiled statement's bind processors."""

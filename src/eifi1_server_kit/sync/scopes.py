@@ -376,7 +376,7 @@ def withhold[C: (SyncChange, dict[str, Any])](scope: SyncScope, change: C) -> C:
     data = stripped.get("data")
     if data is not None:
         stripped["data"] = _without(scope, str(stripped["entity"]), data)
-    return stripped
+    return stripped  # ty: ignore[invalid-explicit-return] — C is dict[str, Any] here
 
 
 def _without(scope: SyncScope, entity: str, data: Mapping[str, Any]) -> dict[str, Any]:

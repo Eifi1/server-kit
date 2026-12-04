@@ -123,7 +123,7 @@ def assistant_router(
 
     @router.get("/threads/{thread_id}", response_model=wire.detail)
     async def read_assistant_thread(
-        thread_id: thread_id_type,  # type: ignore[valid-type]
+        thread_id: thread_id_type,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         service: Service,
         user: User,
         locale: Locale = "en",
@@ -139,11 +139,11 @@ def assistant_router(
         dependencies=[Depends(_enabled), *(Depends(guard) for guard in deps.ask_guards)],
     )
     async def ask_assistant(
-        payload: ask_body,  # type: ignore[valid-type]
+        payload: ask_body,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         service: Service,
         user: User,
         toolkit: Annotated[Toolkit[Any], Depends(deps.toolkit)],
-        thread_id: thread_id_type | None = None,  # type: ignore[valid-type]
+        thread_id: thread_id_type | None = None,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
     ) -> Any:
         """Ask in a new conversation, or continue ``thread_id``."""
         body = cast("AssistantAsk", payload)
@@ -154,7 +154,7 @@ def assistant_router(
 
     @router.delete("/threads/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def delete_assistant_thread(
-        thread_id: thread_id_type,  # type: ignore[valid-type]
+        thread_id: thread_id_type,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         service: Service,
         user: User,
     ) -> None:

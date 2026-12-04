@@ -135,7 +135,7 @@ class AdminUserRowBase(UserCore):
 
     #: Never read, never answered, not in the schema (0.17.0): where the person's device last
     #: was is no roster's (:class:`AdminUserRow`).
-    device_timezone: SkipJsonSchema[Annotated[None, BeforeValidator(_discard)]] = Field(default=None, exclude=True)
+    device_timezone: SkipJsonSchema[Annotated[None, BeforeValidator(_discard)]] = Field(default=None, exclude=True)  # ty: ignore[incompatible-mutable-override] — never assigned
     #: ``None``: never signed in (or not since the column shipped) — "never", not "0
     #: days ago". kastlan's comes from its session rows, account-wide (§3.2).
     last_login_at: datetime | None = None

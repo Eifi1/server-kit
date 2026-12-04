@@ -196,7 +196,7 @@ def _stopped(run: LegalChangeRun[int], limit: int | None) -> StopReason:
 
 
 def _read[T](value: T | Callable[[], T]) -> T:
-    return value() if callable(value) else value
+    return value() if callable(value) else value  # ty: ignore[invalid-explicit-return] — no T here is callable
 
 
 class LegalChanges:

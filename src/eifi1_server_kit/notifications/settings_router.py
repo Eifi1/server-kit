@@ -211,7 +211,7 @@ def notification_settings_router(
 
     @router.patch("/settings", response_model=response_model, dependencies=settings_guards)
     async def update_notification_settings(
-        payload: body_model,  # type: ignore[valid-type]
+        payload: body_model,  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         user_id: Annotated[int, Depends(deps.current_user_id)],
         types: Annotated[NotificationTypes, Depends(deps.types)],
         store: Annotated[NotificationSwitchStore, Depends(deps.store)],

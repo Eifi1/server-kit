@@ -202,7 +202,7 @@ _ROSTER_PARAMETERS = frozenset({"limit", "offset", "sort", "q", "role", "state"}
 def _list_model(row_model: type[BaseModel], summary_model: type[BaseModel] | None) -> type[BaseModel]:
     """``UserListResponse[row_model]``, its ``summary`` typed as ``summary_model`` when the app
     has one (which must declare the kit's ``active_admins``)."""
-    list_model: type[BaseModel] = UserListResponse[row_model]  # type: ignore[valid-type]
+    list_model: type[BaseModel] = UserListResponse[row_model]  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
     if summary_model is None:
         return list_model
     if SUMMARY_ACTIVE_ADMINS not in summary_model.model_fields:
@@ -212,7 +212,7 @@ def _list_model(row_model: type[BaseModel], summary_model: type[BaseModel] | Non
     return create_model(
         f"UserListResponse[{row_model.__name__}, {summary_model.__name__}]",
         __base__=list_model,
-        summary=(summary_model | None, None),  # type: ignore[arg-type]
+        summary=(summary_model | None, None),  # type: ignore[arg-type]  # ty: ignore[invalid-type-form]
     )
 
 
@@ -233,8 +233,8 @@ def _roster_filters(model: type[BaseModel] | None) -> Callable[..., Any]:
             + ", ".join(repr(name) for name in clash)
         )
 
-    async def roster_filters(filters: Annotated[model, Query()]) -> BaseModel:  # type: ignore[valid-type]
-        found: BaseModel = filters
+    async def roster_filters(filters: Annotated[model, Query()]) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
+        found: BaseModel = filters  # ty: ignore[invalid-assignment] — model is not None here
         return found
 
     return roster_filters
@@ -300,7 +300,7 @@ def user_admin_router(deps: UserAdminDeps, *, prefix: str = "/admin", tags: Sequ
     active_model = deps.active_change_model
 
     @router.post("/users/{user_id}/active", response_model=row_model)
-    async def change_active(payload: active_model, admin: Admin, user: Target, service: Service) -> BaseModel:  # type: ignore[valid-type]
+    async def change_active(payload: active_model, admin: Admin, user: Target, service: Service) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """Deactivate (the address typed, every session ended) or reactivate (§4.1)."""
         body: ActiveChange = payload
         return await service.row(await service.set_active(admin, user, active=body.active, body=body))
@@ -309,7 +309,7 @@ def user_admin_router(deps: UserAdminDeps, *, prefix: str = "/admin", tags: Sequ
         roles_model = deps.roles_change_model
 
         @router.put("/users/{user_id}/roles", response_model=row_model)
-        async def change_roles(payload: roles_model, admin: Admin, user: Target, service: Service) -> BaseModel:  # type: ignore[valid-type]
+        async def change_roles(payload: roles_model, admin: Admin, user: Target, service: Service) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
             """The account's roles in the scope (kastlan's company), acknowledged (§4.1)."""
             body: RolesChange = payload
             return await service.row(await service.change_roles(admin, user, frozenset(body.roles), body))
@@ -317,7 +317,7 @@ def user_admin_router(deps: UserAdminDeps, *, prefix: str = "/admin", tags: Sequ
         role_model = deps.role_change_model
 
         @router.post("/users/{user_id}/role", response_model=row_model)
-        async def change_role(payload: role_model, admin: Admin, user: Target, service: Service) -> BaseModel:  # type: ignore[valid-type]
+        async def change_role(payload: role_model, admin: Admin, user: Target, service: Service) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
             """The account's role, acknowledged (§4.1)."""
             body: RoleChange = payload
             return await service.row(await service.change_roles(admin, user, frozenset({body.role}), body))
@@ -352,7 +352,7 @@ def user_admin_router(deps: UserAdminDeps, *, prefix: str = "/admin", tags: Sequ
     mail_model = deps.mail_request_model
 
     @router.post("/users/{user_id}/mail", response_model=MailResult)
-    async def send_mail(payload: mail_model, admin: Admin, user: Target, service: Service) -> MailResult:  # type: ignore[valid-type]
+    async def send_mail(payload: mail_model, admin: Admin, user: Target, service: Service) -> MailResult:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
         """The verification mail or a password reset again; the link only on the console."""
         body: MailRequest = payload
         return MailResult.model_validate(await service.send_mail(admin, user, body.kind, body))
@@ -374,7 +374,7 @@ def user_admin_router(deps: UserAdminDeps, *, prefix: str = "/admin", tags: Sequ
             """Erase an account that asked to be deleted, its address typed (§6.4)."""
             return erasure_model.model_validate(await service.erase(admin, user, payload or ActionConfirmation()))
 
-    action_page = AdminActionPage[deps.action_row_model]  # type: ignore[name-defined]
+    action_page = AdminActionPage[deps.action_row_model]  # type: ignore[name-defined]  # ty: ignore[invalid-type-form]
 
     @router.get("/actions", response_model=action_page)
     async def list_actions(
