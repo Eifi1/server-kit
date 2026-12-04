@@ -10,6 +10,14 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Fixed
+
+* **at_rest (keksdose): `sealed_columns` walks a schema with a foreign-key cycle without a
+  warning.** It walked `metadata.sorted_tables`, which SQLAlchemy cannot order when foreign keys
+  form a cycle (keksdose's budgets and users) and says so with a `SAWarning` ("Cannot correctly
+  sort tables"); keksdose silenced it around the call. The answer was sorted by table and column
+  name anyway, so the walk now takes the tables as declared: the same list, no warning.
+
 ## [0.35.0] (2026-12-04)
 
 ### Added
