@@ -251,10 +251,14 @@ class SealedColumn:
 def sealed_columns(metadata: MetaData) -> list[SealedColumn]:
     """Every column of ``metadata`` whose type is one of this module's, with the context it is
     sealed against, ordered by table and column (Kurvenschmiede's ``reencrypt.sealed_columns``):
-    a column encrypted later is rotated without anybody remembering to tell the rotation."""
+    a column encrypted later is rotated without anybody remembering to tell the rotation.
+
+    The tables are walked as declared, not in dependency order (0.35.1): the answer is sorted
+    by name anyway, and ``sorted_tables`` warns ("Cannot correctly sort tables") on a schema
+    whose foreign keys form a cycle — keksdose's budgets and users."""
     found = [
         SealedColumn(table, column.name, column.type.context, column.type.stored_as)
-        for table in metadata.sorted_tables
+        for table in metadata.tables.values()
         for column in table.columns
         if isinstance(column.type, EncryptedType)
     ]

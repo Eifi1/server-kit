@@ -4,13 +4,27 @@
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Column, Integer, LargeBinary, MetaData, String, Table, Text, insert, select, text, update
+from sqlalchemy import (
+    Column,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    MetaData,
+    String,
+    Table,
+    Text,
+    insert,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.schema import CreateTable
@@ -176,6 +190,30 @@ def test_every_sealed_column_is_found_with_its_context() -> None:
         ("notes.title", "notes.title", "bytes"),
     ]
     assert found[0].context_for((1,)) == "a_first.z"
+
+
+def test_a_foreign_key_cycle_is_walked_without_a_warning() -> None:
+    # keksdose's budgets <-> users: `sorted_tables` cannot order a cycle and says so with a
+    # SAWarning; the walk needs no order (the answer is sorted by name), so it raises none.
+    metadata = MetaData()
+    Table(
+        "users",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("budget_id", Integer, ForeignKey("budgets.id")),
+        Column("totp", EncryptedText("users.totp", ring=RING)),
+    )
+    Table(
+        "budgets",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("owner_id", Integer, ForeignKey("users.id")),
+        Column("title", EncryptedText("budgets.title", ring=RING)),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        found = sealed_columns(metadata)
+    assert [entry.label for entry in found] == ["budgets.title", "users.totp"]
 
 
 def test_a_sealed_column_by_hand_binds_each_row_and_is_checked() -> None:
