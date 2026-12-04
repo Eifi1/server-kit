@@ -51,6 +51,9 @@ entry in the Conventional Commit; this file is assembled from them at release.
   the defaults `HEALTH_DESCRIPTION` and `VERSION_DESCRIPTION`). With `health_router(version=…,
   description=None)` and `version_router(…, name="version")` keksdose's document is the same to
   the byte: a test builds keksdose's own routes and models beside the kit's and compares them.
+  The routers are the `fastapi` extra's, imported from the submodule —
+  `from eifi1_server_kit.version.router import health_router, version_router` — and not from
+  `eifi1_server_kit.version`, which stays layer 1 (Pydantic and the standard library).
 
 * **settings (keksdose): `is_deployed` takes `local_origins` and `blank_url`, the two places
   keksdose's `app_base_url_is_remote` reads a URL otherwise.** keksdose counts only this machine

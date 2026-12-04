@@ -3234,9 +3234,13 @@ app.include_router(version_router(version=__version__, changelog=ROOT / "CHANGEL
 own models wrote: no description on a schema (the docstrings stay in the code), every field
 required in an answer, `HealthResponse.status` without a default. With `name` and `description`
 an app keeps its operations as they were, so its generated client types do not move — keksdose's
-two routes, the same document to the byte (a test builds both apps and compares them):
+two routes, the same document to the byte (a test builds both apps and compares them). The
+routers come from the submodule, the `fastapi` extra's; `eifi1_server_kit.version` stays layer 1
+and does not re-export them:
 
 ```python
+from eifi1_server_kit.version.router import health_router, version_router
+
 health_router(version=__version__, description=None)  # its /health had no description
 version_router(version=__version__, changelog=settings.changelog_path, name="version")  # version_api_v1_version_get
 ```
