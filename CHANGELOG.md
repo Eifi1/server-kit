@@ -10,6 +10,19 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Added
+
+* **at_rest (keksdose): `RingSeal(ring, writes="secret_box")`, the release that reads both and
+  still writes the box's `enc:v1:`.** The first `ring:v1:` value a ring-sealing release writes is
+  one the release before cannot open, so a rollback past the switch lost that account's second
+  factor. `writes` (`SealWrites`: `"ring"`, the default and the behaviour so far, or
+  `"secret_box"`) moves the box's values onto the ring in two releases: N seals with the box of
+  the ring's first `SecretBoxFormat` and opens both, so what it writes opens with the plain
+  `SecretBox` of the release before; N+1 writes `ring:v1:`, which N still opens. With no
+  `SecretBoxFormat` on the ring, `"secret_box"` refuses to seal (`SecretKeyMissingError`, the
+  two-factor routes' 503) rather than write anything else. The README's "Adopting encryption at
+  rest" has keksdose's recipe.
+
 ## [0.34.2] (2026-12-04)
 
 ### Fixed

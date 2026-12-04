@@ -9,7 +9,9 @@ account layer's seal.
   opened by the :class:`~eifi1_server_kit.auth.seal.SecretBox` that sealed them.
 * :class:`RingSeal` — the ring as the account layer's
   :class:`~eifi1_server_kit.auth.ports.SecretSeal`: the TOTP secret sealed by the ring, in its
-  text form, with the box's values still opening while the rotation re-seals them.
+  text form, with the box's values still opening while the rotation re-seals them; or, for the
+  release before (``writes="secret_box"``, 0.35), reading both and still writing the box's
+  ``enc:v1:``, so a rollback past it opens every value.
 
 Each is given to :func:`~eifi1_server_kit.at_rest.parse_key_ring` as ``legacy=``; the ring offers
 them every value that is not in its own envelope. Take a reader off once
@@ -21,7 +23,7 @@ from __future__ import annotations
 
 import binascii
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from eifi1_server_kit.at_rest.ring import (
     KEY_BYTES,
@@ -44,10 +46,17 @@ from eifi1_server_kit.auth.seal import (
 if TYPE_CHECKING:
     from eifi1_server_kit.auth.seal import SecretBox
 
-__all__ = ["PrefixedAesGcm", "RingSeal", "SecretBoxFormat", "derive_key"]
+__all__ = ["PrefixedAesGcm", "RingSeal", "SealWrites", "SecretBoxFormat", "derive_key"]
 
 _NONCE_BYTES = 12
 _TAG_BYTES = 16
+
+#: What :class:`RingSeal` seals new values in: ``"ring"``, the ring's text form
+#: (``ring:v1:<kid>:…``), or ``"secret_box"``, the seal's ``enc:v1:`` through the ring's
+#: :class:`SecretBoxFormat` — for the release that already reads both and must not yet write what
+#: the release before it cannot open.
+type SealWrites = Literal["ring", "secret_box"]
+_SEAL_WRITES: tuple[SealWrites, ...] = ("ring", "secret_box")
 
 
 def derive_key(material: str | bytes, *, info: bytes, salt: bytes | None = None) -> bytes:
@@ -149,10 +158,33 @@ class RingSeal:
     cannot be had (the source raises :class:`~eifi1_server_kit.at_rest.KeyRingError`) is
     :class:`~eifi1_server_kit.auth.seal.SecretKeyMissingError`, a value that does not open
     :class:`~eifi1_server_kit.auth.seal.SecretUnreadableError` — the two-factor routes' 503.
+
+    **Two releases, so a rollback never meets a value it cannot open** (0.35, keksdose's TOTP
+    secrets): the first ``ring:v1:`` value written is one the release before the ring cannot
+    read, and rolling back to it would lose that account's second factor. So the move is phased
+    with ``writes`` (:data:`SealWrites`):
+
+    * release N, ``RingSeal(ring, writes="secret_box")`` — reads both, and seals every new value
+      with the box of the ring's first :class:`SecretBoxFormat`, in ``enc:v1:``, which the
+      release before opens with its plain ``SecretBox``. The ring's keys are configured already:
+      a rollback from N+1 lands here and must open what N+1 wrote. The TOTP columns stay out of
+      the rotation (it would re-seal them in ``ring:v1:``);
+    * release N+1, ``RingSeal(ring)`` (``writes="ring"``, the default) — writes ``ring:v1:``;
+      rolling back to N still opens it, and N is the oldest release to roll back to from here.
+      The rotation may now re-seal the box's values, and the :class:`SecretBoxFormat` comes off
+      once :func:`~eifi1_server_kit.at_rest.rotation.key_status` counts no ``(legacy)`` value;
+      the box's keys stay configured while N is a rollback target (N seals with them).
+
+    With ``writes="secret_box"`` and no :class:`SecretBoxFormat` on the ring, sealing raises
+    :class:`~eifi1_server_kit.auth.seal.SecretKeyMissingError`, as the box itself does without a
+    key: nothing is written in another format instead.
     """
 
-    def __init__(self, ring: RingSource) -> None:
+    def __init__(self, ring: RingSource, *, writes: SealWrites = "ring") -> None:
+        if writes not in _SEAL_WRITES:
+            raise ValueError(f"writes is one of {', '.join(map(repr, _SEAL_WRITES))}, not {writes!r}")
         self.ring = ring
+        self.writes: SealWrites = writes
 
     def _ring(self) -> KeyRing:
         try:
@@ -161,7 +193,10 @@ class RingSeal:
             raise SecretKeyMissingError(f"the key ring cannot be read: {exc}") from exc
 
     def seal(self, plaintext: str, *, aad: bytes) -> str:
-        return self._ring().seal_text(plaintext.encode("utf-8"), aad)
+        ring = self._ring()
+        if self.writes == "secret_box":
+            return _box_of(ring).seal(plaintext, aad=aad)
+        return ring.seal_text(plaintext.encode("utf-8"), aad)
 
     def unseal(self, sealed: str, *, aad: bytes) -> str:
         ring = self._ring()
@@ -169,3 +204,15 @@ class RingSeal:
             return ring.open(sealed, aad).decode("utf-8")
         except (DecryptionError, UnicodeDecodeError) as exc:
             raise SecretUnreadableError(str(exc)) from exc
+
+
+def _box_of(ring: KeyRing) -> SecretBox:
+    """The box of the ring's first :class:`SecretBoxFormat`: what ``writes="secret_box"`` seals
+    with, so every value written is one the ring reads."""
+    for reader in ring.legacy:
+        if isinstance(reader, SecretBoxFormat):
+            return reader.box
+    raise SecretKeyMissingError(
+        f"{ring.name} carries no SecretBoxFormat, and this seal writes the box's enc:v1: values: "
+        "give the ring legacy=[SecretBoxFormat(box)]"
+    )

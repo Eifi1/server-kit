@@ -2817,7 +2817,7 @@ statuses, the addresses sign-in looks up) stays readable; what a person wrote is
 |---|---|
 | The ring (`at_rest`) | `KeyRing(keys, *, name="the key ring", legacy=())`: `(kid, key)` pairs, the first current; `.current`, `.key_ids`, `.legacy`, `.seal(plaintext, context)` (bytes form), `.seal_text(plaintext, context)` (text form), `.open(stored, context)` (either form, then the legacy readers), `.is_current(stored)`, `.keyed_digest(data, purpose, *, label=DEFAULT_DIGEST_LABEL)` (Kurvenschmiede's HMAC for a lookup key), `.shares_keys_with(other)`, `.weak_key_ids()`; its `repr` names the ids only. `parse_key_ring(spec, *, name=…, legacy=())` reads `kid:base64key[,kid:base64key…]` (commas or line breaks); `generate_key()`, `new_key_entry(kid=None, *, today=None)` (`k<YYYYMMDD>:<key>`), `key_id_of(stored)` (from the header, `None` for no envelope), `resolve_ring(source)`; `RingSource` (a ring or a function answering it), `Context`, `Stored`, `LegacyFormat` (the protocol); `KeyRingError` (`ValueError`, names an entry by id or position, never by a character of it), `DecryptionError` (`RuntimeError`: a 500, never a 4xx); `ENVELOPE_VERSION` 1, `TEXT_PREFIX` `"ring:v1:"`, `KEY_BYTES` 32, `KEY_ID_PATTERN` |
 | The setting and the gate (`at_rest`) | `AtRestSettings` (`data_keys: SecretStr \| None`, for the app's settings to inherit: `<APP>_DATA_KEYS`); `key_ring_spec(configured, *, development, deployed)` — the setting, the repository's development ring on a laptop only, `""` on a deployment; `key_ring_problems(configured, *, name, shipped=(), distinct_from=None)` → sentences for `settings.check_startup`: not set, a placeholder, unreadable, **a key the repository ships** (any one of them, by id), a key that is not random, a key that is another secret (`distinct_from={name: value}`: `settings.distinct_secrets_problems` compares whole values, and a ring is several keys, so each is compared); `key_ring_is_shipped(spec, shipped)` — positive evidence of a local database beside its host |
-| The ways onto it (`at_rest.formats`) | `PrefixedAesGcm(prefix, keys, *, base64=True)` — a legacy envelope `prefix ‖ nonce ‖ ciphertext ‖ tag`, the context alone as AAD (kastlan's `enc1:` and `KENC1\0`); `derive_key(material, *, info, salt=None)` — HKDF-SHA256, kastlan's derivation, for reading only; `SecretBoxFormat(box)` — the seal's `enc:v1:` values through the box that sealed them; `RingSeal(ring)` — the ring as the account layer's `SecretSeal` (text form, the seal's errors) |
+| The ways onto it (`at_rest.formats`) | `PrefixedAesGcm(prefix, keys, *, base64=True)` — a legacy envelope `prefix ‖ nonce ‖ ciphertext ‖ tag`, the context alone as AAD (kastlan's `enc1:` and `KENC1\0`); `derive_key(material, *, info, salt=None)` — HKDF-SHA256, kastlan's derivation, for reading only; `SecretBoxFormat(box)` — the seal's `enc:v1:` values through the box that sealed them; `RingSeal(ring, *, writes="ring")` — the ring as the account layer's `SecretSeal` (the seal's errors), reading both and writing the ring's text form, or with `writes="secret_box"` (0.35, `SealWrites`) still the box's `enc:v1:` through the ring's first `SecretBoxFormat`, for the release before the switch (below, keksdose) |
 | Columns (`at_rest.sql`) | `EncryptedText(context, length=None, *, ring, stored_as="bytes")`, `EncryptedJson(context, *, ring, stored_as="bytes")` (compact, `NaN` refused), `EncryptedBytes(…)`; `stored_as` `"bytes"` (`bytea`) or `"text"`; their base `EncryptedType`; `EncryptedColumnComparisonError` (`TypeError`: every operator but `IS [NOT] NULL`, `== None` and the ORM's column-to-column bookkeeping); `SealedColumn(table, column, context, stored_as="bytes")` (`context` may be a function of the row's primary key), `sealed_columns(metadata)`; `alembic_render_item` (writes `sa.LargeBinary()` / `sa.Text()`) |
 | Rotation (`at_rest.rotation`) | `rotate(transaction, ring, columns, *, batch=BATCH, dry_run=False)` → `Rotation(moved, skipped)` per `table.column` (`total_moved`, `total_skipped`); `key_status(transaction, ring, columns)` → `{table.column: Counter({kid: n})}`, `LEGACY` for values in no envelope of the ring; `stored_key_problems(transaction, ring, columns)` → sentences for the startup gate (keys not on the ring; one value per key opened); `rotation_command(argv=None, *, ring, columns, database, variable, hint="", prog=None, out=None)` — `--new-key [KID]`, `--status`, `--dry-run`, exit 0/1/2; `Transaction` (the app's unit of work: `database.unit_of_work`), `RotationDatabase` (the kit's `Database` is one), `BATCH` 200 |
 
@@ -4255,9 +4255,26 @@ its own, byte for byte.
 `totp_pending_secret` with a per-row AAD; it seals no content column on the server (budgets are
 end-to-end in the browser). The seal stays as released. If keksdose wants key ids and a re-seal for
 its TOTP key (the box can take a new key but no job re-seals, so the old one never safely comes
-off): `secret_seal=RingSeal(active_ring)` with `legacy=[SecretBoxFormat(box)]`, and one rotation
-over `SealedColumn(users, "totp_secret", context=lambda key: totp_secret_aad(key[0]),
-stored_as="text")` (and its pending twin).
+off), it moves in **two releases**, because the first `ring:v1:` value written is one the release
+before cannot open: a rollback to it would lose that account's second factor (0.35).
+
+1. **Release N reads both and still writes `enc:v1:`**:
+   `secret_seal=RingSeal(active_ring, writes="secret_box")`, the ring carrying the box
+   (`legacy=[SecretBoxFormat(secret_box.box())]`). Every value sealed is the box's, which the
+   release before opens with its plain `SecretBox`; a `ring:v1:` value opens too. Its ring is
+   configured already (`KEKSDOSE_DATA_KEYS` through `AtRestSettings`, its key the one N+1 seals
+   with), and the two TOTP columns stay out of the rotation, which would re-seal them in `ring:v1:`.
+2. **Release N+1 writes `ring:v1:`**: `RingSeal(active_ring)` (`writes="ring"`, the default).
+   Rolling back to N still opens what it wrote; from here, N is the oldest release to roll back
+   to. Now one rotation re-seals the box's values, over `SealedColumn(users, "totp_secret",
+   context=lambda key: totp_secret_aad(key[0]), stored_as="text")` and its pending twin
+   (`totp_pending_secret_aad`).
+3. **Later**: once `key_status` counts no `(legacy)` value in either column, the `SecretBoxFormat`
+   comes off the ring; `KEKSDOSE_TOTP_ENCRYPTION_KEY` goes once N is no rollback target (N seals
+   with it).
+
+With `writes="secret_box"` and no `SecretBoxFormat` on the ring, sealing raises
+`SecretKeyMissingError` (the two-factor routes' 503): nothing is written in another format instead.
 
 ## Developing
 
