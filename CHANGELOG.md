@@ -87,6 +87,18 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `SessionDependencies`: `db_session`, `commit_boundary`, `request_unit_of_work` and
   `request_session` over the app's own session factory, asked on every request.
 
+* **assistant (keksdose): the service and the routes can answer as keksdose's did.** keksdose took
+  the corpus, Gemini and the price book (0.34) and kept its service, router and wire, because the
+  kit's would change what its users and its API see. Each difference is an option now, the kit's
+  behaviour the default: `AssistantService(fill_empty_answers=False)` stores an empty answer as the
+  model gave it (the kit's: `texts.no_match`, not answered); `AssistantService(coded_refusals=False)`
+  answers a refusal with its status and sentence alone, `{"detail": …}`, as keksdose's
+  `HTTPException`s did — `AssistantError(…, coded=False)`, whose code stays on the exception, and
+  `contract_error_response` leaves out the code and `extra` of any refusal whose `coded` is false;
+  `AssistantDeps(locale_max_length=None)` takes a thread's `?locale=` of any length (the kit's: 10,
+  a longer one a 422); and `AssistantWire.ask_body` is the body `POST /ask` reads, an app's subclass
+  of `AssistantAsk` (keksdose's holds `locale` to 8 characters).
+
 ### Changed
 
 * **version: the wire shapes write keksdose's schemas into the OpenAPI document.**

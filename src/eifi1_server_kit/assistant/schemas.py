@@ -117,8 +117,10 @@ class AssistantStatus(BaseModel):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AssistantWire:
     """The models the service answers with and the router declares: the kit's, or an app's
-    subclasses of them (narrowed ids, its own status fields)."""
+    subclasses of them (narrowed ids, its own status fields; ``ask_body``, 0.35, the body
+    ``POST /ask`` reads — keksdose's holds ``locale`` to 8 characters)."""
 
+    ask_body: type[AssistantAsk] = AssistantAsk
     message: type[AssistantMessageOut] = AssistantMessageOut
     thread: type[AssistantThreadRow] = AssistantThreadRow
     detail: type[AssistantThreadDetail] = AssistantThreadDetail

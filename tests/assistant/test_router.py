@@ -14,10 +14,12 @@ from typing import Annotated, Any
 import httpx
 import pytest
 from fastapi import FastAPI, Header, HTTPException
+from pydantic import Field
 
 from eifi1_server_kit.app_routes import mount
 from eifi1_server_kit.assistant import (
     AssistantAnswer,
+    AssistantAsk,
     AssistantLimits,
     AssistantMessageOut,
     AssistantService,
@@ -57,6 +59,7 @@ class World:
         self.wire = AssistantWire()
         self.toolkits: list[Toolkit[Any]] = []
         self.guarded = 0
+        self.options: dict[str, Any] = {}
 
     def service(self) -> AssistantService:
         return AssistantService(
@@ -68,6 +71,7 @@ class World:
             limits=self.limits,
             wire=self.wire,
             now=lambda: NOW,
+            **self.options,
         )
 
 
@@ -305,6 +309,55 @@ async def test_an_app_narrows_the_ids_in_its_schema() -> None:
     transport = httpx.ASGITransport(app=app_for(world))
     async with httpx.AsyncClient(transport=transport, base_url="http://test", headers={"X-User": "ada"}) as ada:
         assert (await ada.post(ASK, json={"question": "hi"})).status_code == 201
+
+
+async def test_keksdose_s_refusals_are_its_sentences_alone(client: Sign, world: World) -> None:
+    """``coded_refusals=False``: the status and the sentence keksdose's ``HTTPException`` s
+    answered, with no code and no limit beside them."""
+    world.options = {"coded_refusals": False}
+    ada, bo = client("ada"), client("bo")
+    thread_id = (await ada.post(ASK, json={"question": "hi"})).json()["thread"]["id"]
+    theirs = await bo.get(f"/api/v1/assistant/threads/{thread_id}")
+    assert (theirs.status_code, theirs.json()) == (404, {"detail": "Conversation not found"})
+    blank = await ada.post(ASK, json={"question": "   "})
+    assert (blank.status_code, blank.json()) == (400, {"detail": "Empty question"})
+    await ada.post(ASK, json={"question": "two"})
+    await ada.post(ASK, json={"question": "three"})
+    spent = await ada.post(ASK, json={"question": "four"})
+    assert (spent.status_code, spent.json()) == (429, {"detail": "Daily limit of 3 questions reached"})
+    world.enabled = False
+    off = await ada.get("/api/v1/assistant/threads")
+    assert (off.status_code, off.json()) == (404, {"detail": "The help assistant is not available"})
+
+
+async def test_the_locale_caps_are_the_app_s(client: Sign, world: World) -> None:
+    """The thread's ``?locale=`` is held to 10 characters unless the app takes any (keksdose's,
+    whose links then fall back to the corpus's default language); the ask body's cap is its
+    ``wire.ask_body``'s (keksdose's 8)."""
+
+    class KeksdoseAsk(AssistantAsk):
+        locale: str = Field(default="en", max_length=8)
+
+    ada = client("ada")
+    world.model.script.append(AssistantAnswer(text="Open Security.", topic_id="setting.twofactor", model="m"))
+    thread_id = (await ada.post(ASK, json={"question": "hi", "locale": "zh-Hant-TW"})).json()["thread"]["id"]
+    detail = f"/api/v1/assistant/threads/{thread_id}"
+    assert (await ada.get(detail, params={"locale": "zh-Hant-TW"})).status_code == 200
+    assert (await ada.get(detail, params={"locale": "x" * 11})).status_code == 422
+
+    world.wire = AssistantWire(ask_body=KeksdoseAsk)
+    app = app_for(world, locale_max_length=None)
+    ada = client("ada", app)
+    unbounded = await ada.get(detail, params={"locale": "x" * 40})
+    assert unbounded.status_code == 200
+    assert unbounded.json()["messages"][1]["link"]["title"] == "Two-factor authentication"
+    assert (await ada.post(ASK, json={"question": "hi", "locale": "zh-Hant-TW"})).status_code == 422
+    assert (await ada.post(ASK, json={"question": "hi", "locale": "de-CH"})).status_code == 201
+    schema = app.openapi()
+    assert schema["components"]["schemas"]["KeksdoseAsk"]["properties"]["locale"]["maxLength"] == 8
+    parameters = schema["paths"]["/api/v1/assistant/threads/{thread_id}"]["get"]["parameters"]
+    [locale] = [parameter for parameter in parameters if parameter["name"] == "locale"]
+    assert "maxLength" not in locale["schema"]
 
 
 def test_the_module_names_its_extra_without_fastapi(monkeypatch: pytest.MonkeyPatch) -> None:

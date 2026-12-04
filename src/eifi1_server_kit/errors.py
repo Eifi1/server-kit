@@ -181,14 +181,15 @@ async def contract_error_response(_request: Request, exc: Exception) -> Response
     :class:`~eifi1_server_kit.user_admin.AccountError`,
     :class:`~eifi1_server_kit.settings.PatchNullError`) adds it: ``{"detail": …, "code":
     …}``, and then its ``extra`` fields beside them — never in place of them. Those without
-    a code answer exactly as before. A refusal's ``headers`` mapping goes on the answer
+    a code answer exactly as before, and so does one whose ``coded`` is false (0.35: the
+    assistant's ``coded_refusals=False``). A refusal's ``headers`` mapping goes on the answer
     (:class:`~eifi1_server_kit.demo.DemoError`'s and
     :class:`~eifi1_server_kit.limiter.ThrottledError`'s ``Retry-After``), as an
     ``HTTPException``'s would.
     """
     body: dict[str, object] = {"detail": str(exc)}
     code = getattr(exc, "code", None)
-    if code is not None:
+    if code is not None and getattr(exc, "coded", True):
         body["code"] = str(code)
         extra = getattr(exc, "extra", None)
         if isinstance(extra, Mapping):

@@ -23,6 +23,11 @@ somebody typed in the thread. **A failing model costs nobody their answer**: wha
 raises, the corpus search's best topic answers instead (``answered=False``), carrying the
 tokens the failed call was billed and — when tools had already run — what they found. The
 ledger entry is written either way: the ceiling counts an expensive failure too.
+
+**What keksdose's users see stays theirs** (0.35): an empty answer is stored as
+``texts.no_match`` and not answered, and a refusal carries its code on the answer — each the
+kit's default, and each an option an app that never did it turns off
+(``fill_empty_answers=False``, ``coded_refusals=False``).
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ from eifi1_server_kit.assistant.errors import (
     ASSISTANT_NOT_FOUND,
     ASSISTANT_QUOTA,
     AssistantError,
+    AssistantErrorCode,
 )
 from eifi1_server_kit.assistant.model import (
     UNAVAILABLE_MODEL,
@@ -137,7 +143,14 @@ def _is_user(row: AssistantMessageRecord) -> bool:
 
 
 class AssistantService:
-    """The assistant over the app's ports and model."""
+    """The assistant over the app's ports and model.
+
+    ``fill_empty_answers`` (0.35; on by default): an answer with no text is stored as
+    ``texts.no_match`` (the app's sentence) and not answered, so the client offers a person; off
+    (keksdose), it is stored as the model gave it. ``coded_refusals`` (0.35; on by default): a
+    refusal answers ``{"detail", "code"}`` (and the quota's ``limit``); off (keksdose), the same
+    status and sentence as ``{"detail"}`` alone — :class:`AssistantError` keeps the code either
+    way, for the app's own code."""
 
     def __init__(
         self,
@@ -151,6 +164,8 @@ class AssistantService:
         texts: AssistantTexts = DEFAULT_TEXTS,
         wire: AssistantWire | None = None,
         now: Clock = utc_now,
+        fill_empty_answers: bool = True,
+        coded_refusals: bool = True,
     ) -> None:
         self.store = store
         self.ledger = ledger
@@ -161,13 +176,18 @@ class AssistantService:
         self.texts = texts
         self.wire = wire or AssistantWire()
         self.now = now
+        self.fill_empty_answers = fill_empty_answers
+        self.coded_refusals = coded_refusals
 
     # -- the gates ---------------------------------------------------------------------------
+
+    def _refusal(self, code: AssistantErrorCode, *, limit: int | None = None) -> AssistantError:
+        return AssistantError(code, limit=limit, coded=self.coded_refusals)
 
     def require_enabled(self) -> None:
         """404 ``assistant_disabled`` while the install switch is off."""
         if not self.enabled:
-            raise AssistantError(ASSISTANT_DISABLED)
+            raise self._refusal(ASSISTANT_DISABLED)
 
     def limit_for(self, user: AssistantUser) -> int:
         """The per-day ceiling that applies to ``user``: a demo session's own, or the account's."""
@@ -221,7 +241,7 @@ class AssistantService:
         self.require_enabled()
         thread: AssistantThreadRecord | None = await self.store.thread(thread_id)
         if thread is None or thread.user_id != user.id:
-            raise AssistantError(ASSISTANT_NOT_FOUND)
+            raise self._refusal(ASSISTANT_NOT_FOUND)
         return thread
 
     async def messages(self, thread: AssistantThreadRecord) -> list[AssistantMessageRecord]:
@@ -254,15 +274,15 @@ class AssistantService:
         thread = await self.thread(user, thread_id) if thread_id is not None else None
         text = question.strip()[:MAX_QUESTION]
         if not text:
-            raise AssistantError(ASSISTANT_EMPTY_QUESTION)
+            raise self._refusal(ASSISTANT_EMPTY_QUESTION)
         if user.is_demo and not self.limits.allow_demo:
-            raise AssistantError(ASSISTANT_DEMO_REFUSED)
+            raise self._refusal(ASSISTANT_DEMO_REFUSED)
         limit = self.limit_for(user)
         if limit > 0 and await self.used_today(user.id) >= limit:
-            raise AssistantError(ASSISTANT_QUOTA, limit=limit)
+            raise self._refusal(ASSISTANT_QUOTA, limit=limit)
         total = self.limits.demo_total
         if user.is_demo and total > 0 and await self.demo_used_today() >= total:
-            raise AssistantError(ASSISTANT_QUOTA, limit=total)
+            raise self._refusal(ASSISTANT_QUOTA, limit=total)
 
         now = self.now()
         history: list[Turn] = []
@@ -275,7 +295,7 @@ class AssistantService:
             ]
         asked = await self.store.add_message(thread, NewMessage(role=ROLE_USER, body=text), user_id=user.id, at=now)
         answer = await self._answer(text, history, locale, toolkit)
-        if not answer.text.strip():
+        if self.fill_empty_answers and not answer.text.strip():
             # An empty bubble is never an answer (kastlan's NO_ANSWER).
             answer = replace(answer, text=self.texts.say(self.texts.no_match, locale), answered=False)
         replied = await self.store.add_message(

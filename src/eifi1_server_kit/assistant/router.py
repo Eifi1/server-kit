@@ -32,7 +32,7 @@ locals (``deps.thread_id_type``), which FastAPI cannot resolve from a string.
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from eifi1_server_kit.assistant.schemas import AssistantAsk, AssistantStatus, AssistantWire
 from eifi1_server_kit.assistant.service import AssistantService, AssistantUser
@@ -82,8 +82,12 @@ class AssistantDeps:
     ask_guards: Sequence[Callable[..., Any]] = ()
     #: The conversations' id: keksdose's ``uuid.UUID``, kastlan's ``int``.
     thread_id_type: type[uuid.UUID] | type[int] = uuid.UUID
-    #: The models answered with, also handed to the service by the app.
+    #: The models answered with, also handed to the service by the app; ``wire.ask_body`` is the
+    #: body ``POST /ask`` reads.
     wire: AssistantWire = field(default_factory=AssistantWire)
+    #: The longest ``?locale=`` ``GET /threads/{id}`` takes (0.35): 10, a longer one a 422;
+    #: ``None`` takes any (keksdose's: the links fall back to the corpus's default language).
+    locale_max_length: int | None = 10
 
 
 def assistant_router(
@@ -97,6 +101,8 @@ def assistant_router(
     User = Annotated[AssistantUser, Depends(deps.user)]  # noqa: N806
     thread_id_type = deps.thread_id_type
     wire = deps.wire
+    ask_body = wire.ask_body
+    Locale = Annotated[str, Query(max_length=deps.locale_max_length)]  # noqa: N806 — a type alias
 
     def _enabled(service: Service) -> None:
         service.require_enabled()
@@ -120,7 +126,7 @@ def assistant_router(
         thread_id: thread_id_type,  # type: ignore[valid-type]
         service: Service,
         user: User,
-        locale: Annotated[str, Query(max_length=10)] = "en",
+        locale: Locale = "en",
     ) -> Any:
         """One conversation with its messages; links in ``locale``."""
         thread = await service.thread(user, thread_id)
@@ -133,17 +139,18 @@ def assistant_router(
         dependencies=[Depends(_enabled), *(Depends(guard) for guard in deps.ask_guards)],
     )
     async def ask_assistant(
-        payload: AssistantAsk,
+        payload: ask_body,  # type: ignore[valid-type]
         service: Service,
         user: User,
         toolkit: Annotated[Toolkit[Any], Depends(deps.toolkit)],
         thread_id: thread_id_type | None = None,  # type: ignore[valid-type]
     ) -> Any:
         """Ask in a new conversation, or continue ``thread_id``."""
+        body = cast("AssistantAsk", payload)
         result = await service.ask(
-            user, question=payload.question, locale=payload.locale, thread_id=thread_id, toolkit=toolkit
+            user, question=body.question, locale=body.locale, thread_id=thread_id, toolkit=toolkit
         )
-        return service.ask_out(result, payload.locale, user.roles)
+        return service.ask_out(result, body.locale, user.roles)
 
     @router.delete("/threads/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def delete_assistant_thread(

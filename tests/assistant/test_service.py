@@ -202,6 +202,28 @@ async def test_an_empty_answer_is_never_stored_as_one() -> None:
     assert service.ledger.entries[0].model is None  # type: ignore[attr-defined]
 
 
+async def test_an_app_that_stored_empty_answers_keeps_doing_so() -> None:
+    """keksdose's: ``fill_empty_answers=False`` stores the answer as the model gave it."""
+    store = InMemoryAssistantStore()
+    model = ScriptedAssistant(script=[AssistantAnswer(text="", model="m")])
+    service = AssistantService(store, store, model, corpus(), now=lambda: NOW, fill_empty_answers=False)
+    result = await service.ask(ADA, question="hi", locale="en")
+    assert (result.answer.body, result.answer.answered) == ("", True)
+
+
+async def test_uncoded_refusals_keep_their_code_for_the_app() -> None:
+    store = InMemoryAssistantStore(demo_users=[9])
+    service = AssistantService(store, store, ScriptedAssistant(), corpus(), now=lambda: NOW, coded_refusals=False)
+    with pytest.raises(AssistantError) as refused:
+        await service.ask(ADA, question=" ", locale="en")
+    assert (refused.value.code, refused.value.coded, refused.value.status_code) == (
+        "assistant_empty_question",
+        False,
+        400,
+    )
+    assert AssistantError("assistant_not_found").coded is True
+
+
 async def test_a_failing_model_answers_from_the_corpus_with_the_tokens_it_was_billed(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
