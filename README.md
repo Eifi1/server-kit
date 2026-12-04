@@ -4353,21 +4353,37 @@ its TOTP key (the box can take a new key but no job re-seals, so the old one nev
 off), it moves in **two releases**, because the first `ring:v1:` value written is one the release
 before cannot open: a rollback to it would lose that account's second factor (0.35).
 
-1. **Release N reads both and still writes `enc:v1:`**: one seal,
-   `totp_seal = RingSeal(active_ring, writes="secret_box")`, is the account layer's
-   (`secret_seal=totp_seal`), the ring carrying the box (`legacy=[SecretBoxFormat(secret_box.box())]`).
-   Every value sealed is the box's, which the release before opens with its plain `SecretBox`; a
-   `ring:v1:` value opens too. Its ring is configured already (`KEKSDOSE_DATA_KEYS` through
-   `AtRestSettings`, its key the one N+1 seals with). The rotation's list gets the two TOTP columns
-   now, **built from the seal**, never written out by hand:
+1. **Release N reads both and still writes `enc:v1:`.** keksdose has no data-key ring yet, so N
+   wires four things:
 
-   ```python
-   columns = lambda: [
-       *sealed_columns(Base.metadata),
-       totp_seal.column(User.__table__, "totp_secret", context=lambda key: totp_secret_aad(key[0])),
-       totp_seal.column(User.__table__, "totp_pending_secret", context=lambda key: totp_pending_secret_aad(key[0])),
-   ]
-   ```
+   * **The ring**: a `KEKSDOSE_DATA_KEYS` secret in Secret Manager (its first key from
+     `--new-key`, the one N+1 seals with), set on the Cloud Run service and on its Cloud Run jobs —
+     they open the same users' values, and the rotation runs in one; read through `AtRestSettings`
+     and an `active_ring()` (the module's example), with `key_ring_problems(…,
+     name="KEKSDOSE_DATA_KEYS")` in its startup check.
+   * **One seal**: the two `KeksdoseSeal()` in `adapters/api/account_layer.py` (each account
+     layer's `secret_seal=`) become ONE module-level `totp_seal = RingSeal(active_ring,
+     writes="secret_box")`, the ring carrying the box (`legacy=[SecretBoxFormat(secret_box.box())]`).
+     Every value sealed is the box's, which the release before opens with its plain `SecretBox`; a
+     `ring:v1:` value opens too. One object, because the guard below holds only when the seal that
+     writes and the column list come from the same one.
+   * **The column list**, the two TOTP columns **built from the seal**, never written out by hand:
+
+     ```python
+     columns = lambda: [
+         *sealed_columns(Base.metadata),
+         totp_seal.column(User.__table__, "totp_secret", context=lambda key: totp_secret_aad(key[0])),
+         totp_seal.column(User.__table__, "totp_pending_secret", context=lambda key: totp_pending_secret_aad(key[0])),
+     ]
+     ```
+
+   * **A place to run the rotation**, which keksdose lacks: `keksdose/reencrypt.py`, the
+     module's example — `raise SystemExit(rotation_command(ring=active_ring, columns=columns, …,
+     variable="KEKSDOSE_DATA_KEYS", prog="python -m keksdose.reencrypt"))` — run once per rotation
+     as a one-off execution of one of its Cloud Run jobs with the arguments overridden
+     (`gcloud run jobs execute <job> --args=…`: why the jobs carry the secret), or `rotate` from
+     its job registry. In N it moves none of the TOTP columns (held back, below): `--status` is how
+     keksdose sees their `(legacy)` count before N+1.
 
    **The guard**: a column whose seal writes `"secret_box"` is held back by `rotate`, in a run and
    a dry run alike — its values stay `enc:v1:`, `Rotation.held_back` names it with the reason, and
