@@ -5,7 +5,7 @@ kit's own stores and :func:`~eifi1_server_kit.feedback.sql.first_admin_actor`.""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -113,7 +113,7 @@ class World:
     sent: list[tuple[str, bool]] = field(default_factory=list)
 
     @asynccontextmanager
-    async def open(self) -> AsyncIterator[Session]:
+    async def open(self) -> AsyncGenerator[Session]:
         self.opened += 1
         yield self.session
 

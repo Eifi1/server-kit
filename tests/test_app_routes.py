@@ -14,7 +14,7 @@ import importlib
 import inspect
 import sys
 import warnings
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
@@ -80,7 +80,7 @@ def _callbacks() -> list[Any]:
 
 
 @asynccontextmanager
-async def router_lifespan(app: Any) -> AsyncIterator[None]:
+async def router_lifespan(app: Any) -> AsyncGenerator[None]:
     yield
 
 
@@ -388,7 +388,7 @@ async def test_mount_carries_the_router_s_event_handlers_and_lifespan_over() -> 
     seen: list[str] = []
 
     @asynccontextmanager
-    async def lifespan(app: Any) -> AsyncIterator[None]:
+    async def lifespan(app: Any) -> AsyncGenerator[None]:
         seen.append("lifespan")
         yield
 

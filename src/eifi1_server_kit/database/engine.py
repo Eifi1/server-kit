@@ -25,7 +25,7 @@ happens, and the kit's stores flush and never commit.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
 from typing import Any, overload
@@ -116,7 +116,7 @@ class DatabaseUnreachableError(RuntimeError):
 
 
 @asynccontextmanager
-async def unit_of_work(session: AsyncSession) -> AsyncIterator[AsyncSession]:
+async def unit_of_work(session: AsyncSession) -> AsyncGenerator[AsyncSession]:
     """Commit ``session`` when the block ends cleanly, roll it back when it raises::
 
         async with database.sessions() as session, unit_of_work(session):
@@ -156,7 +156,7 @@ class Database:
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 
     @asynccontextmanager
-    async def unit_of_work(self) -> AsyncIterator[AsyncSession]:
+    async def unit_of_work(self) -> AsyncGenerator[AsyncSession]:
         """A session of its own, committed when the block ends cleanly and rolled back when it
         raises (:func:`unit_of_work`), closed either way — the request's, and a job's that
         commits once::
@@ -262,7 +262,7 @@ def background_session(
 @asynccontextmanager
 async def _job_session(
     engine_factory: Callable[[], AsyncEngine], prepare: Callable[[AsyncSession], Awaitable[object]] | None
-) -> AsyncIterator[AsyncSession]:
+) -> AsyncGenerator[AsyncSession]:
     engine = engine_factory()
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:

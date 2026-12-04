@@ -33,7 +33,7 @@ parameters changed (:data:`GET_DEPENDANT_PARAMETERS`). Correct either way, only 
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -191,7 +191,7 @@ def mount(app: FastAPI, router: APIRouter, *, prefix: str = "") -> None:
 
 
 @contextmanager
-def shared_dependency_analysis() -> Iterator[None]:
+def shared_dependency_analysis() -> Generator[None]:
     """Analyse each sub-dependency once while the app's routes are built::
 
         def create_app() -> FastAPI:

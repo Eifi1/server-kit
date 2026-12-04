@@ -3024,7 +3024,7 @@ class Settings(BaseSettings, DatabaseSettings):
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     yield
     await app.state.database.dispose()
 
@@ -3339,7 +3339,7 @@ def create_app() -> FastAPI:
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     setup_metrics(settings, namespace="keksdose")
     scheduler.start()
     register_scheduler(scheduler)  # an in-process scheduler only (APScheduler on a laptop or VPS)

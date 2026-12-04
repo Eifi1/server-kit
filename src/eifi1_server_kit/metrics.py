@@ -61,7 +61,7 @@ import re
 import socket
 import time
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -426,7 +426,7 @@ def shutdown_metrics() -> None:
 
 
 @contextlib.contextmanager
-def one_shot_metrics(settings: MetricsSettings, *, namespace: str, job: str) -> Iterator[bool]:
+def one_shot_metrics(settings: MetricsSettings, *, namespace: str, job: str) -> Generator[bool]:
     """Metrics for a process that runs one job and exits (a Cloud Run Job, keksdose's
     ``python -m keksdose.jobs <name>``); yields whether they are live::
 
@@ -695,7 +695,7 @@ class TrackedJob:
 
 
 @contextlib.asynccontextmanager
-async def track_job(name: str) -> AsyncIterator[TrackedJob]:
+async def track_job(name: str) -> AsyncGenerator[TrackedJob]:
     """Measure one run of the job ``name``: ``<namespace>.job.runs`` by outcome,
     ``.job.duration``, and on success ``.job.last_success.timestamp``::
 
@@ -888,7 +888,7 @@ class CapturedMetrics:
 
 
 @contextlib.contextmanager
-def capture_metrics(namespace: str = "app", settings: MetricsSettings | None = None) -> Iterator[CapturedMetrics]:
+def capture_metrics(namespace: str = "app", settings: MetricsSettings | None = None) -> Generator[CapturedMetrics]:
     """Metrics live for a test, into memory — no exporter thread, no network — and off again
     after; whatever was live before is shut down first, or it would win::
 

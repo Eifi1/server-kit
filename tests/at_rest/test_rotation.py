@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import io
 from collections import Counter
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,7 +83,7 @@ def transactions(engine: AsyncEngine) -> Transaction:
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
     @asynccontextmanager
-    async def transaction() -> AsyncIterator[AsyncSession]:
+    async def transaction() -> AsyncGenerator[AsyncSession]:
         async with sessions() as session, session.begin():
             yield session
 
@@ -214,7 +214,7 @@ async def test_a_value_deleted_after_it_was_counted_is_no_problem(world: World) 
     calls = 0
 
     @asynccontextmanager
-    async def deleting() -> AsyncIterator[AsyncSession]:
+    async def deleting() -> AsyncGenerator[AsyncSession]:
         nonlocal calls
         calls += 1
         async with base() as session:

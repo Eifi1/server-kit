@@ -47,7 +47,7 @@ import enum
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
@@ -698,7 +698,7 @@ class AccountService[UserT: AccountRow, SessionT: SessionRow, InvT: InvitationRo
             logger.warning("The observe hook failed at %s (%s); the answer stands", event, outcome, exc_info=True)
 
     @contextmanager
-    def _observing(self, event: AuthEvent) -> Iterator[_Decision]:
+    def _observing(self, event: AuthEvent) -> Generator[_Decision]:
         """One observed flow: its decision is told once, as the flow raises or answers — the
         outcome it set, else ``ok`` or the refusal's code; a fault (no code) is told nothing.
         It runs inside the flow, at its very end, so the reset request tells it after its
