@@ -58,6 +58,7 @@ try:
     from sqlalchemy import update as sql_update
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.sql.elements import ColumnElement
+    from sqlalchemy.types import TypeEngine
 except ImportError as exc:
     raise ImportError(
         "eifi1_server_kit.at_rest.rotation needs SQLAlchemy: install the kit with its sql extra, eifi1-server-kit[sql]."
@@ -106,13 +107,18 @@ class Rotation:
         return sum(self.skipped.values())
 
 
+def _storage(entry: SealedColumn) -> TypeEngine[Any]:
+    """The type the column is stored as, text or bytes — not the sealing type over it."""
+    return Text() if entry.stored_as == "text" else LargeBinary()
+
+
 def _raw(entry: SealedColumn) -> ColumnElement[Any]:
     """The column as stored, beside its type: no value is opened on the way out."""
-    return type_coerce(entry.table.c[entry.column], Text() if entry.stored_as == "text" else LargeBinary())
+    return type_coerce(entry.table.c[entry.column], _storage(entry))
 
 
 def _stored(entry: SealedColumn, value: bytes | str) -> ColumnElement[Any]:
-    return literal(value, Text() if entry.stored_as == "text" else LargeBinary())
+    return literal(value, _storage(entry))
 
 
 def _marker(entry: SealedColumn, kid: str | None) -> bytes | str:

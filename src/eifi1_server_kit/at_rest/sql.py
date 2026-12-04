@@ -238,7 +238,7 @@ class SealedColumn:
 
     def context_for(self, key: tuple[Any, ...]) -> Context:
         """The context of the row whose primary key is ``key``."""
-        return self.context(key) if callable(self.context) else self.context
+        return self.context if isinstance(self.context, str | bytes) else self.context(key)
 
 
 def sealed_columns(metadata: MetaData) -> list[SealedColumn]:
