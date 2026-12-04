@@ -10,6 +10,20 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.34.2] (2026-12-04)
+
+### Fixed
+
+- **`dependency_check` finds the repository's top level from a worktree's pre-push.** git
+  hands a hook `GIT_DIR`, and a `GIT_DIR` without `GIT_WORK_TREE` makes
+  `git rev-parse --show-toplevel` answer the directory it is asked in: a uv project in
+  `backend/` then found no `package-lock.json`, no alert counted as fixed on the branch, and
+  the push was refused although the same check run by hand passed (Kurvenschmiede's release
+  push from a worktree). The new `top_level(project)` first asks git with `GIT_DIR`,
+  `GIT_WORK_TREE` and `GIT_INDEX_FILE` unset, the rule shared-workflows' commit check
+  follows; a set `GIT_WORK_TREE` is trusted as before. Kurvenschmiede can drop the
+  `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE` in its `.husky/pre-push`.
+
 ## [0.34.1] (2026-12-02)
 
 ### Fixed
