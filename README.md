@@ -3000,10 +3000,10 @@ driver (asyncpg) and the migrations stay the app's.
 | The engine | `create_database_engine(settings, *, hide_parameters, job=False, **engine_options)`: the pool from the settings (a `job` engine exactly one connection; SQLite none), `hide_parameters` required, so a deployment's log never holds a failed statement's values; the app's own options after the kit's (kastlan's `pool_pre_ping`) |
 | One per app | `Database(settings, *, hide_parameters, **engine_options)` on `app.state.database`: `.engine`, `.sessions` (not expired on commit), `.unit_of_work()` (a session, committed on a clean end, rolled back on a raise), `.ensure_reachable(hint="")` → `DatabaseUnreachableError` naming the database without its password, what the driver said, and PostgreSQL's "password authentication failed" for a role that does not exist; `.dispose()` |
 | The unit of work | `unit_of_work(session)`: commit when the block ends cleanly, roll back when it raises; a writer's own commit inside it leaves nothing to do |
-| A job | `background_session(settings, *, hide_parameters)`: a short-lived engine with one connection, outside the app's pool, disposed at the end; the commit policy is the job's. `release_for_long_wait(session)`: COMMITS, and lets a job's one connection go before a long wait that needs no database (a model call) |
+| A job | `background_session(settings, *, hide_parameters)`: a short-lived engine with one connection, outside the app's pool, disposed at the end; the commit policy is the job's. Or `background_session(engine_factory=…)` (0.35): the app's own engine function builds it, looked up when the job starts (keksdose's `create_engine(job=True)`: its SQLite PRAGMAs, its Cloud SQL socket, its tests' guard). `prepare=` (0.35) runs on the new session before the block (keksdose's `enable_bypass_rls`). `release_for_long_wait(session)`: COMMITS, and lets a job's one connection go before a long wait that needs no database (a model call) |
 | After the commit (`database.after_commit`) | `owe(session, send, *items)`: `send` gets the items owed to it in one transaction as ONE list once the OUTERMOST transaction commits; a rollback, a failed commit or a session closed open drops them, a savepoint's rollback only those owed inside it, a savepoint's release sends nothing yet. `owe_on_rollback(session, send, *items)`: the mirror, for work done before the commit that only the commit makes right (a file saved for a row of this transaction). `Send[T]`; a sender's failure is logged, never raised into the commit. `owe_before_commit(session, step, *items)` (0.34): `step(session, items)` runs just before the OUTERMOST commit, after its last flush, and may run SQL and `owe` what waits for the commit (Kurvenschmiede's "which keys does a row still name?"); a savepoint's release runs nothing, a savepoint's rollback drops what was owed inside it, as `owe`. `Step[T]`; a step is part of the write, so one that raises fails the commit |
 | The schema at boot (`database.schema`) | `check_schema(engine, migrations, *, refuse=False, timeout="default", hint="alembic upgrade head", downgrade_hint=None, log=None)`: `alembic_version` against the head of the migrations directory (the one holding `versions/`); advisory, one ERROR line (keksdose's), or `refuse=True` → `SchemaOutOfDateError` (Kurvenschmiede's). Behind and ahead are told apart, ahead naming the app's `downgrade_hint` when it gives one (0.34, `"alembic downgrade {head}"`, `{head}` this build's head); not knowing (no `alembic_version`, no database, no files, out of time) lets the boot go on, quiet when advisory; refusing, a database out of reach or out of time is a WARNING (0.34). The timeout defaults to 5 s advisory and to unbounded refusing (0.34: a slow cold database is what refusing is for). `read_schema_state` → `SchemaState(heads, applied, pending, unknown)`, `describe_drift`, `stamp_head(connection, migrations)` for a database `create_all` built; `MIGRATE_HINT`, `MAX_LISTED` |
-| The request (`database.dependencies`) | `RequestSession` (`Annotated[AsyncSession, request_session]`), `request_session = Depends(request_unit_of_work, scope="function")`: the route's session, committed with it. Or keksdose's split: `db_session` / `DbSession` (the lifetime, request-scoped) and `commit_boundary`, function-scoped and app-wide. `database_of(request)`, `DATABASE_STATE` (`"database"`) |
+| The request (`database.dependencies`) | `RequestSession` (`Annotated[AsyncSession, request_session]`), `request_session = Depends(request_unit_of_work, scope="function")`: the route's session, committed with it. Or keksdose's split: `db_session` / `DbSession` (the lifetime, request-scoped) and `commit_boundary`, function-scoped and app-wide. `database_of(request)`, `DATABASE_STATE` (`"database"`). Without `app.state.database` (0.35): `session_dependencies(sessions)` → `SessionDependencies(db_session, commit_boundary, request_unit_of_work, request_session)`, the same four over the app's own session factory, asked on every request (keksdose's, module-level and rebound per test); build it once |
 
 **The unit of work is function-scoped**, and that is why the kit ships it: a `yield`
 dependency's default scope (`"request"`) ends AFTER the response is sent, so a commit that fails
@@ -3068,7 +3068,25 @@ await check_schema(database.engine, MIGRATIONS, refuse=True, hint="npm run dev:m
 ```
 
 keksdose keeps its shape: `FastAPI(dependencies=[Depends(commit_boundary, scope="function")])`,
-its routes and dependencies on `DbSession`. A command (the migrations, the seed, a feedback CLI)
+its routes and dependencies on `DbSession`. Its session factory is module-level, rebound by its
+`client` fixture per test while one app serves the run, so it builds the dependencies over that
+factory and its jobs' sessions over its own engine function (0.35):
+
+```python
+_sessions = session_dependencies(_get_session_factory)  # infrastructure/database.py
+get_db_session = _sessions.db_session  # dependencies.py: db_session = get_db_session
+commit_boundary = _sessions.commit_boundary
+
+
+def background_session(bypass: bool = True) -> AbstractAsyncContextManager[AsyncSession]:
+    return kit_background_session(
+        engine_factory=lambda: create_engine(job=True),  # looked up per job: the tests' guard holds
+        prepare=tenancy.enable_bypass_rls if bypass else None,
+    )
+```
+
+keksdose deletes its `get_db_session` and `commit_boundary` bodies, its `background_session` body,
+`_INFO_JOB_ENGINE` and `release_for_long_wait` (the kit's lets the factory's engine go the same way). A command (the migrations, the seed, a feedback CLI)
 calls `await database.ensure_reachable(hint="Run once: npm run db:setup")` before any work —
 the app's `db:setup` being the kit's [local setup](#eifi1_server_kitdatabaselocal_setup).
 

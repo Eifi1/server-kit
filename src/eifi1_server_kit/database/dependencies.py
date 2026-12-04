@@ -22,14 +22,18 @@ Two ways to use it, one per app:
   commits the session it used, and one that used none opens one that never connects.
 
 Both read the app's :class:`~eifi1_server_kit.database.Database` from ``app.state.database``.
-The ``fastapi`` extra, and a FastAPI whose ``Depends`` takes ``scope=`` (every app's does).
+An app whose session factory lives elsewhere — keksdose's, module-level, built on first use and
+rebound by its tests per test — builds the same dependencies over its own factory with
+:func:`session_dependencies` (0.35). The ``fastapi`` extra, and a FastAPI whose ``Depends`` takes
+``scope=`` (every app's does).
 
 No ``from __future__ import annotations``: FastAPI reads these signatures.
 """
 
 import inspect
-from collections.abc import AsyncIterator
-from typing import Annotated, cast
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from typing import Annotated, Any, cast
 
 try:
     from fastapi import Depends, Request
@@ -43,7 +47,7 @@ if "scope" not in inspect.signature(Depends).parameters:
         "eifi1_server_kit.database.dependencies needs a FastAPI whose Depends takes scope=: the unit of work "
         "must end with the route, before the answer is sent."
     )
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from eifi1_server_kit.database.engine import Database, unit_of_work
 
@@ -51,11 +55,13 @@ __all__ = [
     "DATABASE_STATE",
     "DbSession",
     "RequestSession",
+    "SessionDependencies",
     "commit_boundary",
     "database_of",
     "db_session",
     "request_session",
     "request_unit_of_work",
+    "session_dependencies",
 ]
 
 #: Where the app keeps its :class:`~eifi1_server_kit.database.Database`: ``app.state.database``.
@@ -112,3 +118,56 @@ async def commit_boundary(session: DbSession) -> AsyncIterator[None]:
     """
     async with unit_of_work(session):
         yield
+
+
+@dataclass(frozen=True, slots=True)
+class SessionDependencies:
+    """The request's session dependencies over an app's own session factory
+    (:func:`session_dependencies`): the module's, each the same, for an app without
+    ``app.state.database``."""
+
+    #: The session's LIFETIME, request-scoped (:func:`db_session`'s): ``Depends(deps.db_session)``.
+    db_session: Callable[[], AsyncIterator[AsyncSession]]
+    #: The app-wide boundary, function-scoped (:func:`commit_boundary`'s):
+    #: ``FastAPI(dependencies=[Depends(deps.commit_boundary, scope="function")])``.
+    commit_boundary: Callable[..., AsyncIterator[None]]
+    #: A session of its own, committed with the route (:func:`request_unit_of_work`'s).
+    request_unit_of_work: Callable[[], AsyncIterator[AsyncSession]]
+    #: ``Depends(request_unit_of_work, scope="function")`` (:data:`request_session`'s).
+    request_session: Any
+
+
+def session_dependencies(sessions: Callable[[], async_sessionmaker[AsyncSession]]) -> SessionDependencies:
+    """The request's session as FastAPI dependencies over the app's OWN session factory, read on
+    every request — for an app that keeps no :class:`~eifi1_server_kit.database.Database` on
+    ``app.state`` (keksdose's module-level factory, built on first use and rebound by its
+    ``client`` fixture per test while one app serves the whole run)::
+
+        _deps = session_dependencies(_get_session_factory)  # module-level: one per app
+        get_db_session = _deps.db_session
+        app = FastAPI(dependencies=[Depends(_deps.commit_boundary, scope="function")])
+
+    The same unit of work as the module's: the lifetime request-scoped, the commit
+    function-scoped, so a failing commit is the answer's 500. Build it ONCE: FastAPI shares a
+    dependency between a route and the dependencies it uses by the function itself, so a second
+    call's ``db_session`` would be a second session.
+    """
+
+    async def db_session() -> AsyncIterator[AsyncSession]:
+        async with sessions()() as session:
+            yield session
+
+    async def commit_boundary(session: Annotated[AsyncSession, Depends(db_session)]) -> AsyncIterator[None]:
+        async with unit_of_work(session):
+            yield
+
+    async def request_unit_of_work() -> AsyncIterator[AsyncSession]:
+        async with sessions()() as session, unit_of_work(session):
+            yield session
+
+    return SessionDependencies(
+        db_session=db_session,
+        commit_boundary=commit_boundary,
+        request_unit_of_work=request_unit_of_work,
+        request_session=Depends(request_unit_of_work, scope="function"),
+    )

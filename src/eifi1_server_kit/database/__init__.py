@@ -11,8 +11,8 @@ written once:
 * :class:`Database` — the engine and its sessions, one per app on ``app.state.database``;
   :meth:`Database.unit_of_work`, :meth:`Database.ensure_reachable`;
 * :func:`unit_of_work` — commit on a clean end, roll back on a raise;
-* :func:`background_session` and :func:`release_for_long_wait` — a job's one connection, and
-  letting it go during a long wait;
+* :func:`background_session` and :func:`release_for_long_wait` — a job's one connection (on the
+  app's own engine function, 0.35), and letting it go during a long wait;
 * :func:`create_database_engine` — the engine alone;
 * :func:`owe` and :func:`owe_on_rollback` (``database.after_commit``) — work owed once the
   transaction commits, or once it does not, correct across savepoints; :func:`owe_before_commit`

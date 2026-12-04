@@ -73,6 +73,20 @@ entry in the Conventional Commit; this file is assembled from them at release.
   can have it, a body as the route read it (`<N bytes, not read>` when the route never did), and a
   control character in a path as `%XX`.
 
+* **database (keksdose): jobs on the app's own engine, and the request's session without
+  `app.state.database`.** keksdose kept its `background_session`, `release_for_long_wait`,
+  `get_db_session` and `commit_boundary`: the kit's job session built its engine from the
+  settings, past keksdose's `create_engine` (its SQLite PRAGMAs and busy timeout, its Cloud SQL
+  socket, its `hide_parameters` rule, and the guard its tests put on that function), and the
+  kit's request dependencies read `app.state.database`, which keksdose's module-level factory,
+  rebound per test, is not. `background_session(engine_factory=…, prepare=…)` builds the job's
+  engine with the app's function, looked up when the job starts, and runs `prepare` on the new
+  session first (keksdose's RLS bypass); the block disposes the engine and
+  `release_for_long_wait` lets its connection go, as with the settings, which still work as
+  before (`prepare` too). `database.dependencies.session_dependencies(sessions)` →
+  `SessionDependencies`: `db_session`, `commit_boundary`, `request_unit_of_work` and
+  `request_session` over the app's own session factory, asked on every request.
+
 ### Changed
 
 * **version: the wire shapes write keksdose's schemas into the OpenAPI document.**
