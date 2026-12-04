@@ -23,6 +23,7 @@ from eifi1_server_kit.request_log import (
     CpuShares,
     RequestLogLine,
     RequestLogMiddleware,
+    access_message,
     json_lines,
     log_lines,
     redact_body,
@@ -60,6 +61,10 @@ def _app(lines: list[RequestLogLine], **options: Any) -> FastAPI:
     @router.get("/{thing_id}/busy")
     async def busy(thing_id: int) -> JSONResponse:
         return JSONResponse({"detail": "Too many"}, status_code=429, headers={"x-app-cache": "hit"})
+
+    @router.get("/{thing_id}/upstream")
+    async def upstream(thing_id: int) -> JSONResponse:
+        return JSONResponse({"detail": "The address service did not answer."}, status_code=502)
 
     app.include_router(router, prefix="/api/v1")
 
@@ -347,3 +352,150 @@ async def test_the_tee_keeps_the_body_once_and_passes_every_message_on() -> None
     await middleware(scope, receive, send)
     assert seen == ["http.request", "http.request", "http.request", "http.disconnect"]
     assert lines[0]["body"] == '{"a":1}' and lines[0]["status"] == 204
+
+
+# --- keksdose's own line (0.35): the path, the address, the severity, the switches ------------
+
+
+async def test_path_mode_names_the_path_and_prints_content_paths_as_their_template() -> None:
+    lines: list[RequestLogLine] = []
+    app = _app(
+        lines,
+        path=True,
+        content_paths={
+            "/api/v1/map/tiles/{z}/{x}/{y}.png",
+            "/api/v1/notifications/unsubscribe/{token}",
+            "/api/v1/notifications/unsubscribe/{token}/all",
+        },
+    )
+    for url in (
+        "/api/v1/things/42",
+        "/api/v1/map/tiles/16/34322/22950.png",
+        "/api/v1/map/tiles/16/34322/22951.jpg",  # no route, no tail of any: still the template
+        f"/api/v1/notifications/unsubscribe/{TOKEN}",
+        f"/api/v1/notifications/unsubscribe/{TOKEN}/all",
+        f"/api/v1//Notifications/unsubscribe/{TOKEN}/",
+        "/api/v1/map/tiles",  # not under the head: nothing of a place in it
+        "/api/v1/things/a%0Aforged",
+    ):
+        await _send(app, "GET", url)
+    assert [line["path"] for line in lines] == [
+        "/api/v1/things/42",
+        "/api/v1/map/tiles/{z}/{x}/{y}.png",
+        "/api/v1/map/tiles/{z}/{x}/{y}.png",
+        "/api/v1/notifications/unsubscribe/{token}",
+        "/api/v1/notifications/unsubscribe/{token}/all",
+        "/api/v1/notifications/unsubscribe/{token}",
+        "/api/v1/map/tiles",
+        "/api/v1/things/a%0Aforged",
+    ]
+    assert lines[0]["route"] == "/api/v1/things/{thing_id}"  # the template stays beside it
+    assert lines[0]["message"] == f"GET /api/v1/things/42 200 {lines[0]['duration_ms']:.0f} ms"
+    assert not any(part in json.dumps(lines) for part in (TOKEN, "34322", "22950", "22951"))
+
+
+def test_a_content_path_is_a_template() -> None:
+    with pytest.raises(ValueError, match="placeholder"):
+        RequestLogMiddleware(_app([]), content_paths={"/api/v1/map/tiles/"})
+
+
+async def test_the_address_is_off_by_default_and_the_peer_s_when_on() -> None:
+    lines: list[RequestLogLine] = []
+    await _send(_app(lines), "GET", "/api/v1/things/1")
+    await _send(_app(lines, client=True), "GET", "/api/v1/things/1")
+    assert "client" not in lines[0] and lines[1]["client"] == "127.0.0.1"
+
+    async def inner(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def receive() -> Any:
+        return {"type": "http.disconnect"}
+
+    async def send(message: Any) -> None:
+        return None
+
+    scope = {"type": "http", "method": "GET", "path": "/api/x", "query_string": b"", "headers": []}
+    await RequestLogMiddleware(inner, write=lines.append, client=True)(scope, receive, send)
+    assert lines[2]["client"] == "?"
+
+
+async def test_keksdose_s_severity_rule_is_three_options() -> None:
+    lines: list[RequestLogLine] = []
+    keksdose: dict[str, Any] = {"client_errors": True, "slow_after": 1.0, "error_severity": "raised"}
+    for options in ({}, keksdose):
+        app = _app(lines, **options)
+        for url in ("/api/v1/things/1", "/api/v1/missing", "/api/v1/things/1/upstream", "/api/v1/things/1/crash"):
+            await _send(app, "GET", url)
+    # The kit's rule: a 5xx is an ERROR, answered or raised; a 404 or a slow answer is not news.
+    # keksdose's: an ERROR only when the app raised; every 4xx, an answered 5xx and anything
+    # over a second a WARNING.
+    assert [(line["status"], line["severity"]) for line in lines] == [
+        (200, "INFO"),
+        (404, "INFO"),
+        (502, "ERROR"),
+        (500, "ERROR"),
+        (200, "INFO"),
+        (404, "WARNING"),
+        (502, "WARNING"),
+        (500, "ERROR"),
+    ]
+    ticks = iter([10.0, 11.5, 20.0, 21.0])
+    app = _app(lines, **keksdose, clock=lambda: next(ticks))
+    await _send(app, "GET", "/api/v1/things/1")  # 1.5 s
+    await _send(app, "GET", "/api/v1/things/1")  # 1 s: not over it
+    assert [line["severity"] for line in lines[-2:]] == ["WARNING", "INFO"]
+
+
+async def test_the_switches_are_read_on_every_request() -> None:
+    lines: list[RequestLogLine] = []
+    settings = {"log": True, "body": False, "query": False, "client": False}
+    app = _app(
+        lines,
+        enabled=lambda: settings["log"],
+        body=lambda: settings["body"],
+        query=lambda: settings["query"],
+        client=lambda: settings["client"],
+    )
+    await _send(app, "POST", "/api/v1/things/1/notes?page=2", json={"a": 1})
+    settings.update(body=True, query=True, client=True)
+    await _send(app, "POST", "/api/v1/things/1/notes?page=2", json={"a": 1})
+    settings["log"] = False
+    await _send(app, "POST", "/api/v1/things/1/notes?page=2", json={"a": 1})
+    first, second = lines
+    assert not {"body", "query", "client"} & set(first)
+    assert (second["body"], second["query"], second["client"]) == ('{"a":1}', "page=2", "127.0.0.1")
+    assert (first["cold"], second["cold"]) == (True, False)
+
+
+async def test_an_error_names_its_class_and_log_lines_logs_its_traceback(caplog: pytest.LogCaptureFixture) -> None:
+    lines: list[RequestLogLine] = []
+    writer = log_lines(logging.getLogger("demoapp.request"), message=access_message)
+
+    def both(line: RequestLogLine) -> None:
+        lines.append(line)
+        writer(line)
+
+    app = _app([], write=both, errors=True, path=True, client=True, query=True, body=True)
+    with caplog.at_level(logging.INFO, logger="demoapp.request"):
+        await _send(app, "GET", "/api/v1/things/1/crash?page=2")
+        await _send(app, "POST", "/api/v1/things/1/upload", json={"password": "hunter2"})
+    crashed, wrote = caplog.records
+    assert lines[0]["error"] == "RuntimeError" and "error" not in lines[1]
+    assert crashed.levelno == logging.ERROR
+    assert crashed.exc_info is not None and isinstance(crashed.exc_info[1], RuntimeError)
+    assert crashed.getMessage() == (
+        f"GET /api/v1/things/1/crash?page=2 -> 500 {lines[0]['duration_ms']:.1f}ms client=127.0.0.1 err=RuntimeError"
+    )
+    assert wrote.exc_info is None
+    assert wrote.getMessage() == (
+        f'POST /api/v1/things/1/upload -> 200 {lines[1]["duration_ms"]:.1f}ms client=127.0.0.1 body={{"password":"***"}}'
+    )
+    plain: list[RequestLogLine] = []
+    await _send(_app(plain), "GET", "/api/v1/things/1/crash")
+    assert "error" not in plain[0]
+
+
+def test_access_message_names_the_route_without_a_path() -> None:
+    line: RequestLogLine = {"method": "POST", "route": "/api/upload", "status": 413, "duration_ms": 3.25}
+    assert access_message(line) == "POST /api/upload -> 413 3.2ms"

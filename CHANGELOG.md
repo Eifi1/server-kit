@@ -54,6 +54,25 @@ entry in the Conventional Commit; this file is assembled from them at release.
   (`keksdose.app` without its scheme), which its reading called a laptop, is a deployment either
   way. An unknown value is a `ValueError`. The defaults are unchanged.
 
+* **request_log (keksdose): the options keksdose's own line needs, so it can drop its copy.**
+  keksdose kept `infrastructure/request_logger.py` and took only `redact_query` and `redact_body`:
+  the kit's line wrote the route's template and never the address, rated a 4xx and a slow request
+  INFO and logged no traceback, and read its switches once. `RequestLogMiddleware` gains
+  `path=True` (the line's `path`, the path as sent, named by the `message`) with `content_paths`
+  (route templates whose segments are content — a map tile, an unsubscribe token — printed as the
+  template however the path is spelt, a request no route matches included; `…/{token}/all` kept
+  apart); `client=True` (the peer's address as `client`); `errors=True` (the raised exception's
+  class as `error`, and `log_lines` logs its traceback); `client_errors=True`, `slow_after` and
+  `error_severity="raised"` for keksdose's severity (every 4xx and anything slower a WARNING, an
+  ERROR only when the app raised); and `enabled`, `query`, `body` and `client` as `Switch`es, a
+  bool or a function read on every request. `log_lines(logger, message=access_message)` writes
+  keksdose's shape, `GET /api/v1/x?q=*** -> 200 12.3ms client=… err=… body=…`. All off by
+  default: kastlan's, Kurvenschmiede's and Staunlabor's lines do not change. keksdose passes its
+  settings, `_CONTENT_PATHS` as three templates, `{"q", "payee", "memo"}` and
+  `_UNLOGGED_BODY_PATHS` (README) and deletes the rest; its method prints as `OTHER` when no route
+  can have it, a body as the route read it (`<N bytes, not read>` when the route never did), and a
+  control character in a path as `%XX`.
+
 ### Changed
 
 * **version: the wire shapes write keksdose's schemas into the OpenAPI document.**

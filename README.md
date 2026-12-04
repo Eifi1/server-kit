@@ -3242,27 +3242,54 @@ app.add_middleware(  # keksdose: its logger, the query and (opt-in) a write's bo
     free_text_keys=FREE_TEXT_QUERY_KEYS | {"payee", "memo"},
     unlogged_bodies={"/api/v1/shopping-lists/compare", "/api/v1/articles/search"},
 )
+app.add_middleware(  # keksdose's own line (0.35): the path, the address, its severity, its switches
+    RequestLogMiddleware,
+    write=log_lines(logging.getLogger("keksdose.request"), message=access_message),
+    enabled=lambda: get_settings().request_log,
+    query=True,
+    body=lambda: get_settings().request_log_body,
+    client=True,
+    path=True,
+    content_paths={
+        "/api/v1/map/tiles/{z}/{x}/{y}.png",
+        "/api/v1/notifications/unsubscribe/{token}",
+        "/api/v1/notifications/unsubscribe/{token}/all",
+    },
+    errors=True,
+    client_errors=True,
+    slow_after=1.0,
+    error_severity="raised",
+    free_text_keys={"q", "payee", "memo"},
+    unlogged_bodies=UNLOGGED_BODY_PATHS,
+)
 ```
 
 | Field | What |
 |---|---|
 | `route` | The matched route's TEMPLATE (`/api/v1/feedback/{feedback_id}`, also for an included router on FastAPI 0.15x: `route_template(scope)`), never the path as sent — a path can carry an id, a place or a token; `unmatched` (`UNMATCHED`) for a request no route matched |
 | `method`, `status` | `OTHER` for a method no route can have; 500 when the app raised before it answered |
-| `severity`, `message` | ERROR for a 5xx, WARNING for a 429, else INFO; `"GET /api/v1/x/{id} 200 12 ms"` |
+| `severity`, `message` | ERROR for a 5xx, WARNING for a 429, else INFO; `"GET /api/v1/x/{id} 200 12 ms"`. keksdose's rule (0.35) is three options: `client_errors=True` (every 4xx a WARNING), `slow_after=1.0` (a request over a second a WARNING at least), `error_severity="raised"` (an ERROR only when the app raised; a 5xx it answered itself, its 502 for an address service that did not answer, a WARNING) |
 | `duration_ms`, `cpu_ms` | The time in the app, and its share of the process's CPU (`CpuShares`: each stretch divided among the requests in flight, so the shares add up to what the instance used) |
 | `event`, `cold`, `budget_refused` | `api_request` (`EVENT`), the first request this middleware saw (a fresh instance), a 429 the app answered itself |
 | `flags` | `{"cached": ("x-app-cache", "hit")}`: true when the answer carries that header and value (Staunlabor's kept answers) |
 | `query` (`query=True`) | `redact_query`: the value of every key in `SECRET_KEYS` (passwords, codes, tokens, `auth`, a typed `query`) or shaped like one (ending in `token`, starting with `wrapped`, holding `password` or `secret`), and of every `free_text_keys` (`FREE_TEXT_QUERY_KEYS`: `q`, `search`), is `***`; the rest as it came |
 | `body` (`body=True`) | A POST's, PUT's or PATCH's JSON body up to 1 MB, as the route read it (a tee on `receive`: nothing read for the log alone), `redact_body`-ed on parsed JSON and cut at 1,000 characters; otherwise `<N bytes, not JSON>` or `<N bytes, not read>`; `<not logged>` under `unlogged_bodies` (a prefix, slashes squeezed, any case) |
+| `path` (`path=True`, 0.35) | The path as sent, which the `message` then names in place of the template (keksdose logs it on purpose). A path under one of `content_paths` — route templates whose segments are content: a map tile's `{z}/{x}/{y}` (a place), an unsubscribe link's `{token}` (a credential) — prints as that template however it is spelt, matched by the template's head (up to its first `{`) as a prefix, slashes squeezed, any case, so a request no route matches cannot print it either; templates under one head part by their literal ends (`…/{token}/all` apart from `…/{token}`). A control character prints as `%XX` |
+| `client` (`client=True`, 0.35) | The address the request came from (the ASGI server's peer; `?` without one) |
+| `error` (`errors=True`, 0.35) | The class of the exception the app raised; `log_lines` logs the line with its traceback |
 
 `root` is the prefix covered (`"/api"`; `None` for every request). `write` takes each line:
 `json_lines(stream=None)` (the default: one JSON object per line on standard output, which Cloud
 Run parses into `jsonPayload`; a broken stream costs the answer nothing) or `log_lines(logger)`
 (the message, then the query and body, at the line's severity; the whole line as the record's
-`request_log`). **No address, no header, no identifier**, deliberately, keksdose's `client=`
-included: the privacy policy names what the log holds, and the per-address budget's key is the
-limiter's. The error handlers (`errors`, `unhandled_errors=True`) name a crash's route by the same
-template.
+`request_log`); `log_lines(logger, message=access_message)` writes keksdose's shape instead,
+`GET /api/v1/x?q=*** -> 200 12.3ms client=203.0.113.7 err=RuntimeError body={…}`. `enabled`,
+`query`, `body` and `client` are `Switch`es: a bool, or a function read on every request
+(keksdose's settings, which its tests flip with the cache cleared); `enabled` off passes the
+request through with no line. **By default no address, no path, no header, no identifier**: the
+privacy policy names what the log holds, and the per-address budget's key is the limiter's.
+`client=True` and `path=True` are for an app whose policy names them (keksdose's). The error
+handlers (`errors`, `unhandled_errors=True`) name a crash's route by the same template.
 
 ### `eifi1_server_kit.metrics`
 

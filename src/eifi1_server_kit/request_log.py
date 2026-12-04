@@ -12,7 +12,9 @@ and every typed text redacted; bodies some routes never print) and kastlan ``mai
 place or a token (keksdose's map tiles and unsubscribe link) — and an unmatched request is
 ``unmatched``, its path being the sender's own text. No address, no header, no identifier;
 the per-address budget's key is the limiter's, never read here. The query and a write's body
-are off by default; switched on, they are keksdose's redacted forms.
+are off by default; switched on, they are keksdose's redacted forms. An app whose privacy policy
+names more (keksdose's own line, 0.35) switches it on: the path as sent, its content segments
+still printed as their template, and the caller's address — each an option, off by default.
 
 Pure ASGI, not Starlette's ``BaseHTTPMiddleware``: that one runs the app in a task of its own,
 where a fresh asyncpg connection loses SQLAlchemy's greenlet context (kastlan's
@@ -26,11 +28,13 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import re
 import sys
 import time
 import urllib.parse
 from collections.abc import Callable, Collection, Mapping
-from typing import TextIO
+from dataclasses import dataclass
+from typing import Literal, TextIO
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -42,6 +46,8 @@ __all__ = [
     "CpuShares",
     "RequestLogLine",
     "RequestLogMiddleware",
+    "Switch",
+    "access_message",
     "json_lines",
     "log_lines",
     "method_label",
@@ -56,6 +62,10 @@ EVENT = "api_request"
 UNMATCHED = "unmatched"
 #: One request's line, as the writer gets it.
 type RequestLogLine = dict[str, object]
+#: An on/off option read on EVERY request: a bool, or a function the middleware asks each time
+#: (keksdose's ``lambda: get_settings().request_log_body``, which a test turns on and off with
+#: the settings' cache cleared, and an operator with an environment variable).
+type Switch = bool | Callable[[], bool]
 
 #: The methods a route can have; any other a client invents is ``OTHER``.
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
@@ -196,6 +206,37 @@ def _spelt(path: str) -> str:
     return "/" + "/".join(segment for segment in path.lower().split("/") if segment)
 
 
+def _on(switch: Switch) -> bool:
+    return switch() if callable(switch) else switch
+
+
+#: A control character in a path as sent: printed as its escape, so a ``%0A`` cannot start a
+#: forged line in a plain-text log.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class _ContentPaths:
+    """The route templates whose segments are content (keksdose's map tiles and unsubscribe
+    link): a path under one's literal head prints as the template, however it is spelt."""
+
+    def __init__(self, templates: Collection[str]) -> None:
+        self._entries: list[tuple[str, str, str]] = []
+        for template in sorted(templates):
+            head, brace, _ = template.partition("{")
+            if not brace:
+                raise ValueError(f"a content path is a route template with a {{placeholder}}: {template!r}")
+            self._entries.append((head.lower(), template.rpartition("}")[2].lower(), template))
+
+    def printed(self, path: str) -> str:
+        spelt = _spelt(path)
+        under = [entry for entry in self._entries if spelt.startswith(entry[0])]
+        if not under:
+            return _CONTROL.sub(lambda char: f"%{ord(char.group()):02X}", path)
+        head = max(len(entry[0]) for entry in under)
+        under = sorted((entry for entry in under if len(entry[0]) == head), key=lambda entry: -len(entry[1]))
+        return next((template for _, tail, template in under if spelt.endswith(tail)), under[-1][2])
+
+
 class CpuShares:
     """The process's CPU time, shared out among the requests in flight (Staunlabor's).
 
@@ -251,28 +292,56 @@ def json_lines(stream: TextIO | None = None) -> Callable[[RequestLogLine], None]
 _LEVELS = {"ERROR": logging.ERROR, "WARNING": logging.WARNING, "INFO": logging.INFO}
 
 
-def log_lines(logger: logging.Logger) -> Callable[[RequestLogLine], None]:
+def _kit_message(line: RequestLogLine) -> str:
+    message = str(line["message"])
+    if "query" in line:
+        message += f" query={line['query']}"
+    if "body" in line:
+        message += f" body={line['body']}"
+    return message
+
+
+def access_message(line: RequestLogLine) -> str:
+    """keksdose's access-log shape, for :func:`log_lines`' ``message`` (0.35)::
+
+        GET /api/v1/transactions?q=***&page=2 -> 200 12.3ms client=203.0.113.7
+        POST /api/v1/things -> 500 8.0ms client=203.0.113.7 err=RuntimeError body={"a":1}
+
+    The ``path`` where the line has one (``path=True``), else the ``route``; then the ``query``,
+    the status, the time to a tenth of a millisecond, and ``client=``, ``err=`` (the line's
+    ``error``) and ``body=`` for each the line carries."""
+    text = f"{line['method']} {line.get('path', line['route'])}"
+    if "query" in line:
+        text += f"?{line['query']}"
+    text += f" -> {line['status']} {line['duration_ms']:.1f}ms"
+    for key, label in (("client", "client"), ("error", "err"), ("body", "body")):
+        if key in line:
+            text += f" {label}={line[key]}"
+    return text
+
+
+def log_lines(
+    logger: logging.Logger, *, message: Callable[[RequestLogLine], str] | None = None
+) -> Callable[[RequestLogLine], None]:
     """A writer for an app that logs through ``logging`` (keksdose's ``keksdose.request``,
     kastlan's ``kastlan.access``): the line's ``message`` — then its ``query`` and ``body``, when
-    on — at the line's severity, the whole line as the record's ``request_log``."""
+    on — at the line's severity, the whole line as the record's ``request_log``.
+
+    ``message`` writes the record's text from the line instead (:func:`access_message`, keksdose's
+    shape). A line with an ``error`` (``errors=True``) is logged with the exception's traceback:
+    the middleware writes it while the exception is still being handled."""
+    render = message or _kit_message
 
     def write(line: RequestLogLine) -> None:
-        message = str(line["message"])
-        if "query" in line:
-            message += f" query={line['query']}"
-        if "body" in line:
-            message += f" body={line['body']}"
-        logger.log(_LEVELS[str(line["severity"])], "%s", message, extra={"request_log": line})
+        logger.log(
+            _LEVELS[str(line["severity"])],
+            "%s",
+            render(line),
+            exc_info=sys.exception() if "error" in line else None,
+            extra={"request_log": line},
+        )
 
     return write
-
-
-def _severity(status: int) -> str:
-    if status >= 500:
-        return "ERROR"
-    if status == 429:
-        return "WARNING"
-    return "INFO"
 
 
 class RequestLogMiddleware:
@@ -298,7 +367,30 @@ class RequestLogMiddleware:
       otherwise a note — ``<N bytes, not JSON>``, ``<N bytes, not read>`` (too long, of no
       declared length, or the route never read it) — and ``<not logged>`` for a path under one
       of ``unlogged_bodies`` (matched as a prefix, slashes squeezed and in any case, so a
-      spelling that reaches no route prints nothing either). A body-less write has no ``body``.
+      spelling that reaches no route prints nothing either). A body-less write has no ``body``;
+    * ``client=True`` (0.35) — ``client``, the address the request came from (the ASGI server's
+      peer, ``?`` without one): only for an app whose privacy policy names it (keksdose's);
+    * ``path=True`` (0.35) — ``path``, the path as sent, which the ``message`` then names in place
+      of the template: only for an app that logs it on purpose (keksdose's). A path under one of
+      ``content_paths`` — route templates whose segments are content, a map tile's
+      ``/api/v1/map/tiles/{z}/{x}/{y}.png`` (a place) or ``/api/v1/notifications/unsubscribe/{token}``
+      (a credential) — prints as that template however it is spelt, matched by the template's
+      literal head (up to its first ``{``) as a prefix, slashes squeezed and in any case, so a
+      request no route matches cannot print it either; several under one head part by their
+      literal ends (``…/{token}/all`` apart from ``…/{token}``), the one with the shortest end
+      when the path has none of them. A control character prints as its ``%XX`` escape;
+    * ``errors=True`` (0.35) — ``error``, the class of the exception the app raised; :func:`log_lines`
+      logs the line with its traceback.
+
+    ``enabled``, ``query``, ``body`` and ``client`` are :data:`Switch` es: a bool, or a function
+    read on every request (keksdose's settings, which a test flips). Off, ``enabled`` passes the
+    request through with no line.
+
+    The severity (0.35): ``client_errors=True`` makes every 4xx a WARNING, not only a 429;
+    ``slow_after`` (seconds) makes a request that took longer a WARNING at least;
+    ``error_severity="raised"`` makes only a request the app raised on an ERROR, and a 5xx it
+    answered itself (keksdose's 502 for an address service that did not answer) a WARNING.
+    keksdose's rule is all three.
 
     ``root`` is the prefix the log covers (``None``: every HTTP request); ``write`` takes each
     line (:func:`json_lines` by default, :func:`log_lines` for ``logging``).
@@ -310,8 +402,16 @@ class RequestLogMiddleware:
         *,
         root: str | None = "/api",
         write: Callable[[RequestLogLine], None] | None = None,
-        query: bool = False,
-        body: bool = False,
+        enabled: Switch = True,
+        query: Switch = False,
+        body: Switch = False,
+        client: Switch = False,
+        path: bool = False,
+        content_paths: Collection[str] = (),
+        errors: bool = False,
+        client_errors: bool = False,
+        slow_after: float | None = None,
+        error_severity: Literal["5xx", "raised"] = "5xx",
         unlogged_bodies: Collection[str] = (),
         secret_keys: Collection[str] = SECRET_KEYS,
         free_text_keys: Collection[str] = FREE_TEXT_QUERY_KEYS,
@@ -322,9 +422,17 @@ class RequestLogMiddleware:
         self.app = app
         self._root = root.rstrip("/") if root else None
         self._write = write or json_lines()
+        self._enabled = enabled
         self._query = query
         self._body = body
-        self._unlogged = tuple(_spelt(path) for path in unlogged_bodies)
+        self._client = client
+        self._path = path
+        self._content = _ContentPaths(content_paths)
+        self._errors = errors
+        self._client_errors = client_errors
+        self._slow_after = slow_after
+        self._error_on_raise = error_severity == "raised"
+        self._unlogged = tuple(_spelt(prefix) for prefix in unlogged_bodies)
         self._secret_keys = frozenset(key.lower() for key in secret_keys)
         self._free_text_keys = frozenset(key.lower() for key in free_text_keys)
         self._flags = {
@@ -339,14 +447,15 @@ class RequestLogMiddleware:
         return self._root is None or path == self._root or path.startswith(self._root + "/")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not self._covers(scope.get("path", "")):
+        if scope["type"] != "http" or not self._covers(scope.get("path", "")) or not _on(self._enabled):
             await self.app(scope, receive, send)
             return
         cold = not self._served
         self._served = True
         status = 500  # what the client gets when the app raises before it answers
         flagged: dict[str, bool] = dict.fromkeys(self._flags, False)
-        body = _BodyNote(scope, self._unlogged) if self._body and scope.get("method") in _WRITES else None
+        body = _BodyNote(scope, self._unlogged) if scope.get("method") in _WRITES and _on(self._body) else None
+        request = _Request(query=_on(self._query), client=_on(self._client), cold=cold, body=body)
 
         async def noting_send(message: Message) -> None:
             nonlocal status
@@ -361,41 +470,75 @@ class RequestLogMiddleware:
         mark = self._cpu.enter()
         try:
             await self.app(scope, body.tee(receive) if body is not None else receive, noting_send)
-        finally:
+        except BaseException as exc:
+            # Written while the exception is being handled, so a writer can log its traceback.
             seconds, cpu_seconds = self._clock() - started, self._cpu.leave(mark)
-            self._write(self._line(scope, status, seconds, cpu_seconds, cold, flagged, body))
+            self._write(self._line(scope, request, status, seconds, cpu_seconds, flagged, exc))
+            raise
+        seconds, cpu_seconds = self._clock() - started, self._cpu.leave(mark)
+        self._write(self._line(scope, request, status, seconds, cpu_seconds, flagged, None))
+
+    def _severity(self, status: int, seconds: float, raised: bool) -> str:
+        if raised if self._error_on_raise else status >= 500:
+            return "ERROR"
+        if (
+            status == 429
+            or status >= 500
+            or (self._client_errors and status >= 400)
+            or (self._slow_after is not None and seconds > self._slow_after)
+        ):
+            return "WARNING"
+        return "INFO"
 
     def _line(
         self,
         scope: Scope,
+        request: _Request,
         status: int,
         seconds: float,
         cpu_seconds: float,
-        cold: bool,
         flagged: Mapping[str, bool],
-        body: _BodyNote | None,
+        raised: BaseException | None,
     ) -> RequestLogLine:
         route = route_template(scope) or UNMATCHED
+        path = self._content.printed(scope.get("path", "")) if self._path else None
         method = method_label(scope["method"])
         duration_ms = round(seconds * 1000, 1)
         line: RequestLogLine = {
-            "severity": _severity(status),
-            "message": f"{method} {route} {status} {duration_ms:.0f} ms",
+            "severity": self._severity(status, seconds, raised is not None),
+            "message": f"{method} {route if path is None else path} {status} {duration_ms:.0f} ms",
             "event": EVENT,
             "route": route,
             "method": method,
             "status": status,
             "duration_ms": duration_ms,
             "cpu_ms": round(cpu_seconds * 1000, 1),
-            "cold": cold,
+            "cold": request.cold,
             "budget_refused": status == 429,
             **flagged,
         }
-        if self._query and (raw := scope.get("query_string", b"").decode("latin-1")):
+        if path is not None:
+            line["path"] = path
+        if request.client:
+            peer = scope.get("client")
+            line["client"] = peer[0] if peer else "?"
+        if self._errors and raised is not None:
+            line["error"] = type(raised).__name__
+        if request.query and (raw := scope.get("query_string", b"").decode("latin-1")):
             line["query"] = redact_query(raw, secret_keys=self._secret_keys, free_text_keys=self._free_text_keys)
-        if body is not None and (note := body.note(self._secret_keys)) is not None:
+        if request.body is not None and (note := request.body.note(self._secret_keys)) is not None:
             line["body"] = note
         return line
+
+
+@dataclass(frozen=True, slots=True)
+class _Request:
+    """What one request's switches said when it came in."""
+
+    query: bool
+    client: bool
+    cold: bool
+    body: _BodyNote | None
 
 
 class _BodyNote:
