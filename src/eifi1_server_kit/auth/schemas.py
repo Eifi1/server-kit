@@ -23,6 +23,12 @@ No ``email-validator``: kastlan does not install it, so :data:`Email` checks the
 (one ``@``, a dotted domain, no spaces) and normalises (§3.1). The verification mail is
 what proves an address; an app that wants ``EmailStr``'s stricter check re-declares the
 field.
+
+**The app's choices are class variables** (the knobs), each set by the account router from
+``AuthDeps`` on the bodies it reads, or by the app in its subclass: ``offered_locales``
+(0.30) and ``last_name_required`` (0.36: one name may be enough). An answer's ``last_name_required`` (:class:`UserCore`) the app sets in its own
+subclass, and the router checks it. Left alone, each reads as 0.35 did: the same 422s, the same
+answers, the same JSON schema.
 """
 
 from __future__ import annotations
@@ -37,11 +43,15 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    GetJsonSchemaHandler,
     StringConstraints,
+    ValidatorFunctionWrapHandler,
     computed_field,
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema, PydanticCustomError
 
 from eifi1_server_kit.auth.accounts import full_name, name_incomplete, normalise_email
 from eifi1_server_kit.notifications.timing import is_known_zone
@@ -128,6 +138,9 @@ NewPassword = Annotated[str, Field(min_length=MIN_PASSWORD_LENGTH), AfterValidat
 ExistingPassword = Annotated[str, AfterValidator(_within_bcrypt_limit)]
 #: A first or last name: 1–120 characters after trimming, any script (§3.1).
 PersonName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_NAME_LENGTH)]
+#: The last name as the bodies declare it (0.36): :data:`PersonName` without its minimum, which
+#: the ``last_name_required`` knob adds back (:func:`_given_last_name`) where the app keeps it.
+_LastName = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_NAME_LENGTH)]
 #: A locale tag (:data:`LOCALE_PATTERN`).
 LocaleTag = Annotated[str, StringConstraints(strip_whitespace=True, pattern=LOCALE_PATTERN)]
 
@@ -185,6 +198,30 @@ class SharedDeviceChoice(BaseModel):
     shared_device: bool = False
 
 
+def _given_last_name(value: object, handler: ValidatorFunctionWrapHandler, required: bool) -> object:
+    """The last name, trimmed and at most 120 characters, and where the app keeps it required
+    (``last_name_required``, 0.36) not empty: the very refusal :data:`PersonName` answered —
+    ``string_too_short`` at ``last_name``, its message, its ``min_length`` and the input as it
+    was sent — so an app that leaves the knob alone answers its 422s as in 0.35."""
+    name = handler(value)
+    if required and name == "":
+        raise PydanticCustomError(
+            "string_too_short", "String should have at least {min_length} character", {"min_length": 1}
+        )
+    return name
+
+
+def _last_name_schema(schema: JsonSchemaValue, required: bool) -> None:
+    """``minLength`` 1 on the last name's string where the app keeps it required, as
+    :data:`PersonName` wrote it: the knob left alone, the schema is 0.35's."""
+    if not required:
+        return
+    field = schema["properties"]["last_name"]
+    for branch in field.get("anyOf", (field,)):
+        if branch.get("type") == "string":
+            branch["minLength"] = 1
+
+
 def _offered_locale(value: object, offered: Sequence[str] | None) -> object:
     """The locale check every body with an ``offered_locales`` knob shares (settings §6.2; the
     sign-up and the invitation since 0.30): canonical BEFORE the tag's pattern runs, so
@@ -208,6 +245,11 @@ class RegisterRequest(SharedDeviceChoice):
     they come from the invitation or the app's default, never from the form (§4.3).
     ``shared_device`` (0.27, :class:`SharedDeviceChoice`): a new account made on a computer
     marked as shared gets the same short session as a sign-in there.
+
+    **One name may be enough** (0.36, keksdose): with ``last_name_required = False`` (set by
+    ``AuthDeps.last_name_required``) ``last_name`` may be ``""`` — still sent, as the kit's
+    form sends it, still trimmed and at most 120 characters. Left ``True``, an empty one is
+    0.35's ``string_too_short``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -215,11 +257,15 @@ class RegisterRequest(SharedDeviceChoice):
     #: The app's languages (0.30, ``AuthDeps.offered_locales`` sets it on the router's body);
     #: ``None`` checks the tag's shape only, as before. :class:`ProfileUpdate`'s knob.
     offered_locales: ClassVar[Sequence[str] | None] = None
+    #: Whether a person must give a last name (0.36, ``AuthDeps.last_name_required`` sets it
+    #: on the router's body). ``False``: ``""`` is one name, given on purpose.
+    last_name_required: ClassVar[bool] = True
 
     email: Email
     password: NewPassword
     first_name: PersonName
-    last_name: PersonName
+    #: Required as a key; ``""`` only where ``last_name_required`` is ``False``.
+    last_name: _LastName
     locale: LocaleTag = DEFAULT_LOCALE
     #: ``/register?invite=<token>`` (§4.4); its mail address must accept ``email``
     #: (:func:`~eifi1_server_kit.auth.invitation_accepts`).
@@ -234,6 +280,17 @@ class RegisterRequest(SharedDeviceChoice):
     @classmethod
     def _offered_locale(cls, value: object) -> object:
         return _offered_locale(value, cls.offered_locales)
+
+    @field_validator("last_name", mode="wrap")
+    @classmethod
+    def _given_last_name(cls, value: object, handler: ValidatorFunctionWrapHandler) -> object:
+        return _given_last_name(value, handler, cls.last_name_required)
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler, /) -> JsonSchemaValue:
+        schema = handler(core_schema)
+        _last_name_schema(handler.resolve_ref_schema(schema), cls.last_name_required)
+        return schema
 
 
 class LoginRequest(SharedDeviceChoice):
@@ -314,11 +371,18 @@ class UserCore(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    #: Whether an empty last name makes the name incomplete (0.36): ``False`` for an app that
+    #: lets a person give one name, whose ``name_incomplete`` then asks for a first name only.
+    #: Set in the app's subclass as ``AuthDeps.last_name_required`` says; the routers check
+    #: ``me_model`` and the roster's row against it when built.
+    last_name_required: ClassVar[bool] = True
+
     id: int
     #: As stored — already normalised; not re-validated on the way out.
     email: str
     first_name: str
-    #: May be ``""`` on a migrated account until the name is completed (§3.3).
+    #: May be ``""`` on a migrated account until the name is completed (§3.3), and for good
+    #: where the app lets a person give one name (``last_name_required``, 0.36).
     last_name: str
     locale: str
     #: The app's role, or ``None`` for an account that holds none (kastlan: in no company).
@@ -375,8 +439,14 @@ class UserResponse(UserCore):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def name_incomplete(self) -> bool:
-        """Either part empty — the app shows ``CompleteNameDialog`` after sign-in (§3.3)."""
-        return name_incomplete(self.first_name, self.last_name, is_demo=self.name_completion_exempt())
+        """Either part empty — the app shows ``CompleteNameDialog`` after sign-in (§3.3); only
+        the first where the app lets a person give one name (``last_name_required``, 0.36)."""
+        return name_incomplete(
+            self.first_name,
+            self.last_name,
+            is_demo=self.name_completion_exempt(),
+            last_name_required=self.last_name_required,
+        )
 
 
 #: The fields of :class:`ProfileUpdate` that a PATCH may leave out but never null. The
@@ -424,6 +494,10 @@ class ProfileUpdate(BaseModel):
 
         apply_patch(user, body, not_nullable=PROFILE_NOT_NULLABLE, skip=PROFILE_ZONE_FIELDS)
         apply_zone_update(user, body, is_demo=user.is_demo)
+
+    **One name may be enough** (0.36, keksdose): with ``last_name_required = False``
+    (``AuthDeps.last_name_required``) ``last_name`` may be ``""``, which clears it; left
+    ``True``, ``""`` is 0.35's ``string_too_short``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -431,9 +505,12 @@ class ProfileUpdate(BaseModel):
     #: The app's languages in its menu's order (``("de-CH", "en", "fr", "it")``); ``None``
     #: checks the tag's shape only (:data:`LOCALE_PATTERN`).
     offered_locales: ClassVar[Sequence[str] | None] = None
+    #: Whether a person must give a last name (0.36, :class:`RegisterRequest`'s knob).
+    last_name_required: ClassVar[bool] = True
 
     first_name: PersonName | None = None
-    last_name: PersonName | None = None
+    #: ``""`` clears it where ``last_name_required`` is ``False``.
+    last_name: _LastName | None = None
     locale: LocaleTag | None = None
     #: One of :data:`TEXT_SIZES`; left out keeps the account's, ``null`` is refused.
     text_size: TextSize | None = None
@@ -450,6 +527,17 @@ class ProfileUpdate(BaseModel):
         """Canonical BEFORE the pattern runs, so ``de_ch`` is read as ``de-CH`` rather than
         refused for its underscore."""
         return _offered_locale(value, cls.offered_locales)
+
+    @field_validator("last_name", mode="wrap")
+    @classmethod
+    def _given_last_name(cls, value: object, handler: ValidatorFunctionWrapHandler) -> object:
+        return _given_last_name(value, handler, cls.last_name_required)
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler, /) -> JsonSchemaValue:
+        schema = handler(core_schema)
+        _last_name_schema(handler.resolve_ref_schema(schema), cls.last_name_required)
+        return schema
 
     @model_validator(mode="before")
     @classmethod

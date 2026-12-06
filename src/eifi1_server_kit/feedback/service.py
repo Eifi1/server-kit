@@ -157,9 +157,11 @@ def _full_name(names: _Names, user_id: int | None) -> str | None:
     return (full_name(found[0], found[1], None) or None) if found is not None else None
 
 
-def _first_name(names: _Names, user_id: int | None) -> str | None:
+def _first_name(names: _Names, user_id: int | None, *, last_name_required: bool) -> str | None:
     found = names.get(user_id) if user_id is not None else None
-    return first_name_of(found[0], found[1]) if found is not None else None
+    if found is None:
+        return None
+    return first_name_of(found[0], found[1], last_name_required=last_name_required)
 
 
 def _status(value: FeedbackStatus | str | None) -> FeedbackStatus | None:
@@ -232,6 +234,13 @@ class FeedbackService[RowT: FeedbackRow]:
     ``alerts`` (0.16, feedback §11) is the app's :class:`~eifi1_server_kit.feedback.FeedbackAlerts`:
     told after a new report, a new crash row and a rework that lands OPEN. ``None`` tells
     nobody — a loop's service (Kurvenschmiede's ``feedback_loop``) is built without it.
+
+    ``last_name_required`` (0.36, keksdose's round) is the first name others see
+    (:func:`~eifi1_server_kit.auth.first_name_of`, §9.5): ``True``, as before, shows none
+    while the last name is blank; ``False`` shows the first name of a person who gave one
+    name. The feedback's own choice, not the account router's: an app whose migration moved
+    old display names into ``first_name`` keeps it ``True`` until those accounts are settled,
+    or each still unsettled shows its old display name whole.
     """
 
     def __init__(
@@ -248,9 +257,11 @@ class FeedbackService[RowT: FeedbackRow]:
         public_viewer: Callable[[FeedbackActor], bool] | None = None,
         public_search: bool = True,
         alerts: FeedbackAlerts | None = None,
+        last_name_required: bool = True,
     ) -> None:
         self.repository = repository
         self.alerts = alerts
+        self.last_name_required = last_name_required
         self.policy = policy
         self.foreign_row = foreign_row
         self.now = now
@@ -305,6 +316,10 @@ class FeedbackService[RowT: FeedbackRow]:
             company_id=getattr(row, "company_id", None),
         )
         await self.alerts.filed(alert, row)
+
+    def _first_name(self, names: _Names, user_id: int | None) -> str | None:
+        """The first name others see (§9.5), as :attr:`last_name_required` reads it."""
+        return _first_name(names, user_id, last_name_required=self.last_name_required)
 
     async def _names(self, user_ids: Iterable[int | None]) -> _Names:
         wanted = {user_id for user_id in user_ids if user_id is not None}
@@ -538,7 +553,7 @@ class FeedbackService[RowT: FeedbackRow]:
     ) -> ReplyT:
         fields: dict[str, Any] = {
             "id": reply.id,
-            "author_name": _full_name(names, reply.author_id) if admin else _first_name(names, reply.author_id),
+            "author_name": _full_name(names, reply.author_id) if admin else self._first_name(names, reply.author_id),
             "body": reply.body if admin else public_text(reply.body, policy=self.policy),
             "status_to": _status(reply.status_to),
             "created_at": reply.created_at,
@@ -647,7 +662,7 @@ class FeedbackService[RowT: FeedbackRow]:
                 created_at=entry.row.created_at,
                 updated_at=entry.row.updated_at,
                 resolved_at=entry.row.resolved_at,
-                author_name=_first_name(names, entry.row.user_id),
+                author_name=self._first_name(names, entry.row.user_id),
                 mine=entry.row.user_id == actor.id,
                 votes=entry.votes,
                 voted=entry.voted,
@@ -678,7 +693,7 @@ class FeedbackService[RowT: FeedbackRow]:
             created_at=row.created_at,
             updated_at=row.updated_at,
             resolved_at=row.resolved_at,
-            author_name=_first_name(names, row.user_id),
+            author_name=self._first_name(names, row.user_id),
             mine=row.user_id == actor.id,
             votes=votes,
             voted=voted,
@@ -707,7 +722,7 @@ class FeedbackService[RowT: FeedbackRow]:
             )
         return model(
             id=comment.id,
-            author_name=_full_name(names, comment.user_id) if privileged else _first_name(names, comment.user_id),
+            author_name=_full_name(names, comment.user_id) if privileged else self._first_name(names, comment.user_id),
             mine=mine,
             staff=comment.staff,
             body=comment.body if privileged else public_text(comment.body, policy=self.policy),

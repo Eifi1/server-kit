@@ -155,8 +155,14 @@ class AdminUserRowBase(UserCore):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def name_incomplete(self) -> bool:
-        """Either part empty — the app shows ``CompleteNameDialog`` after sign-in (§3.3)."""
-        return name_incomplete(self.first_name, self.last_name, is_demo=self.name_completion_exempt())
+        """Either part empty — the app shows ``CompleteNameDialog`` after sign-in (§3.3); only
+        the first where the app lets a person give one name (``last_name_required``, 0.36)."""
+        return name_incomplete(
+            self.first_name,
+            self.last_name,
+            is_demo=self.name_completion_exempt(),
+            last_name_required=self.last_name_required,
+        )
 
 
 class AdminUserRow(AdminUserRowBase, UserResponse):

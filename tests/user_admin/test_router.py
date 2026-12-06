@@ -97,6 +97,47 @@ async def test_an_app_draws_its_own_row() -> None:
         assert answer["users"][0]["plan"] == "pro"
 
 
+async def test_where_one_name_is_enough_the_roster_says_so_too() -> None:
+    """0.36: the roster's row says ``last_name_required`` as ``AuthDeps`` does, on the list and
+    on the row the actions answer."""
+    from eifi1_server_kit.auth import UserResponse
+    from eifi1_server_kit.user_admin import AdminUserRowBase
+
+    class Me(UserResponse):
+        last_name_required = False
+
+    class Row(AdminUserRowBase):
+        last_name_required = False
+        plan: str | None = None
+
+    world = AdminWorld(last_name_required=False, me_model=Me, admin={"row_model": Row})
+    async with world.client:
+        _, token = await world.admin_token(first_name="Ada", last_name="")
+        (row,) = (await world.call("GET", "/admin/users", token=token)).json()["users"]
+        assert (row["last_name"], row["name_incomplete"]) == ("", False)
+        member = world.account(first_name="Grace", last_name="")
+        changed = await world.call(
+            "POST", f"/admin/users/{member.id}/role", token=token, json={"role": "ADMIN", "acknowledged": True}
+        )
+        assert changed.status_code == 200 and changed.json()["name_incomplete"] is False
+
+
+def test_a_row_that_disagrees_with_the_account_router_is_refused_when_built() -> None:
+    from eifi1_server_kit.auth import UserResponse
+    from eifi1_server_kit.user_admin import AdminUserRow
+
+    class Me(UserResponse):
+        last_name_required = False
+
+    class OneNameRow(AdminUserRow):
+        last_name_required = False
+
+    with pytest.raises(ValueError, match=r"row_model OneNameRow.last_name_required False disagrees"):
+        AdminWorld(admin={"row_model": OneNameRow})
+    with pytest.raises(ValueError, match=r"row_model AdminUserRow.last_name_required True disagrees"):
+        AdminWorld(last_name_required=False, me_model=Me)
+
+
 async def test_an_app_s_row_on_the_base_answers_the_names_without_a_display_name() -> None:
     """keksdose's rule (auth §3.2): an answer about ANOTHER person carries first and last name
     and no formatted ``display_name``; a row on ``AdminUserRowBase`` leaves it out of the

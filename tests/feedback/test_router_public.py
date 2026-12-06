@@ -286,6 +286,18 @@ async def test_every_public_answer_says_only_what_the_public_may_read(world: Wor
     assert (voted, unvoted) == ({"votes": 2, "voted": True}, {"votes": 1, "voted": False})
 
 
+async def test_where_one_name_is_enough_the_router_shows_it() -> None:
+    """0.36: ``FeedbackDeps.last_name_required`` reaches the service; left alone, a person
+    with a blank last name is "A user" to others, as before."""
+    for required, expected in ((True, None), (False, "Ada")):
+        world = World(last_name_required=required)
+        world.people = InMemoryPeopleLookup({**NAMES, AUTHOR.id: ("Ada", "")})
+        async with world.client:
+            row = await world.file()
+            detail = (await world.request("GET", f"{BASE}/public/{row['id']}", MEMBER)).json()
+            assert detail["author_name"] == expected
+
+
 async def test_hide_delete_and_the_authors_vote(world: World) -> None:
     row = await world.file()
     comment = (await world.request("POST", f"{BASE}/{row['id']}/comments", MEMBER, json={"body": "x"})).json()

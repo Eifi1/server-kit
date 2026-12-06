@@ -249,10 +249,15 @@ class AuthDeps:
     #: The account as ``/auth/me`` and every session answer carry it: the kit's
     #: ``UserResponse`` subclass, or a model the app writes out (0.34.1: any ``BaseModel``, as
     #: ``token_model`` and ``challenge_model``: Kurvenschmiede's, for its frontend's mirror test).
+    #: Its ``last_name_required`` must be ``AuthDeps.last_name_required`` (0.36), or the router
+    #: refuses it when built; a model the app writes out, without the knob, answers
+    #: ``name_incomplete`` its own way.
     me_model: type[BaseModel] = UserResponse
     #: ``None``: ``TokenResponse[me_model]``; an app whose ``password_changing`` answers
     #: extras declares them in its subclass. Without ``access_token``, ``refresh_token`` or
-    #: ``user``, which every session answer writes, a :class:`TypeError` when built.
+    #: ``user``, which every session answer writes, a :class:`TypeError` when built. Its
+    #: ``user`` model's ``last_name_required`` must be ``AuthDeps.last_name_required`` (0.36),
+    #: as ``me_model``'s must.
     token_model: type[BaseModel] | None = None
     #: The forced change's challenge: without ``challenge_token`` or the
     #: ``requires_password_change`` a client narrows ``/auth/login``'s answer on, a
@@ -271,6 +276,18 @@ class AuthDeps:
     #: it), ``de_ch`` stored as ``de-CH``. ``None``: the tag's shape only, as in 0.29. A body
     #: model whose own ``offered_locales`` disagrees is refused when the router is built.
     offered_locales: tuple[str, ...] | None = None
+    #: Whether a person must give a last name (0.36, keksdose's Simple/Enhanced round):
+    #: ``False`` lets the sign-up and the profile take ``""`` — set on ``register_model`` and
+    #: ``profile_model`` as ``offered_locales`` is — and makes ``name_incomplete`` ask for a
+    #: first name only: the answers about a person (``me_model``, ``token_model``'s ``user``,
+    #: ``user_admin_router``'s ``row_model``) must say the same themselves, a subclass of the
+    #: kit's with ``last_name_required = False``, or the router refuses them when built. They
+    #: are not derived as the bodies are: the demo's start answers the same ``me_model``, an
+    #: app's own routes its user, and a class of the same name beside the original would rename
+    #: both in the OpenAPI (``…__UserResponse__1``, ``…__2``). ``True``: as in 0.35, and a
+    #: model of the app's that says ``False`` is refused, so the sign-up never takes one name
+    #: that the prompt then asks to complete.
+    last_name_required: bool = True
     #: The app's words for a kind of mail, in place of the kit's (:mod:`~eifi1_server_kit.auth.mails`).
     mail_texts: Mapping[AccountMailText | str, Mapping[str, MailText]] = field(default_factory=dict)
     #: The caller's address for the per-IP windows.
@@ -294,7 +311,8 @@ class _Built:
     current_user: Callable[..., Awaitable[Any]]
     admin_guard: Callable[..., Awaitable[Any]]
     token_model: type[BaseModel]
-    #: The bodies that carry a locale, with ``AuthDeps.offered_locales`` set on them (0.30).
+    #: The bodies that carry a locale, with ``AuthDeps.offered_locales`` set on them (0.30), and
+    #: (0.36) the name's knob.
     register_model: type[RegisterRequest]
     profile_model: type[ProfileUpdate]
     invitation_create_model: type[InvitationCreate]
@@ -327,6 +345,8 @@ def _build(deps: AuthDeps) -> _Built:
         _SESSION_FIELDS,
         "the session answers",
     )
+    _names_as_deps(deps.me_model, deps, "AuthDeps.me_model")
+    _names_as_deps(token_model.model_fields["user"].annotation, deps, "AuthDeps.token_model's user")
     _answers(deps.challenge_model, _CHALLENGE_FIELDS, "the forced change's answers")
     texts = account_mail_texts(deps.mail_texts)
     check_absent = absent_account_check(deps.hasher.hash, deps.hasher.verify)
@@ -388,32 +408,80 @@ def _build(deps: AuthDeps) -> _Built:
         current,
         guard,
         token_model,
-        _offering(deps.register_model, offered),
-        _offering(deps.profile_model, offered),
+        _setting(deps.register_model, (_OFFERED_LOCALES, offered), (_LAST_NAME, deps.last_name_required)),
+        _setting(deps.profile_model, (_OFFERED_LOCALES, offered), (_LAST_NAME, deps.last_name_required)),
         _offering(deps.invitation_create_model, offered),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _Knob:
+    """One of ``AuthDeps``' choices that the router sets on a model's class variable."""
+
+    #: The ``AuthDeps`` field.
+    choice: str
+    #: The class variable it sets.
+    knob: str
+    #: What both read while the app says nothing.
+    unset: object
+    #: Whether a model may say otherwise while ``AuthDeps`` says nothing. ``offered_locales``
+    #: may (0.30: the app's own body checks its own list); ``last_name_required`` may not, or
+    #: the sign-up would take one name and the prompt ask for the other at every sign-in.
+    own_choice: bool = True
+
+
+_OFFERED_LOCALES = _Knob("offered_locales", "offered_locales", None)
+_LAST_NAME = _Knob("last_name_required", "last_name_required", True, own_choice=False)
+
+
+def _as_said(value: object) -> object:
+    """A knob's value as ``AuthDeps`` holds it: a list as a tuple."""
+    return tuple(value) if isinstance(value, list | tuple) else value
+
+
+def _setting[ModelT: BaseModel](model: type[ModelT], *choices: tuple[_Knob, object]) -> type[ModelT]:
+    """``model`` with ``AuthDeps``' choices on its knobs (0.30's ``offered_locales``; 0.36's
+    ``last_name_required``): the app's own
+    subclass as it is when it already says the same, a subclass with the knobs set when it
+    says nothing, and a :class:`ValueError` when it says otherwise. A choice ``AuthDeps``
+    leaves unset leaves the model's own (but :attr:`_Knob.own_choice`)."""
+    namespace: dict[str, object] = {}
+    for knob, value in choices:
+        own = _as_said(getattr(model, knob.knob, knob.unset))
+        if value == knob.unset and (knob.own_choice or own == knob.unset):
+            continue
+        if own == knob.unset:
+            namespace[knob.knob] = value
+        elif own != value:
+            raise ValueError(f"{model.__name__}.{knob.knob} {own} disagrees with AuthDeps.{knob.choice} {value}")
+    if not namespace:
+        return model
+    namespace.update(__module__=model.__module__, __qualname__=model.__qualname__, __doc__=model.__doc__)
+    # new_class, not type(): the class goes through Pydantic's metaclass like a written one.
+    return cast("type[ModelT]", types.new_class(model.__name__, (model,), exec_body=lambda ns: ns.update(namespace)))
 
 
 def _offering[ModelT: BaseModel](model: type[ModelT], offered: tuple[str, ...] | None) -> type[ModelT]:
     """``model`` checking its locale against ``offered`` (0.30): the app's own subclass as it
     is when it already says the same, a subclass with the knob set when it says nothing."""
-    if offered is None:
-        return model
-    own = getattr(model, "offered_locales", None)
-    if own is not None:
-        if tuple(own) != offered:
-            raise ValueError(
-                f"{model.__name__}.offered_locales {tuple(own)} disagrees with AuthDeps.offered_locales {offered}"
-            )
-        return model
-    namespace = {
-        "__module__": model.__module__,
-        "__qualname__": model.__qualname__,
-        "__doc__": model.__doc__,
-        "offered_locales": offered,
-    }
-    # new_class, not type(): the class goes through Pydantic's metaclass like a written one.
-    return cast("type[ModelT]", types.new_class(model.__name__, (model,), exec_body=lambda ns: ns.update(namespace)))
+    return _setting(model, (_OFFERED_LOCALES, offered))
+
+
+def _names_as_deps(model: object, deps: AuthDeps, what: str) -> None:
+    """An answer about a person (``me_model``, the ``user`` in ``token_model``, the roster's
+    row) says what ``deps.last_name_required`` says (0.36), or a :class:`ValueError` naming it.
+    Checked, never derived as the bodies are: the same model is answered elsewhere too (the
+    demo's start, an app's own routes), and a subclass of the same name beside it would rename
+    both in the OpenAPI. A model without the knob (one the app wrote out, ``Any``) answers
+    ``name_incomplete`` its own way."""
+    required = deps.last_name_required
+    own = getattr(model, "last_name_required", required)
+    if own != required:
+        name = getattr(model, "__name__", model)
+        raise ValueError(
+            f"{what} {name}.last_name_required {own} disagrees with AuthDeps.last_name_required {required}: "
+            f"answer a subclass that sets last_name_required = {required}"
+        )
 
 
 def _built(deps: AuthDeps) -> _Built:
@@ -529,8 +597,9 @@ def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = 
     invitations), with ``deps.passkeys`` the passkey routes, and with ``deps.two_factor`` the
     two-factor routes (0.32). ``/sessions/current`` comes before ``/sessions/{session_id}``.
     Raises :class:`ValueError` for a ``passkeys`` without a ``relying_party``, a ``two_factor``
-    without a ``secret_seal`` (or the reverse of either), and for an app mail table the kit
-    cannot fill."""
+    without a ``secret_seal`` (or the reverse of either), for an app mail table the kit
+    cannot fill, and for a body or an answer of the app's whose knob disagrees with
+    ``AuthDeps`` (``offered_locales``; 0.36: ``last_name_required``)."""
     built = _built(deps)
     token_model = built.token_model
     challenge_model = deps.challenge_model

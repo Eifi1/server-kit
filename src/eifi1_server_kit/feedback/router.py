@@ -169,6 +169,12 @@ class FeedbackDeps[RowT: FeedbackRow]:
     #: (0.16, feedback §11): the admins told of a new report, a new crash and a rework.
     #: ``None`` tells nobody.
     alerts: Callable[..., Any] | None = None
+    #: The first name others see (0.36, §9.5; ``FeedbackService.last_name_required``): ``True``
+    #: shows none while the last name is blank, as before; ``False``, for an app that lets a
+    #: person give one name, shows it. Its own choice beside ``AuthDeps.last_name_required``:
+    #: an app with old display names moved into ``first_name`` keeps it ``True`` until they
+    #: are settled.
+    last_name_required: bool = True
 
 
 async def _absent() -> None:
@@ -230,6 +236,7 @@ def feedback_router[RowT: FeedbackRow](
             public_viewer=deps.public_viewer,
             public_search=deps.public_search,
             alerts=alerts,
+            last_name_required=deps.last_name_required,
         )
 
     Service = Annotated[_service.FeedbackService[Any], Depends(get_service)]  # noqa: N806

@@ -209,6 +209,23 @@ async def test_the_public_list_holds_public_reports_only_with_first_names(world:
     assert await world.service.public_item(MEMBER, []) == []
 
 
+async def test_where_one_name_is_enough_others_see_the_one_name() -> None:
+    """0.36: ``last_name_required=False`` shows the first name of a person who gave one name —
+    in the list, the detail, a reply and a comment. The kit cannot tell it from an old display
+    name moved whole into ``first_name`` (CUSTOMER's): that is the app's to settle first."""
+    world = World(last_name_required=False, public_viewer=lambda viewer: True)
+    row = await world.file(CUSTOMER, title="One name")
+    await world.service.comment(CUSTOMER, row.id, FeedbackCommentCreate(body="Me too"))
+    await world.service.reply(ADMIN, row.id, FeedbackReplyCreate(body="Thanks"))
+    (item,) = await world.service.public_item(MEMBER, await world.service.list_public(MEMBER))
+    assert item.author_name == "Cleo Customer"
+    detail = await world.service.public_view(MEMBER, await world.service.get_public(MEMBER, row.id))
+    assert detail.author_name == "Cleo Customer" and detail.replies[0].author_name == "Ann"
+    (comment,) = await world.service.comments(MEMBER, row.id)
+    assert comment.author_name == "Cleo Customer"
+    assert (await World().service.public_item(MEMBER, await world.service.list_public(MEMBER)))[0].author_name is None
+
+
 async def test_the_public_list_refuses_outsiders_and_bad_pages(world: World) -> None:
     for outsider in (CUSTOMER, DEMO, dataclasses.replace(ADMIN, is_demo=True)):
         with pytest.raises(FeedbackNotFoundError):

@@ -145,6 +145,18 @@ def test_name_incomplete() -> None:
     assert not name_incomplete("Ada Lovelace", "", is_demo=True), "a demo is never incomplete"
 
 
+def test_where_one_name_is_enough_only_an_empty_first_name_is_incomplete() -> None:
+    """0.36, keksdose's round: ``last_name_required=False`` asks for a first name only, so the
+    prompt does not come back after every sign-in for somebody who gave one name."""
+    one = {"last_name_required": False}
+    assert not name_incomplete("Ada", "", **one)
+    assert not name_incomplete("Ada", "   ", **one)
+    assert not name_incomplete("Ada", "Example", **one)
+    assert name_incomplete("  ", "Example", **one)
+    assert name_incomplete(None, None, **one)
+    assert not name_incomplete(None, None, is_demo=True, last_name_required=False), "a demo still never is"
+
+
 def test_erasure_identifiers_are_the_email_the_old_name_and_the_full_name_in_every_order() -> None:
     ids = erasure_identifiers("ada@example.com", "Ada", "Example", "Ada E.")
     assert set(ids) == {"ada@example.com", "Ada E.", "Ada Example", "Example Ada"}
@@ -207,3 +219,20 @@ def test_first_name_of_never_guesses_at_a_first_word(first: str | None, last: st
     """Feedback §9.5: the first name only when the last name is there; a whole old display
     name moved into ``first_name`` shows no name at all."""
     assert first_name_of(first, last) == expected
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "expected"),
+    [
+        ("Anna", "Muster", "Anna"),
+        (" Anna ", "", "Anna"),
+        ("王小明", None, "王小明"),
+        ("Anna", "  ", "Anna"),
+        ("  ", "Muster", None),
+        (None, None, None),
+    ],
+)
+def test_where_one_name_is_enough_others_see_it(first: str | None, last: str | None, expected: str | None) -> None:
+    """0.36: with ``last_name_required=False`` a blank last name is a choice, and the trimmed
+    first name is shown; still never a guess at a first word, and nothing for a blank one."""
+    assert first_name_of(first, last, last_name_required=False) == expected

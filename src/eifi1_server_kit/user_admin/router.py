@@ -35,7 +35,14 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, create_model
 
-from eifi1_server_kit.auth.router import AuthDeps, account_request_window, account_service, admin_guard, current_user
+from eifi1_server_kit.auth.router import (
+    AuthDeps,
+    _names_as_deps,
+    account_request_window,
+    account_service,
+    admin_guard,
+    current_user,
+)
 from eifi1_server_kit.auth.service import AccountService
 from eifi1_server_kit.mail import MailTestResult
 from eifi1_server_kit.user_admin.attention import AdminAttention
@@ -115,7 +122,9 @@ class UserAdminDeps:
     role_sets: bool = False
     # The app's answers and bodies (subclasses of the kit's).
     #: The roster's row: an :class:`AdminUserRow` subclass, or (0.32) an
-    #: :class:`AdminUserRowBase` one, which answers no ``display_name`` (auth §3.2).
+    #: :class:`AdminUserRowBase` one, which answers no ``display_name`` (auth §3.2). Its
+    #: ``last_name_required`` must be ``auth.last_name_required`` (0.36), as ``me_model``'s must,
+    #: or the router refuses it when built.
     row_model: type[AdminUserRowBase] = AdminUserRow
     action_row_model: type[AdminActionRow] = AdminActionRow
     attention_model: type[AdminAttention] = AdminAttention
@@ -259,10 +268,12 @@ def user_admin_router(deps: UserAdminDeps, *, prefix: str = "/admin", tags: Sequ
       ``MailTestResult``.
 
     Raises :class:`ValueError` for a policy naming a role the app does not have, for the
-    global scope without a roster, for a ``summary_model`` without ``active_admins`` and for a
-    ``roster_query_model`` naming one of the kit's roster parameters."""
+    global scope without a roster, for a ``summary_model`` without ``active_admins``, for a
+    ``roster_query_model`` naming one of the kit's roster parameters and (0.36) for a
+    ``row_model`` whose ``last_name_required`` disagrees with ``auth.last_name_required``."""
     auth = deps.auth
     deps.policy.check(auth.policy)
+    _names_as_deps(deps.row_model, auth, "UserAdminDeps.row_model")
     Service = Annotated[UserAdminService[Any], Depends(_service(deps))]  # noqa: N806
     Admin = Annotated[Any, Depends(current_user(auth))]  # noqa: N806
     router = DeferredRouter(
