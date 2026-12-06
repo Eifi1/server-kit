@@ -26,7 +26,9 @@ field.
 
 **The app's choices are class variables** (the knobs), each set by the account router from
 ``AuthDeps`` on the bodies it reads, or by the app in its subclass: ``offered_locales``
-(0.30) and ``last_name_required`` (0.36: one name may be enough). An answer's ``last_name_required`` (:class:`UserCore`) the app sets in its own
+(0.30), ``last_name_required`` (0.36: one name may be enough) and, on :class:`ProfileUpdate`,
+``feature_levels`` and ``feature_area_ids`` (0.36: keksdose's Simple / Enhanced and its opt-in
+areas). An answer's ``last_name_required`` (:class:`UserCore`) the app sets in its own
 subclass, and the router checks it. Left alone, each reads as 0.35 did: the same 422s, the same
 answers, the same JSON schema.
 """
@@ -408,6 +410,15 @@ class UserCore(BaseModel):
     #: the client reports its own when it differs. It IS the account's zone — automatic
     #: only (amended 2026-10-20), ``None`` = the app's (``effective_zone``).
     device_timezone: str | None = None
+    #: The account's feature level (0.36, keksdose's ``simple`` or ``enhanced``): the app's
+    #: word, the kit's only the mechanism. ``None`` = never chosen, so the client uses the
+    #: app's default for a new account, as with ``text_size``. The app's column
+    #: (:class:`~eifi1_server_kit.auth.sql.FeatureColumns`), read through ``from_attributes``;
+    #: an app without it answers ``None``.
+    feature_level: str | None = None
+    #: The areas the account opted into (0.36, keksdose's ``shopping``, ``assets``, ``tax``), in
+    #: the app's order; ``[]`` is none, ``None`` never chosen. Read as ``feature_level`` is.
+    feature_areas: list[str] | None = None
 
     def name_completion_exempt(self) -> bool:
         """Override to exempt an account from completing its name — keksdose's demo
@@ -451,7 +462,8 @@ class UserResponse(UserCore):
 
 #: The fields of :class:`ProfileUpdate` that a PATCH may leave out but never null. The
 #: text size and the contrast are among them (text-size §10.6): their ``null`` means only
-#: "never chosen", which a person cannot choose — "System" is a value of its own.
+#: "never chosen", which a person cannot choose — "System" is a value of its own. So are the
+#: feature level and areas (0.36): ``[]`` is "no area", and "never chosen" is no choice.
 PROFILE_NOT_NULLABLE: tuple[str, ...] = (
     "first_name",
     "last_name",
@@ -459,12 +471,52 @@ PROFILE_NOT_NULLABLE: tuple[str, ...] = (
     "text_size",
     "contrast",
     "device_timezone",
+    "feature_level",
+    "feature_areas",
 )
+
+
+def _in_vocabulary(value: str, vocabulary: Sequence[str] | None) -> str:
+    """A feature level the app offers (0.36): a 422 for any other, and for any at all where
+    the app offers none (``feature_levels`` ``None``: it has no such column)."""
+    if vocabulary is None:
+        raise ValueError("this app keeps no feature level")
+    if value not in vocabulary:
+        raise ValueError(f"feature_level must be one of {', '.join(vocabulary)}")
+    return value
+
+
+def _among_vocabulary(value: list[str], vocabulary: Sequence[str] | None) -> list[str]:
+    """Feature areas the app offers, each once (0.36), answered in the app's order so the
+    stored list does not depend on the order they were ticked in; a 422 for an unknown or a
+    repeated one, and for any list at all where the app offers none."""
+    if vocabulary is None:
+        raise ValueError("this app keeps no feature areas")
+    if any(area not in vocabulary for area in value):
+        raise ValueError(f"feature_areas must be among {', '.join(vocabulary)}")
+    if len(set(value)) != len(value):
+        raise ValueError("feature_areas names each area once")
+    return [area for area in vocabulary if area in value]
+
+
+def _feature_schema(schema: JsonSchemaValue, name: str, vocabulary: Sequence[str] | None) -> None:
+    """A feature field in the JSON schema only where the app offers it (0.36), with its
+    vocabulary as an ``enum``: without the knob the schema is 0.35's."""
+    properties = schema["properties"]
+    if vocabulary is None:
+        del properties[name]
+        return
+    for branch in properties[name]["anyOf"]:
+        if branch.get("type") == "string":
+            branch["enum"] = list(vocabulary)
+        elif branch.get("type") == "array":
+            branch["items"] = {"enum": list(vocabulary), "type": "string"}
+            branch["uniqueItems"] = True
 
 
 class ProfileUpdate(BaseModel):
     """``PATCH /auth/me {first_name?, last_name?, locale?, text_size?, contrast?,
-    device_timezone?}`` (§6.1;
+    device_timezone?, feature_level?, feature_areas?}`` (§6.1;
     Kurvenschmiede ``ProfileUpdate``; ``docs/text-size-harmonization.md`` §6, §10.6).
 
     Every field optional, so the language picker writes the locale alone, and the text-size
@@ -498,6 +550,14 @@ class ProfileUpdate(BaseModel):
     **One name may be enough** (0.36, keksdose): with ``last_name_required = False``
     (``AuthDeps.last_name_required``) ``last_name`` may be ``""``, which clears it; left
     ``True``, ``""`` is 0.35's ``string_too_short``.
+
+    **The feature level and areas** (0.36, keksdose's Simple / Enhanced and its opt-in areas):
+    the vocabulary is the app's, set as :attr:`feature_levels` and :attr:`feature_area_ids`
+    (``AuthDeps.feature_levels`` and ``feature_areas`` set them on the router's body).
+    ``feature_level`` is one of the levels, ``feature_areas`` a list of the areas, each once,
+    stored in the app's order (``[]`` opts out of every area); anything else is a 422, as is
+    ``null``. While a knob is ``None`` the app keeps no such column: sending the field at all
+    is a 422, and the JSON schema leaves it out, as 0.35's did.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -507,6 +567,12 @@ class ProfileUpdate(BaseModel):
     offered_locales: ClassVar[Sequence[str] | None] = None
     #: Whether a person must give a last name (0.36, :class:`RegisterRequest`'s knob).
     last_name_required: ClassVar[bool] = True
+    #: The app's feature levels (0.36, keksdose's ``("simple", "enhanced")``); ``None``: the
+    #: app has none, and ``feature_level`` is refused.
+    feature_levels: ClassVar[Sequence[str] | None] = None
+    #: The app's opt-in areas (0.36, keksdose's ``("shopping", "assets", "tax")``), in its
+    #: order; ``None``: the app has none, and ``feature_areas`` is refused.
+    feature_area_ids: ClassVar[Sequence[str] | None] = None
 
     first_name: PersonName | None = None
     #: ``""`` clears it where ``last_name_required`` is ``False``.
@@ -520,6 +586,11 @@ class ProfileUpdate(BaseModel):
     #: report, so ``null`` is refused, and one this server doesn't know is dropped (left
     #: unset, 0.17.0). Write it with :func:`apply_zone_update`, which ignores a demo's.
     device_timezone: ZoneName | None = None
+    #: One of :attr:`feature_levels`; left out keeps the account's, ``null`` is refused.
+    feature_level: str | None = None
+    #: Some of :attr:`feature_area_ids`, each once; left out keeps the account's, ``null`` is
+    #: refused.
+    feature_areas: list[str] | None = None
 
     @field_validator("locale", mode="before")
     @classmethod
@@ -533,10 +604,23 @@ class ProfileUpdate(BaseModel):
     def _given_last_name(cls, value: object, handler: ValidatorFunctionWrapHandler) -> object:
         return _given_last_name(value, handler, cls.last_name_required)
 
+    @field_validator("feature_level")
+    @classmethod
+    def _offered_level(cls, value: str) -> str:
+        return _in_vocabulary(value, cls.feature_levels)
+
+    @field_validator("feature_areas")
+    @classmethod
+    def _offered_areas(cls, value: list[str]) -> list[str]:
+        return _among_vocabulary(value, cls.feature_area_ids)
+
     @classmethod
     def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler, /) -> JsonSchemaValue:
         schema = handler(core_schema)
-        _last_name_schema(handler.resolve_ref_schema(schema), cls.last_name_required)
+        resolved = handler.resolve_ref_schema(schema)
+        _last_name_schema(resolved, cls.last_name_required)
+        _feature_schema(resolved, "feature_level", cls.feature_levels)
+        _feature_schema(resolved, "feature_areas", cls.feature_area_ids)
         return schema
 
     @model_validator(mode="before")

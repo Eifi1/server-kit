@@ -71,10 +71,14 @@ class AccountRow(Protocol):
     """An account as the kit reads it (§12.3): read-only members; every write goes through
     :meth:`UserStore.apply`.
 
-    Two members are optional and read with a default, so an app without them leaves them
-    out (:data:`OPTIONAL_ACCOUNT_FIELDS`): ``is_demo`` (False: Staunlabor has no demo) and
+    Some members are optional and read with a default, so an app without them leaves them
+    out (:data:`OPTIONAL_ACCOUNT_FIELDS`): ``is_demo`` (False: Staunlabor has no demo),
     ``sessions_invalid_before`` (None: the ``iat`` cut-off keksdose and Kurvenschmiede keep
-    until every token carries a ``sid``; a new app ends sessions through the rows only).
+    until every token carries a ``sid``; a new app ends sessions through the rows only), and
+    (0.36) ``feature_level`` and ``feature_areas`` (None: never chosen; keksdose's Simple /
+    Enhanced and its opt-in areas, ``auth.sql.FeatureColumns``). The kit writes the two only
+    for an app that offers them (``AuthDeps.feature_levels`` / ``feature_areas``), so a store
+    whose rows lack them never sees them.
     """
 
     @property
@@ -111,6 +115,9 @@ class AccountRow(Protocol):
     def contrast(self) -> str | None: ...
     @property
     def device_timezone(self) -> str | None: ...
+    # ``feature_level`` (``str | None``) and ``feature_areas`` (``Sequence[str] | None``), 0.36,
+    # are optional (:data:`OPTIONAL_ACCOUNT_FIELDS`), so no member here: the kit reads them
+    # with ``getattr``, and a row without them still satisfies the protocol.
     #: The translation review's scope (``review_grant``): None for an account that is no reviewer.
     @property
     def translation_review_locales(self) -> Sequence[str] | None: ...
@@ -141,11 +148,24 @@ ACCOUNT_FIELDS: frozenset[str] = frozenset(
         "translation_review_locales",
         "translation_review_areas",
         "sessions_invalid_before",
+        "feature_level",
+        "feature_areas",
     }
 )
 
-#: The members an app may leave out, with what the kit reads instead.
-OPTIONAL_ACCOUNT_FIELDS: Mapping[str, object] = {"is_demo": False, "sessions_invalid_before": None}
+#: The members an app may leave out, with what the kit reads instead. ``is_demo`` is never
+#: written through the port; ``sessions_invalid_before`` is ignored by a store whose rows lack
+#: it; the feature level and areas (0.36) are written only where the app offers them.
+OPTIONAL_ACCOUNT_FIELDS: Mapping[str, object] = {
+    "is_demo": False,
+    "sessions_invalid_before": None,
+    "feature_level": None,
+    "feature_areas": None,
+}
+
+#: The account's feature level and areas (0.36): optional members, written only by an app that
+#: offers them, exported only where the row has them.
+_FEATURE_FIELDS: tuple[str, ...] = ("feature_level", "feature_areas")
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +216,8 @@ class UserStore[UserT: AccountRow](Protocol):
     async def apply(self, row: UserT, changes: Mapping[str, Any]) -> UserT:
         """Assign and flush. A key outside :data:`ACCOUNT_FIELDS` raises
         :class:`ValueError`, never drops silently; an app without the ``iat`` cut-off
-        ignores ``sessions_invalid_before``."""
+        ignores ``sessions_invalid_before``. ``feature_level`` and ``feature_areas`` (0.36)
+        come only to a store whose rows have them; ``feature_areas`` as a list."""
 
     async def delete(self, row: UserT) -> None:
         """Delete the account and flush; the app's foreign keys cascade or set null."""

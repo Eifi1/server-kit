@@ -1,10 +1,13 @@
 """The app's choices on the account (0.36, keksdose's Simple/Enhanced round): one name may be
-enough (``AuthDeps.last_name_required``). Opt-in: an app that sets nothing answers as in 0.35.
+enough (``AuthDeps.last_name_required``), and the feature level and areas
+(``AuthDeps.feature_levels``, ``feature_areas``). Both opt-in: an app that sets nothing answers
+as in 0.35.
 
 No ``from __future__ import annotations``: FastAPI reads the models below.
 """
 
-from typing import Any
+import json
+from typing import Any, cast
 
 import pytest
 from pydantic import BaseModel
@@ -12,7 +15,10 @@ from pydantic import BaseModel
 from eifi1_server_kit.auth import ProfileUpdate, RegisterRequest, TokenResponse, UserResponse
 from eifi1_server_kit.auth.router import AuthDeps, auth_router
 from tests.auth._world import World
+from tests.auth_fakes import FeatureUser
 
+LEVELS = ("simple", "enhanced")
+AREAS = ("shopping", "assets", "tax")
 SIGN_UP = {"email": "ada@example.com", "password": "correct horse battery", "first_name": "Ada", "locale": "en"}
 
 
@@ -129,3 +135,81 @@ def test_a_me_model_the_app_wrote_out_answers_its_own_way() -> None:
         name_incomplete: bool
 
     auth_router(_deps(World(), last_name_required=False, me_model=WrittenOut))
+
+
+# --- the feature level and areas -------------------------------------------------------------
+
+
+async def test_left_alone_the_profile_takes_no_feature_field_and_me_answers_none(world: World) -> None:
+    token = await world.token_of(world.account())
+    me = (await world.call("GET", "/auth/me", token=token)).json()
+    assert (me["feature_level"], me["feature_areas"]) == (None, None), "no columns: None"
+    applied = len(world.users.applied)
+    bodies: tuple[dict[str, Any], ...] = ({"feature_level": "simple"}, {"feature_areas": []})
+    for body in bodies:
+        response = await world.call("PATCH", "/auth/me", token=token, json=body)
+        assert response.status_code == 422 and response.json()["detail"][0]["loc"] == ["body", next(iter(body))]
+    assert len(world.users.applied) == applied, "nothing written"
+
+
+async def test_the_profile_writes_the_level_and_areas_the_app_offers() -> None:
+    world = World(features=True, feature_levels=LEVELS, feature_areas=AREAS)
+    async with world.client:
+        user = cast(FeatureUser, world.account())
+        token = await world.token_of(user)
+        fresh = (await world.call("GET", "/auth/me", token=token)).json()
+        assert (fresh["feature_level"], fresh["feature_areas"]) == (None, None), "never chosen"
+        response = await world.call(
+            "PATCH", "/auth/me", token=token, json={"feature_level": "enhanced", "feature_areas": ["tax", "shopping"]}
+        )
+        assert response.status_code == 200, response.text
+        assert (response.json()["feature_level"], response.json()["feature_areas"]) == ("enhanced", ["shopping", "tax"])
+        assert (user.feature_level, user.feature_areas) == ("enhanced", ["shopping", "tax"])
+        for body, loc in (
+            ({"feature_level": "expert"}, "feature_level"),
+            ({"feature_areas": ["garden"]}, "feature_areas"),
+            ({"feature_areas": ["tax", "tax"]}, "feature_areas"),
+            ({"feature_level": None}, "body"),
+        ):
+            refused = await world.call("PATCH", "/auth/me", token=token, json=body)
+            assert refused.status_code == 422, body
+            assert refused.json()["detail"][0]["loc"][-1] == loc
+        assert user.feature_level == "enhanced", "nothing refused was written"
+        schema = world.app.openapi()["components"]["schemas"]["ProfileUpdate"]["properties"]
+        assert schema["feature_level"]["anyOf"][0]["enum"] == list(LEVELS)
+
+
+async def test_a_demo_explores_the_levels_its_other_picks_stay_on_its_device() -> None:
+    """A demo's level and areas are written, its language is not (the module's rule)."""
+    world = World(features=True, feature_levels=LEVELS, feature_areas=AREAS)
+    async with world.client:
+        demo = cast(FeatureUser, world.account(is_demo=True))
+        token = await world.token_of(demo)
+        response = await world.call(
+            "PATCH", "/auth/me", token=token, json={"feature_level": "enhanced", "feature_areas": [], "locale": "fr"}
+        )
+        assert response.status_code == 200, response.text
+        assert (demo.feature_level, demo.feature_areas, demo.locale) == ("enhanced", [], "en")
+
+
+def test_a_profile_model_whose_vocabulary_disagrees_is_refused_when_the_router_is_built() -> None:
+    class Profile(ProfileUpdate):
+        feature_levels = ("basic", "full")
+
+    world = World()
+    with pytest.raises(ValueError, match=r"Profile.feature_levels \('basic', 'full'\) disagrees"):
+        auth_router(_deps(world, feature_levels=LEVELS, profile_model=Profile))
+    auth_router(_deps(world, profile_model=Profile))  # AuthDeps says nothing: the app's own list
+
+
+async def test_the_export_names_the_level_and_areas_where_the_account_has_them(world: World) -> None:
+    token = await world.token_of(world.account())
+    plain = json.loads((await world.call("GET", "/auth/me/export", token=token)).content)["account"]
+    assert "feature_level" not in plain and "feature_areas" not in plain, "as in 0.35"
+    featured = World(features=True)
+    async with featured.client:
+        user = featured.account(feature_level="simple", feature_areas=["tax"])
+        token = await featured.token_of(user)
+        account = json.loads((await featured.call("GET", "/auth/me/export", token=token)).content)["account"]
+        assert (account["feature_level"], account["feature_areas"]) == ("simple", ["tax"])
+        assert list(account).index("feature_level") == list(account).index("device_timezone") + 1

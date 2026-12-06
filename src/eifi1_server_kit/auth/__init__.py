@@ -23,8 +23,8 @@ the reference, cited ``file`` per rule.
   :class:`SessionPolicy`, a shared computer's short session (:func:`session_expired`,
   :func:`refresh_lifetime`, :func:`access_lifetime`, :func:`session_expires_at`);
 * :mod:`~eifi1_server_kit.auth.schemas` — the wire shapes, with the account's text size
-  and contrast (``docs/text-size-harmonization.md`` §6), and (0.36, keksdose's) the
-  ``last_name_required`` knob, for an app where one name is enough;
+  and contrast (``docs/text-size-harmonization.md`` §6), and (0.36, keksdose's) its feature
+  level and areas and the ``last_name_required`` knob, for an app where one name is enough;
 * :mod:`~eifi1_server_kit.auth.errors` — :class:`AuthError` and its codes;
 * :mod:`~eifi1_server_kit.auth.events` — :class:`AuthEvent`, the flows whose decisions the
   account service tells ``AuthHooks.observe`` (0.32), so an app counts its sign-in funnel.

@@ -57,6 +57,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeGuard
 
 from eifi1_server_kit.auth.ports import (
+    _FEATURE_FIELDS,
     ACCOUNT_FIELDS,
     UNCHANGED,
     AccountRow,
@@ -146,9 +147,10 @@ _ADMIN_RECORD_KEYS = frozenset(
 @dataclass(slots=True)
 class MemoryAccountRow:
     """One account in memory: every :class:`~eifi1_server_kit.auth.ports.AccountRow` member,
-    mutable, and ``is_demo``; no ``sessions_invalid_before``, as a new app's account has
-    none (:class:`MemoryCutoffAccountRow` has it). Slotted, so a write naming a column that
-    does not exist fails loudly."""
+    mutable, ``is_demo``, and (0.36) the feature level and areas; no
+    ``sessions_invalid_before``, as a new app's account has none
+    (:class:`MemoryCutoffAccountRow` has it). Slotted, so a write naming a column that does
+    not exist fails loudly."""
 
     id: int
     email: str
@@ -169,6 +171,9 @@ class MemoryAccountRow:
     device_timezone: str | None = None
     translation_review_locales: list[str] | None = None
     translation_review_areas: list[str] | None = None
+    #: The feature level and areas (0.36): ``None`` until chosen, as ``FeatureColumns`` has them.
+    feature_level: str | None = None
+    feature_areas: list[str] | None = None
     #: Set by :meth:`InMemoryUserStore.add_demo` only: no port write sets it.
     is_demo: bool = False
 
@@ -844,6 +849,8 @@ _ACCOUNT_CLEARS: Mapping[str, object] = {
     "translation_review_locales": None,
     "translation_review_areas": None,
     "sessions_invalid_before": None,
+    "feature_level": None,
+    "feature_areas": None,
 }
 
 #: The members a new account starts without (``NewAccount`` carries none of them).
@@ -879,7 +886,15 @@ def _account_changes(token: str, role: str) -> dict[str, Any]:
         "translation_review_locales": ["fr", "it"],
         "translation_review_areas": ["auth", "feedback"],
         "sessions_invalid_before": datetime(2026, 2, 5, 5, 0, 0, 700007, tzinfo=UTC),
+        "feature_level": "enhanced",
+        "feature_areas": ["shopping", "tax"],
     }
+
+
+def _held(row: object, values: Mapping[str, Any]) -> dict[str, Any]:
+    """``values`` without the feature level and areas (0.36) where ``row`` lacks them: the kit
+    writes them only for an app that offers them, which has the columns."""
+    return {name: value for name, value in values.items() if name not in _FEATURE_FIELDS or hasattr(row, name)}
 
 
 async def _people_grew(store: UserStore[Any], before: int, by: int, message: str) -> int:
@@ -907,7 +922,9 @@ async def check_user_store(
     ``default_role`` and ``admin_role`` (upper case since 0.30, so a column that holds only
     the app's names takes them). A new account must be active, with every member ``NewAccount``
     does not carry None; ``sessions_invalid_before`` is checked only on a row that has the
-    member (an app without the ``iat`` cut-off ignores the write).
+    member (an app without the ``iat`` cut-off ignores the write), and ``feature_level`` and
+    ``feature_areas`` (0.36) are written and checked only on a row that has them (the kit
+    writes them only for an app that offers them).
 
     ``count_people`` is checked by the change each step makes: a new account counts, a
     deactivated one or one asking for its deletion still counts (``registration_decision``'s
@@ -949,6 +966,8 @@ async def check_user_store(
     _check(first.is_active is True, "add: a new account is active")
     for name in _UNSET_ON_ADD:
         _check(getattr(first, name, _ABSENT) is None, f"add: {name} starts as None")
+    for name in _FEATURE_FIELDS:
+        _check(getattr(first, name, None) is None, f"add: {name} starts as None")
     _check(getattr(first, "is_demo", False) is False, "add: a new account is no demo account")
     _check(getattr(first, "sessions_invalid_before", None) is None, "add: a new account has no session cut-off")
     people = await _people_grew(store, people, 2, "count_people: each new account counts")
@@ -981,7 +1000,7 @@ async def check_user_store(
             await store.count_active(role=role) == holders + 1,
             "count_active: an account with another role does not count",
         )
-    changes = _account_changes(token, other_role)
+    changes = _held(second, _account_changes(token, other_role))
     applied = await store.apply(second, changes)
     _check(applied.id == second.id, "apply: answers the account it changed")
     _check_written(_found(await store.get(second.id), "apply: get still finds the account"), changes, "apply")
@@ -991,8 +1010,9 @@ async def check_user_store(
     people = await _people_grew(
         store, people, 0, "count_people: a deactivated account, or one asking for its deletion, is still a person"
     )
-    await store.apply(second, _ACCOUNT_CLEARS)
-    _check_written(_found(await store.get(second.id), "apply: get still finds the account"), _ACCOUNT_CLEARS, "apply")
+    clears = _held(second, _ACCOUNT_CLEARS)
+    await store.apply(second, clears)
+    _check_written(_found(await store.get(second.id), "apply: get still finds the account"), clears, "apply")
     try:
         await store.apply(second, {"no_such_member": token})
     except ValueError:

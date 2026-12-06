@@ -288,6 +288,14 @@ class AuthDeps:
     #: model of the app's that says ``False`` is refused, so the sign-up never takes one name
     #: that the prompt then asks to complete.
     last_name_required: bool = True
+    #: The app's feature levels (0.36, keksdose's ``("simple", "enhanced")``): ``PATCH /auth/me``
+    #: takes ``feature_level`` as one of them, set on ``profile_model`` as ``offered_locales``
+    #: is. ``None``: the app keeps no feature level, and the field is a 422.
+    feature_levels: tuple[str, ...] | None = None
+    #: The app's opt-in areas (0.36, keksdose's ``("shopping", "assets", "tax")``), in its order:
+    #: ``feature_areas`` is a list of them, set on ``profile_model`` as ``feature_area_ids``.
+    #: ``None``: the app keeps no areas, and the field is a 422.
+    feature_areas: tuple[str, ...] | None = None
     #: The app's words for a kind of mail, in place of the kit's (:mod:`~eifi1_server_kit.auth.mails`).
     mail_texts: Mapping[AccountMailText | str, Mapping[str, MailText]] = field(default_factory=dict)
     #: The caller's address for the per-IP windows.
@@ -312,7 +320,7 @@ class _Built:
     admin_guard: Callable[..., Awaitable[Any]]
     token_model: type[BaseModel]
     #: The bodies that carry a locale, with ``AuthDeps.offered_locales`` set on them (0.30), and
-    #: (0.36) the name's knob.
+    #: (0.36) the name's and the features' knobs.
     register_model: type[RegisterRequest]
     profile_model: type[ProfileUpdate]
     invitation_create_model: type[InvitationCreate]
@@ -409,7 +417,13 @@ def _build(deps: AuthDeps) -> _Built:
         guard,
         token_model,
         _setting(deps.register_model, (_OFFERED_LOCALES, offered), (_LAST_NAME, deps.last_name_required)),
-        _setting(deps.profile_model, (_OFFERED_LOCALES, offered), (_LAST_NAME, deps.last_name_required)),
+        _setting(
+            deps.profile_model,
+            (_OFFERED_LOCALES, offered),
+            (_LAST_NAME, deps.last_name_required),
+            (_FEATURE_LEVELS, deps.feature_levels),
+            (_FEATURE_AREAS, deps.feature_areas),
+        ),
         _offering(deps.invitation_create_model, offered),
     )
 
@@ -420,7 +434,8 @@ class _Knob:
 
     #: The ``AuthDeps`` field.
     choice: str
-    #: The class variable it sets.
+    #: The class variable it sets (``feature_areas`` is ``ProfileUpdate.feature_area_ids``,
+    #: beside the field of that name).
     knob: str
     #: What both read while the app says nothing.
     unset: object
@@ -432,6 +447,8 @@ class _Knob:
 
 _OFFERED_LOCALES = _Knob("offered_locales", "offered_locales", None)
 _LAST_NAME = _Knob("last_name_required", "last_name_required", True, own_choice=False)
+_FEATURE_LEVELS = _Knob("feature_levels", "feature_levels", None)
+_FEATURE_AREAS = _Knob("feature_areas", "feature_area_ids", None)
 
 
 def _as_said(value: object) -> object:
@@ -441,7 +458,7 @@ def _as_said(value: object) -> object:
 
 def _setting[ModelT: BaseModel](model: type[ModelT], *choices: tuple[_Knob, object]) -> type[ModelT]:
     """``model`` with ``AuthDeps``' choices on its knobs (0.30's ``offered_locales``; 0.36's
-    ``last_name_required``): the app's own
+    ``last_name_required``, ``feature_levels`` and ``feature_area_ids``): the app's own
     subclass as it is when it already says the same, a subclass with the knobs set when it
     says nothing, and a :class:`ValueError` when it says otherwise. A choice ``AuthDeps``
     leaves unset leaves the model's own (but :attr:`_Knob.own_choice`)."""
@@ -599,7 +616,8 @@ def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = 
     Raises :class:`ValueError` for a ``passkeys`` without a ``relying_party``, a ``two_factor``
     without a ``secret_seal`` (or the reverse of either), for an app mail table the kit
     cannot fill, and for a body or an answer of the app's whose knob disagrees with
-    ``AuthDeps`` (``offered_locales``; 0.36: ``last_name_required``)."""
+    ``AuthDeps`` (``offered_locales``; 0.36: ``last_name_required``, ``feature_levels``,
+    ``feature_areas``)."""
     built = _built(deps)
     token_model = built.token_model
     challenge_model = deps.challenge_model
@@ -692,7 +710,8 @@ def auth_router(deps: AuthDeps, *, prefix: str = "/auth", tags: Sequence[str] = 
 
     @router.patch("/me", response_model=me_model)
     async def update_me(payload: profile_model, user: User, accounts: Accounts) -> BaseModel:  # type: ignore[valid-type]  # ty: ignore[invalid-type-form]
-        """The name, the language, the text size, the contrast, the device's zone."""
+        """The name, the language, the text size, the contrast, the device's zone, and (0.36)
+        the feature level and areas where the app has them."""
         return await accounts.me(await accounts.update_profile(user, payload), me_model)
 
     password_change_model = deps.password_change_model
