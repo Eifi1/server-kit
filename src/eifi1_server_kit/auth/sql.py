@@ -7,10 +7,11 @@ app subclasses each on its own declarative base, names the table, adds what is i
 column, an index, a relationship) and writes its own Alembic migration. Without them every
 app writes the same nine tables again, and the copies drift the way the routes did (§12.2).
 
-* :class:`AccountColumns`: the account row; two optional columns beside it,
+* :class:`AccountColumns`: the account row; optional columns beside it,
   :class:`DemoAccountColumn` for an app with a demo and :class:`SessionCutoffColumn` for one
   that still ends sessions by an ``iat`` cut-off. A new app needs neither: "end every
-  session" ends every :class:`SessionColumns` row (§12.5).
+  session" ends every :class:`SessionColumns` row (§12.5). And :class:`FeatureColumns`
+  (0.36) for an app with a feature level and opt-in areas (keksdose's Simple / Enhanced).
 * :class:`SessionColumns`: a signed-in session, server-kit 0.27's row (``sid``, the shared
   device and its :func:`~eifi1_server_kit.auth.session_expires_at`).
 * :class:`OneTimeTokenColumns`: the reset, verification and address-change links, one row
@@ -125,6 +126,7 @@ __all__ = [
     "AccountPrune",
     "AdminActionColumns",
     "DemoAccountColumn",
+    "FeatureColumns",
     "InvitationColumns",
     "OneTimeTokenColumns",
     "PasskeyColumns",
@@ -268,6 +270,22 @@ class DemoAccountColumn:
     (``AccountRow``'s optional attribute; without the column it reads ``False``)."""
 
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+
+
+class FeatureColumns:
+    """``feature_level`` and ``feature_areas`` (0.36, keksdose's Simple / Enhanced round), for
+    an app whose accounts choose how much of it they see: the level (keksdose's ``simple`` or
+    ``enhanced``) and the opt-in areas (``shopping``, ``assets``, ``tax``). The words are the
+    app's (``AuthDeps.feature_levels``, ``feature_areas``); the kit stores and answers them.
+
+    ``NULL`` is "never chosen" for both, as ``text_size`` and ``contrast`` have it: the client
+    then uses the app's default for a new account. An app's migration may set its existing
+    accounts explicitly, so that somebody who was there before the levels keeps what they knew.
+    ``feature_areas`` is a JSON list in the app's order, ``[]`` for none; JSONB on PostgreSQL.
+    Without the mixin, ``AccountRow`` reads both as ``None``."""
+
+    feature_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    feature_areas: Mapped[list[str] | None] = mapped_column(_JSON, nullable=True)
 
 
 class SessionCutoffColumn:
@@ -542,7 +560,7 @@ class SqlUserStore[UserT: AccountColumns]:
         # The port's word: an app without the `iat` cut-off ignores it (SessionCutoffColumn).
         if "sessions_invalid_before" in values and not hasattr(type(row), "sessions_invalid_before"):
             del values["sessions_invalid_before"]
-        for name in ("translation_review_locales", "translation_review_areas"):
+        for name in ("translation_review_locales", "translation_review_areas", "feature_areas"):
             if name in values:
                 values[name] = _as_list(values[name])
         _assign(row, values)

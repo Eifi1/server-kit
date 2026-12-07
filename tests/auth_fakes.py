@@ -79,12 +79,20 @@ class CutoffUser(MemoryUser):
     is_demo: bool = False
 
 
+@dataclass
+class FeatureUser(CutoffUser):
+    """keksdose's account from 0.36: the cut-off, the demo, and the feature level and areas."""
+
+    feature_level: str | None = None
+    feature_areas: list[str] | None = None
+
+
 class MemoryUserStore:
-    def __init__(self, clock: Clock, *, cutoff: bool = False) -> None:
+    def __init__(self, clock: Clock, *, cutoff: bool = False, features: bool = False) -> None:
         self.rows: dict[int, MemoryUser] = {}
         self._ids = itertools.count(1)
         self._clock = clock
-        self._kind: type[MemoryUser] = CutoffUser if cutoff else MemoryUser
+        self._kind: type[MemoryUser] = FeatureUser if features else CutoffUser if cutoff else MemoryUser
         self.applied: list[dict[str, Any]] = []
 
     def seed(self, **values: Any) -> MemoryUser:

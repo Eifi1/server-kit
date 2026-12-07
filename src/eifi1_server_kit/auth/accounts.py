@@ -21,7 +21,9 @@ registration needs an invitation, and an allow-list entry IS one. The environmen
 only bootstraps the first admin (:func:`registration_decision`).
 
 **Names** (§3.2). First and last name, both required at sign-up, written in the order of
-the reader's language: :func:`full_name`.
+the reader's language: :func:`full_name`. Since 0.36 an app may let a person give one name
+(keksdose's Simple/Enhanced round): ``last_name_required=False`` on :func:`name_incomplete`
+and :func:`first_name_of`, the knob ``AuthDeps.last_name_required`` sets on the wire shapes.
 """
 
 from __future__ import annotations
@@ -227,28 +229,51 @@ def full_name(first: str | None, last: str | None, locale: str | None) -> str:
     return f"{given} {family}"
 
 
-def name_incomplete(first: str | None, last: str | None, *, is_demo: bool = False) -> bool:
+def name_incomplete(
+    first: str | None, last: str | None, *, is_demo: bool = False, last_name_required: bool = True
+) -> bool:
     """``/auth/me``'s ``name_incomplete`` (§3.3): either part empty after trimming.
 
     A demo session never counts as incomplete (keksdose's anonymous demo has nobody to
     ask), so ``is_demo=True`` is always ``False``.
+
+    ``last_name_required=False`` (0.36, keksdose's Simple/Enhanced round): the app lets a
+    person give one name, so only an empty first name is incomplete, and the kit's name
+    prompt no longer comes back after every sign-in for somebody who gave one name on
+    purpose. The app's choice, ``AuthDeps.last_name_required``; the schemas read it from
+    their ``last_name_required`` knob.
     """
     if is_demo:
         return False
-    return not (first or "").strip() or not (last or "").strip()
+    if not (first or "").strip():
+        return True
+    return last_name_required and not (last or "").strip()
 
 
-def first_name_of(first: str | None, last: str | None) -> str | None:
+def first_name_of(first: str | None, last: str | None, *, last_name_required: bool = True) -> str | None:
     """The name other people see (feedback §9.5): ``first`` trimmed when ``last`` is not
     blank, otherwise ``None``.
 
     **No first-word guessing**: "王小明", "Dr. Anna Muster" and "Muster, Anna" all break it.
     An account whose old display name moved whole into ``first_name`` (keksdose 0114,
     Kurvenschmiede) is :func:`name_incomplete` and shows no name until it completes it;
-    ``None`` is drawn as "A user", the same as an erased author.
+    ``None`` is drawn as "A user", the same as an erased author. That is why a blank last
+    name hides the first: it is the only mark such an account carries.
+
+    ``last_name_required=False`` (0.36): the app lets a person give one name, so a blank last
+    name is a choice and the trimmed first name is shown; ``None`` only for a blank first
+    name. The mark is gone with it: the kit can no longer tell one given name from a whole old
+    display name, and an app whose own migration moved display names into ``first_name``
+    (keksdose 0114) shows each one still unsettled, whole, to others. Such an app keeps the
+    feedback's knob (``FeedbackDeps.last_name_required``, its own and ``True`` by default)
+    until its migration has settled those accounts — completed, split by hand, or the old
+    name cleared — or its ``PeopleLookup`` answers no first name for one still unsettled.
+    An app that never moved a display name has no such account to fear.
     """
     given, family = (first or "").strip(), (last or "").strip()
-    return given if given and family else None
+    if not given:
+        return None
+    return given if family or not last_name_required else None
 
 
 #: The orders :func:`full_name` writes a name in — its every form, for erasure.
@@ -271,7 +296,8 @@ def erasure_identifiers(
     AUTHOR's language. **Never a bare first or last name**: redacting "Mai" or "Bank"
     on its own would shred a report that mentions the month or the bank. With a part
     missing, the full-name forms are left out; the old display name covers a migrated
-    account.
+    account. A person who gave one name (0.36, ``last_name_required=False``) has no full-name
+    form either: that one name is a bare first name, and the rule leaves it.
 
     De-duplicated case-insensitively and ordered LONGEST FIRST, because
     :func:`~eifi1_server_kit.feedback.scrub_text` replaces needles one after another: an

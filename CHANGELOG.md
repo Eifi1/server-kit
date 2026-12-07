@@ -10,6 +10,40 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.36.0] (2026-12-07)
+
+### Added
+
+* **auth (keksdose): one name may be enough, per app — `AuthDeps(last_name_required=False)`.**
+  keksdose's Simple/Enhanced round lets a person give a first name alone. `name_incomplete(...,
+  last_name_required=True)` and `first_name_of(..., last_name_required=True)` take the choice: with
+  `False` only an empty first name is incomplete, and others see the first name whatever the last.
+  The knob is a `last_name_required: ClassVar[bool]` on `RegisterRequest`, `ProfileUpdate` and
+  `UserCore` (so `UserResponse`'s and `AdminUserRowBase`'s `name_incomplete` follow it); with
+  `False`, `last_name` takes `""` (still trimmed, at most 120). `AuthDeps.last_name_required` sets it
+  on the sign-up and profile bodies as `offered_locales` is; the answer models — `me_model`,
+  `token_model`'s user and `UserAdminDeps.row_model` — say it themselves and the router refuses
+  one that disagrees when it is built (not derived: the demo's start answers the same `me_model`,
+  and a same-named subclass would rename both in the OpenAPI). The feedback decides on its own:
+  `FeedbackDeps.last_name_required` / `FeedbackService(last_name_required=)`, `True` by default,
+  for an app whose migration moved old display names into `first_name`. Opt-in: an app that sets
+  nothing answers as on 0.35.1, with the same 422s (`string_too_short` at `last_name`) and the
+  same schema.
+
+* **auth (keksdose): the account's feature level and opt-in areas.** keksdose stores a level
+  (`simple` | `enhanced`) and areas (shopping, assets, tax) per account; the kit has the
+  mechanism, the words stay the app's (ui-kit 0.71's `FeatureProvider` reads them).
+  `auth.sql.FeatureColumns`: `feature_level` String(16) and `feature_areas` JSON (JSONB on
+  PostgreSQL), `NULL` = never chosen. Both are in `ACCOUNT_FIELDS` and `OPTIONAL_ACCOUNT_FIELDS`,
+  `UserCore` answers them (`None` without the columns), and `ProfileUpdate` takes them, never
+  `null`, from the knobs `AuthDeps(feature_levels=…, feature_areas=…)`: a value outside them is a
+  422, the areas each once and stored in the app's order; while a knob is `None` the field itself
+  is a 422 and out of the JSON schema. `PATCH /auth/me` writes them for a demo too (what
+  `/auth/me` answers the shell from, so a demo can look at Enhanced; erased with the demo); the
+  account export names them where the row has them; `MemoryAccountRow` and the conformance check
+  cover them. Opt-in: an app that sets nothing answers as on 0.35.1, but for the two `null` keys
+  on `/auth/me` and the roster's row.
+
 ## [0.35.1] (2026-12-04)
 
 ### Fixed

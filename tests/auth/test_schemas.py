@@ -487,3 +487,169 @@ def test_registering_on_a_shared_computer_says_so() -> None:
     form = {"email": "ada@example.com", "password": "correct horse battery", "first_name": "Ada", "last_name": "L"}
     assert RegisterRequest.model_validate(form).shared_device is False
     assert RegisterRequest.model_validate({**form, "shared_device": True}).shared_device is True
+
+
+# --- one name may be enough (0.36, keksdose's Simple/Enhanced round) -----------------------------
+
+
+class _OneNameRegister(RegisterRequest):
+    last_name_required = False
+
+
+class _OneNameProfile(ProfileUpdate):
+    last_name_required = False
+
+
+class _OneNameUser(UserResponse):
+    last_name_required = False
+
+
+def _errors(model: type[Any], data: dict[str, Any]) -> list[dict[str, Any]]:
+    with pytest.raises(ValidationError) as caught:
+        model.model_validate(data)
+    return [{key: error[key] for key in ("type", "loc", "msg", "input", "ctx")} for error in caught.value.errors()]
+
+
+@pytest.mark.parametrize("empty", ["", "   "])
+def test_an_empty_last_name_is_refused_as_in_0_35_while_the_knob_is_left_alone(empty: str) -> None:
+    """The refusal :data:`PersonName` answered, field for field: an app that sets nothing
+    answers its 422s as before."""
+    expected = [
+        {
+            "type": "string_too_short",
+            "loc": ("last_name",),
+            "msg": "String should have at least 1 character",
+            "input": empty,
+            "ctx": {"min_length": 1},
+        }
+    ]
+    assert RegisterRequest.last_name_required is ProfileUpdate.last_name_required is True
+    assert _errors(RegisterRequest, {**ADA, "last_name": empty}) == expected
+    assert _errors(ProfileUpdate, {"last_name": empty}) == expected
+    assert _errors(RegisterRequest, {**ADA, "first_name": empty})[0]["loc"] == ("first_name",)
+
+
+def test_where_one_name_is_enough_the_sign_up_takes_an_empty_last_name() -> None:
+    """The key stays required (the kit's form sends ``""``); still trimmed, still at most 120."""
+    assert _OneNameRegister.model_validate({**ADA, "last_name": "  "}).last_name == ""
+    assert _OneNameRegister.model_validate({**ADA, "last_name": " Example "}).last_name == "Example"
+    with pytest.raises(ValidationError, match="last_name"):
+        _OneNameRegister.model_validate({key: value for key, value in ADA.items() if key != "last_name"})
+    with pytest.raises(ValidationError, match="at most 120"):
+        _OneNameRegister.model_validate({**ADA, "last_name": "x" * (MAX_NAME_LENGTH + 1)})
+    with pytest.raises(ValidationError, match="at least 1"):
+        _OneNameRegister.model_validate({**ADA, "first_name": ""})
+
+
+def test_where_one_name_is_enough_the_profile_may_clear_the_last_name() -> None:
+    assert _OneNameProfile.model_validate({"last_name": ""}).model_dump(exclude_unset=True) == {"last_name": ""}
+    assert _OneNameProfile.model_validate({"last_name": " Byron "}).last_name == "Byron"
+    with pytest.raises(ValidationError, match="last_name cannot be null"):
+        _OneNameProfile.model_validate({"last_name": None})
+    with pytest.raises(ValidationError):
+        _OneNameProfile.model_validate({"first_name": ""})
+
+
+def test_the_json_schema_says_what_the_knob_says() -> None:
+    """Left alone, ``minLength`` 1 as :data:`PersonName` wrote it (0.35's schema); one name
+    enough, none."""
+    register = RegisterRequest.model_json_schema()["properties"]["last_name"]
+    assert register == {"maxLength": MAX_NAME_LENGTH, "minLength": 1, "title": "Last Name", "type": "string"}
+    profile = ProfileUpdate.model_json_schema()["properties"]["last_name"]["anyOf"]
+    assert profile == [{"maxLength": MAX_NAME_LENGTH, "minLength": 1, "type": "string"}, {"type": "null"}]
+    assert "minLength" not in _OneNameRegister.model_json_schema()["properties"]["last_name"]
+    assert "minLength" not in _OneNameProfile.model_json_schema()["properties"]["last_name"]["anyOf"][0]
+
+
+def test_where_one_name_is_enough_the_account_is_complete_with_a_first_name() -> None:
+    """``UserCore``'s knob: ``/auth/me``'s and the roster's ``name_incomplete`` follow it."""
+
+    class OneNameRow(AdminUserRow):
+        last_name_required = False
+
+    assert UserResponse(**_user(last_name="")).name_incomplete, "the kit's default, as in 0.35"
+    one = _OneNameUser(**_user(last_name=""))
+    assert not one.name_incomplete and one.display_name == "Ada"
+    assert _OneNameUser(**_user(first_name=" ", last_name="Example")).name_incomplete
+    assert AdminUserRow.model_validate(_user(last_name="")).name_incomplete
+    assert not OneNameRow.model_validate(_user(last_name="")).model_dump()["name_incomplete"]
+
+
+# --- the feature level and areas (0.36, keksdose's names) ------------------------------------
+
+
+class _Features(ProfileUpdate):
+    feature_levels = ("simple", "enhanced")
+    feature_area_ids = ("shopping", "assets", "tax")
+
+
+def test_the_account_answers_its_feature_level_and_areas_and_none_without_the_columns() -> None:
+    assert (UserResponse(**_user()).feature_level, UserResponse(**_user()).feature_areas) == (None, None)
+
+    class Row:
+        id = 2
+        email = "bob@example.com"
+        first_name = "Bob"
+        last_name = "Example"
+        locale = "en"
+        role = "MEMBER"
+        is_active = True
+        created_at = CREATED
+        feature_level = "enhanced"
+        feature_areas = ("tax",)
+
+    dumped = UserResponse.model_validate(Row()).model_dump(mode="json")
+    assert (dumped["feature_level"], dumped["feature_areas"]) == ("enhanced", ["tax"])
+    assert AdminUserRow.model_validate(Row()).feature_level == "enhanced"
+
+
+def test_the_profile_takes_a_level_and_areas_the_app_offers() -> None:
+    patch = _Features.model_validate({"feature_level": "simple", "feature_areas": ["tax", "shopping"]})
+    assert patch.model_dump(exclude_unset=True) == {"feature_level": "simple", "feature_areas": ["shopping", "tax"]}
+    assert _Features.model_validate({"feature_areas": []}).feature_areas == [], "none at all is a choice"
+    assert _Features.model_validate({"locale": "en"}).model_fields_set == {"locale"}, "left out keeps"
+    assert {"feature_level", "feature_areas"} <= set(PROFILE_NOT_NULLABLE)
+
+
+@pytest.mark.parametrize(
+    ("sent", "message"),
+    [
+        ({"feature_level": "expert"}, "feature_level must be one of simple, enhanced"),
+        ({"feature_level": "Simple"}, "feature_level must be one of simple, enhanced"),
+        ({"feature_areas": ["tax", "garden"]}, "feature_areas must be among shopping, assets, tax"),
+        ({"feature_areas": ["tax", "tax"]}, "feature_areas names each area once"),
+        ({"feature_level": None}, "feature_level cannot be null"),
+        ({"feature_areas": None}, "feature_areas cannot be null"),
+        ({"feature_areas": "tax"}, "valid list"),
+    ],
+)
+def test_the_profile_refuses_what_the_app_does_not_offer(sent: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        _Features.model_validate(sent)
+
+
+@pytest.mark.parametrize(
+    ("sent", "message"),
+    [
+        ({"feature_level": "simple"}, "this app keeps no feature level"),
+        ({"feature_areas": []}, "this app keeps no feature areas"),
+    ],
+)
+def test_without_the_knobs_the_profile_takes_no_feature_field(sent: dict[str, Any], message: str) -> None:
+    """An app that sets nothing has no such column: sending the field at all is a 422."""
+    assert ProfileUpdate.feature_levels is ProfileUpdate.feature_area_ids is None
+    (error,) = _errors(ProfileUpdate, sent)
+    assert error["type"] == "value_error" and error["loc"] == (next(iter(sent)),)
+    assert message in error["msg"]
+
+
+def test_the_json_schema_names_the_feature_fields_only_where_the_app_offers_them() -> None:
+    plain = ProfileUpdate.model_json_schema()["properties"]
+    assert "feature_level" not in plain and "feature_areas" not in plain, "0.35's schema"
+    offered = _Features.model_json_schema()["properties"]
+    assert offered["feature_level"]["anyOf"][0] == {"enum": ["simple", "enhanced"], "type": "string"}
+    assert offered["feature_areas"]["anyOf"][0] == {
+        "items": {"enum": ["shopping", "assets", "tax"], "type": "string"},
+        "type": "array",
+        "uniqueItems": True,
+    }

@@ -47,10 +47,16 @@ class World:
     """One app: its stores, its objects, the app and a client."""
 
     def __init__(
-        self, *, cutoff: bool = False, passkeys: bool = True, two_factor: bool = False, **options: Any
+        self,
+        *,
+        cutoff: bool = False,
+        passkeys: bool = True,
+        two_factor: bool = False,
+        features: bool = False,
+        **options: Any,
     ) -> None:
         self.clock = Clock()
-        self.users = MemoryUserStore(self.clock, cutoff=cutoff)
+        self.users = MemoryUserStore(self.clock, cutoff=cutoff, features=features)
         self.sessions = MemorySessionStore()
         self.tokens = MemoryTokenStore(self.clock)
         self.invitations = MemoryInvitationStore(self.clock)

@@ -86,6 +86,7 @@ from eifi1_server_kit.auth.passkeys import (
 )
 from eifi1_server_kit.auth.passwords import absent_account_check
 from eifi1_server_kit.auth.ports import (
+    _FEATURE_FIELDS,
     AccountRow,
     AdminActionLog,
     AfterCommit,
@@ -1335,8 +1336,16 @@ class AccountService[UserT: AccountRow, SessionT: SessionRow, InvT: InvitationRo
     async def update_profile(self, user: UserT, body: ProfileUpdate) -> UserT:
         """``PATCH /auth/me`` (§6.1): the fields the body sent. A demo's pick of language,
         text size, contrast and zone stays on its device (Kurvenschmiede): only its name
-        is written. An app's own profile fields are its own route."""
-        names = ("first_name", "last_name")
+        is written. An app's own profile fields are its own route.
+
+        The feature level and areas (0.36, keksdose's) are written for a demo too: they are
+        not a device's pick the client keeps beside the account, but what ``/auth/me``
+        answers the app's shell from, so a demo that could not write them could never look
+        at Enhanced — which is what a demo is for — and the demo account is erased at its
+        end with them. The body carries them only where the app offers them
+        (``ProfileUpdate.feature_levels``, ``feature_area_ids``), so a store whose rows lack
+        the columns never sees them."""
+        names = ("first_name", "last_name", *_FEATURE_FIELDS)
         kept = (
             names if getattr(user, "is_demo", False) else (*names, "locale", "text_size", "contrast", "device_timezone")
         )
@@ -2096,7 +2105,9 @@ class AccountService[UserT: AccountRow, SessionT: SessionRow, InvT: InvitationRo
     async def export(self, user: UserT) -> dict[str, Any]:
         """``GET /auth/me/export`` (user-admin §6.5): the kit's envelope, the account as the
         kit knows it — the profile, the role, the dates, the sessions as device and dates,
-        the passkeys as name and dates, never a secret — and the app's ``data``."""
+        the passkeys as name and dates, never a secret — and the app's ``data``. The feature
+        level and areas (0.36) where the account has them: an app without the columns
+        exports as in 0.35."""
         refuse_demo(getattr(user, "is_demo", False), "the account export")
         charge(self._limiters.export, str(user.id), AUTH_THROTTLED["export"])
         now = self._now()
@@ -2115,6 +2126,7 @@ class AccountService[UserT: AccountRow, SessionT: SessionRow, InvT: InvitationRo
             "text_size": user.text_size,
             "contrast": user.contrast,
             "device_timezone": user.device_timezone,
+            **{name: getattr(user, name) for name in _FEATURE_FIELDS if hasattr(user, name)},
             "sessions": [
                 {"device": row.device, "started_at": row.started_at, "last_active": row.last_active} for row in sessions
             ],

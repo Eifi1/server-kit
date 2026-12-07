@@ -1,7 +1,8 @@
 """The ``sql`` extra (auth-harmonization §12.3, decision C): the account tables as mixins and
 the ports' stores over them, on SQLite in memory through aiosqlite, foreign keys on, so a
 cascade or a ``SET NULL`` is the database's and not the test's. Two schemas: the common one
-(``users``) and one that renames the account table and carries both optional columns."""
+(``users``) and one that renames the account table and carries the optional columns (the
+demo, the cut-off and, since 0.36, the feature level and areas)."""
 
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from eifi1_server_kit.auth.sql import (
     AccountColumns,
     AdminActionColumns,
     DemoAccountColumn,
+    FeatureColumns,
     InvitationColumns,
     OneTimeTokenColumns,
     PasskeyColumns,
@@ -102,8 +104,8 @@ class OtherBase(DeclarativeBase):
     pass
 
 
-class Account(AccountColumns, DemoAccountColumn, SessionCutoffColumn, OtherBase):
-    """An app with a demo and the `iat` cut-off, whose account table is not `users`."""
+class Account(AccountColumns, DemoAccountColumn, SessionCutoffColumn, FeatureColumns, OtherBase):
+    """An app with a demo, the `iat` cut-off and feature levels, whose account table is not `users`."""
 
     __tablename__ = "accounts"
     nickname: Mapped[str | None] = mapped_column(String(40))
@@ -278,6 +280,26 @@ async def test_the_cut_off_is_ignored_without_its_column_and_written_with_it(ses
     cut = SqlUserStore(session, Account)
     account = await cut.apply(await cut.add(_account()), {"sessions_invalid_before": NOW})
     assert account.sessions_invalid_before == NOW
+
+
+async def test_the_feature_level_and_areas_round_trip_and_start_never_chosen(session: AsyncSession) -> None:
+    """0.36: ``FeatureColumns`` — ``NULL`` until chosen, the areas a JSON list (from any
+    sequence), ``[]`` kept as none; JSONB and a 16-character level on PostgreSQL."""
+    store = SqlUserStore(session, Account)
+    ada = await store.add(_account())
+    assert (ada.feature_level, ada.feature_areas) == (None, None)
+    await store.apply(ada, {"feature_level": "enhanced", "feature_areas": ("shopping", "tax")})
+    grace = await store.apply(await store.add(_account("grace@example.org")), {"feature_areas": []})
+    session.expunge_all()
+    again = await store.get(ada.id)
+    assert again is not None and (again.feature_level, again.feature_areas) == ("enhanced", ["shopping", "tax"])
+    none = await store.get(grace.id)
+    assert none is not None and (none.feature_level, none.feature_areas) == (None, [])
+    ddl = _ddl(Account)
+    assert "feature_level VARCHAR(16)" in ddl and "feature_areas JSONB" in ddl
+    assert "feature_level" not in _ddl(User), "an app without the mixin has no such column"
+    with pytest.raises(ValueError, match="User maps no feature_level"):
+        await SqlUserStore(session, User).apply(await _user(session), {"feature_level": "simple"})
 
 
 async def test_a_deleted_account_takes_its_sessions_with_it(session: AsyncSession) -> None:
@@ -697,6 +719,8 @@ async def _ids(session: AsyncSession, *emails: str) -> list[int]:
 
 
 async def test_the_user_store_keeps_the_contract_with_and_without_a_demo(session: AsyncSession) -> None:
+    """``User`` has none of the optional columns, ``Account`` all of them (0.36: the feature
+    level and areas are written and checked only where the row has them)."""
     await check_user_store(SqlUserStore(session, User))
 
     async def add_demo(new: NewAccount) -> Account:
