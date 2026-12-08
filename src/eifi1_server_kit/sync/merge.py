@@ -104,7 +104,10 @@ def merge_lww(
     """Whether an incoming upsert **wins** over the server's row: ``False`` only when the
     server's ``updated_at`` is strictly newer than the incoming stamp (after
     :func:`clamp_stamp` with the push's ``skew``). A row without a stamp on the server always
-    loses. The winner is written whole, with
+    loses, and an upsert without a stamp (an older client) always wins (0.38, keksdose's
+    rule): stamped server-now, it would otherwise lose to a stored stamp in the future, a
+    clock's error, and the row could not be changed until the clock caught up with it. The
+    winner is written whole, with
     ``updated_at = clamp_stamp(incoming_updated, now=now, skew=skew)``; a loser is echoed back
     to the device as the server's row in the same round. The server's own ``updated_at`` was
     corrected when it was stored, so it is not shifted::
@@ -113,7 +116,7 @@ def merge_lww(
         for change in request.changes:
             if merge_lww(row.updated_at, change.updated_at, now=now, skew=skew): ...
     """
-    if existing_updated is None:
+    if existing_updated is None or incoming_updated is None:
         return True
     return not as_utc(existing_updated) > clamp_stamp(incoming_updated, now=now, skew=skew)
 
