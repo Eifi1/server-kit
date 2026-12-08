@@ -1057,6 +1057,49 @@ async def test_an_admin_switches_off_another_account_s_second_factor_and_it_is_t
         ] == "acknowledge"
 
 
+async def test_an_admin_s_reset_drops_a_setup_left_pending_while_two_factor_is_off() -> None:
+    """keksdose (0.37): a pending secret this server cannot open stops the rotation at its row,
+    and only its owner could replace it — the admin's reset clears it. Still "off already": no
+    confirmation asked, no row, no mail, and the row answers ``totp_enabled: false``."""
+    world = AdminWorld(two_factor=True)
+    async with world.client:
+        _, token = await world.admin_token()
+        user = world.account()
+        world.two_factor_store.states[user.id] = TwoFactorState(pending_secret="enc:v1:no-key-opens-this")
+        response = await world.call("POST", f"/admin/users/{user.id}/two-factor-reset", token=token)
+        assert response.status_code == 200 and response.json()["totp_enabled"] is False
+        assert world.two_factor_store.states[user.id] == TwoFactorState()
+        assert world.log.actions() == [] and world.mailer.of("two_factor_reset_notice") == []
+
+
+async def test_a_factor_switched_on_after_the_admin_s_check_goes_only_with_the_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The race the off branch must not open: 2FA off at the route's check, then its owner
+    confirms the setup before the reset takes the row's lock. Unconfirmed, the reset is
+    ``pending_only``: the live factor stays, nothing is logged, nobody is told, and the row
+    answers what is there."""
+    world = AdminWorld(two_factor=True)
+    async with world.client:
+        _, token = await world.admin_token()
+        user = world.account()
+        store = world.two_factor_store
+        store.states[user.id] = TwoFactorState(pending_secret="enc:v1:p")
+        live = TwoFactorState(enabled=True, secret="enc:v1:p", last_step=3, backup_codes=("d",))
+        read = store.state
+
+        async def switched_on_before_the_lock(user_id: int, *, lock: bool = False) -> TwoFactorState:
+            if lock:
+                store.states[user_id] = live
+            return await read(user_id, lock=lock)
+
+        monkeypatch.setattr(store, "state", switched_on_before_the_lock)
+        response = await world.call("POST", f"/admin/users/{user.id}/two-factor-reset", token=token)
+        assert response.status_code == 200 and response.json()["totp_enabled"] is True
+        assert store.states[user.id] == live and store.locked == [user.id]
+        assert world.log.actions() == [] and world.mailer.of("two_factor_reset_notice") == []
+
+
 async def test_without_the_second_factor_there_is_no_reset_route(world: AdminWorld) -> None:
     _, token = await world.admin_token()
     user = world.account()

@@ -10,6 +10,47 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.37.0] (2026-12-08)
+
+### Added
+
+* **at_rest (keksdose): `rotation_command` tells the ring function whether the run writes.**
+  keksdose refuses a run that would re-seal a deployed database under the repository's
+  development ring, and lets `--status` and `--dry-run` look; to know which, it parsed the kit's
+  three flags a second time with a parser of its own. A `ring` function that takes `writes` by
+  keyword (`RingForRun`, new in `at_rest.rotation`) is now called with it: `True` for the run,
+  `False` for `--status` and `--dry-run` (abbreviations included, the command's own reading);
+  `--new-key` asks for no ring, as before. Its `KeyRingError` is the command's exit 1. A function
+  that names no `writes` — one of `**kwargs` alone, or one whose signature Python cannot read — is
+  called with nothing, as on 0.36: no app changes. keksdose passes its `_ring` as it is
+  (`ring=_ring`) and drops `_writes`.
+
+### Fixed
+
+* **at_rest (keksdose): rotating takes two deploys, and the docs and the command's help say so.**
+  `rotation_command`'s help, the `rotation` and `ring` docstrings and the README described one
+  step: the new key first on the ring, deploy, run. Where instances read the ring when they start
+  (a rolling deploy; Cloud Run's `latest` secret on an instance started after the edit), one on
+  the new ring seals under a key that one still on the old ring cannot open, and that value fails
+  there. The safe order, now in each: add the new key AFTER the current one and deploy (every
+  instance opens it, none seals with it); once every instance runs that, move it FIRST and deploy;
+  run the rotation; take the old key off once `--status` counts none under it. The help prints
+  the steps as a list (`RawDescriptionHelpFormatter`), and `--new-key`'s says where the entry
+  goes. No behaviour changes.
+
+* **auth, user_admin (keksdose): the admin's two-factor reset drops a setup left pending while
+  2FA is off.** `AccountService.reset_two_factor` returned at once when 2FA was off, and
+  `UserAdminService.reset_two_factor` did not even call it: a `totp_pending_secret` no key opens,
+  which stops the rotation at its row, could be replaced only by its owner's new setup (or by
+  hand in SQL). With 2FA off, the account layer now clears `pending_secret` under the row's lock
+  when one is there and writes nothing when none is; it still answers `False` and mails nobody,
+  for nothing live was reset. `reset_two_factor(user, *, pending_only=False)` (new keyword):
+  with `True` it clears only a pending setup and never touches a live factor — a state live under
+  the row's lock is left as it is, pending setup and all, unmailed, `False`. The admin's
+  `POST /admin/users/{id}/two-factor-reset` calls it so on the branch that found 2FA off: still
+  no confirmation, no row, no mail, and its row answers what is there; a factor its owner switched
+  on after the route's check goes only with the confirmation. The confirmed branch is 0.36's.
+
 ## [0.36.0] (2026-12-07)
 
 ### Added

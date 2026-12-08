@@ -19,9 +19,11 @@ under another key, fails the tag instead of reading as something. Both forms bin
 header, so one turns into the other without a key.
 
 **The ring.** The first key seals, every key opens; the id in a value says which. Rotating is
-"put a new key first, re-seal what is under the others
-(:func:`eifi1_server_kit.at_rest.rotation.rotate`), take the old one off". A ring that lost a key
-still says, by name, which key a value needs — the seal's trial decryption could not.
+"add a new key after the current one and deploy; once every instance opens it, move it first and
+deploy; re-seal what is under the others (:func:`eifi1_server_kit.at_rest.rotation.rotate`); take
+the old one off" — two deploys, so no instance seals under a key another cannot open yet
+(:mod:`eifi1_server_kit.at_rest.rotation`). A ring that lost a key still says, by name, which key
+a value needs — the seal's trial decryption could not.
 
 **Failing loudly is the point** (Kurvenschmiede's): a tampered byte, a value under a key not on
 the ring, or a ciphertext in the wrong place raises :class:`DecryptionError` — never ``None``,
@@ -383,8 +385,9 @@ def generate_key() -> str:
 
 def new_key_entry(kid: str | None = None, *, today: date | None = None) -> str:
     """A ring entry with a fresh key, ``kid:base64key``; the id ``k<YYYYMMDD>`` unless given
-    (Kurvenschmiede's ``reencrypt --new-key``: a ring reads in the order keys were added, and a
-    date says which is the old one)."""
+    (Kurvenschmiede's ``reencrypt --new-key``: a date says which key is the newer, while it
+    waits after the current one for a deploy and once it is first). It goes on AFTER the current
+    key; to the front a deploy later (:mod:`eifi1_server_kit.at_rest.rotation`)."""
     chosen = kid if kid is not None else f"k{(today or utc_now().date()):%Y%m%d}"
     if not KEY_ID_PATTERN.fullmatch(chosen):
         raise KeyRingError("a key id is 1–32 letters, digits, '_', '.' or '-'")

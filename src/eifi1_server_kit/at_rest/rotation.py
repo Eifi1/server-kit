@@ -1,10 +1,19 @@
 """Rotation: re-seal every stored value under the ring's current key, as a job the app runs.
 
 Kurvenschmiede ``reencrypt.py`` (step 2d), and kastlan ``encrypt_at_rest.py``'s start-up pass
-and ``check_data_key``. **Rotating is three steps, and this is the middle one**: put the new key
-FIRST on the ring and keep the old one after it, so the app seals under the new key and still
-opens the old; run :func:`rotate`; take the old key off. Until it has run, dropping the old key
-makes every value it sealed unreadable — :func:`key_status` says how many that still is.
+and ``check_data_key``. **Rotating takes two deploys, then this run** (keksdose, 0.37):
+
+1. add the new key AFTER the current one and deploy — every instance opens it, none seals with
+   it yet;
+2. once every instance runs that ring, move the new key FIRST, the old one after it, and deploy;
+   then run :func:`rotate`;
+3. take the old key off once :func:`key_status` counts none under it.
+
+Never the new key straight to the front: while a deploy rolls out, or wherever an instance reads
+the ring when it starts (Cloud Run's ``latest`` secret), an instance on the new ring seals under a
+key that one still on the old ring cannot open, and that value fails there
+(:class:`~eifi1_server_kit.at_rest.DecryptionError`). Until the run, dropping the old key makes
+every value it sealed unreadable — :func:`key_status` says how many that still is.
 
 **The same run moves an app onto the ring.** A value in a legacy format (kastlan's ``enc1:``,
 the seal's ``enc:v1:``) is not under the current key either: with its reader on the ring
@@ -34,7 +43,8 @@ names it in ``held_back`` with the reason, :func:`rotation_command` prints that,
 the seal to ``writes="ring"`` (N+1) rotates the same column list.
 
 :func:`rotation_command` is the command line around it (``--new-key``, ``--status``,
-``--dry-run``), for an app's ``python -m <app>.reencrypt``; :func:`stored_key_problems` is
+``--dry-run``), for an app's ``python -m <app>.reencrypt``, and tells a ring function that takes
+``writes`` whether the run writes (:class:`RingForRun`, 0.37); :func:`stored_key_problems` is
 kastlan's start-up proof that the ring opens what is stored.
 """
 
@@ -42,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
@@ -77,6 +88,7 @@ __all__ = [
     "BATCH",
     "HELD_FOR_ROLLBACK",
     "LEGACY",
+    "RingForRun",
     "Rotation",
     "RotationDatabase",
     "Transaction",
@@ -329,12 +341,60 @@ class RotationDatabase(Protocol):
     async def dispose(self) -> None: ...
 
 
+class RingForRun(Protocol):
+    """A ring function :func:`rotation_command` tells whether the run writes (0.37, keksdose):
+    ``writes`` is ``True`` for the run itself, ``False`` for ``--status`` and ``--dry-run``,
+    which change nothing. keksdose refuses a run that would re-seal a deployed database under
+    the repository's development ring, and still lets both look::
+
+        def ring_for_run(*, writes: bool) -> KeyRing:
+            if writes and not local_database() and key_ring_is_shipped(active_ring_spec(), (DEV_DATA_KEYS,)):
+                raise KeyRingError("KEKSDOSE_DATA_KEYS holds only the repository's keys: …")  # exit 1
+            return active_ring()
+
+    ``writes`` is the command's own reading of its flags, abbreviations included, so the app
+    parses ``argv`` no second time. A function without a ``writes`` parameter is called with
+    nothing, as before.
+    """
+
+    def __call__(self, *, writes: bool) -> KeyRing: ...
+
+
+def _takes_writes(ring: Callable[..., KeyRing]) -> bool:
+    """Whether the app's ring function takes ``writes`` by keyword (:class:`RingForRun`): by that
+    name only, so a function of ``**kwargs`` that passes them on is called with nothing, as
+    before 0.37."""
+    try:
+        parameter = inspect.signature(ring).parameters.get("writes")
+    except TypeError, ValueError:  # a callable whose signature Python cannot read
+        return False
+    return parameter is not None and parameter.kind in {
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    }
+
+
+def _ring_for(ring: Callable[[], KeyRing] | RingForRun, *, writes: bool) -> KeyRing:
+    if _takes_writes(ring):
+        return cast("RingForRun", ring)(writes=writes)
+    return cast("Callable[[], KeyRing]", ring)()
+
+
 def _parser(prog: str | None, variable: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
+        # The steps as written: argparse would run them into one paragraph.
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            f"Re-seal every value under the current key of {variable}. Rotating: put a new key FIRST on "
-            f"{variable}, keep the old one after it, deploy, run this, then take the old key off."
+            f"Re-seal every value under the current key of {variable}, its first.\n"
+            "\n"
+            "Rotating takes two deploys, never one:\n"
+            "  1. add the new key (--new-key) AFTER the current one and deploy: every\n"
+            "     instance opens it, none seals with it yet;\n"
+            "  2. once every instance runs that, move it FIRST and deploy; then run this;\n"
+            "  3. take the old key off once --status counts none under it.\n"
+            "A new key put first at once lets an instance seal under a key that an\n"
+            "instance still on the old ring cannot open."
         ),
     )
     parser.add_argument(
@@ -342,7 +402,10 @@ def _parser(prog: str | None, variable: str) -> argparse.ArgumentParser:
         nargs="?",
         const="",
         metavar="KID",
-        help=f"print a fresh kid:base64key entry for {variable} (the id k<YYYYMMDD> unless given) and touch nothing",
+        help=(
+            f"print a fresh kid:base64key entry for {variable} (the id k<YYYYMMDD> unless given), to add "
+            "AFTER the current key, and touch nothing"
+        ),
     )
     parser.add_argument("--status", action="store_true", help="count the values under each key, change nothing")
     parser.add_argument("--dry-run", action="store_true", help="say what would be re-sealed, change nothing")
@@ -388,7 +451,7 @@ async def _command(
 def rotation_command(
     argv: Sequence[str] | None = None,
     *,
-    ring: Callable[[], KeyRing],
+    ring: Callable[[], KeyRing] | RingForRun,
     columns: Callable[[], Iterable[SealedColumn]],
     database: Callable[[], RotationDatabase],
     variable: str,
@@ -419,6 +482,11 @@ def rotation_command(
     value that does not open (the sentence on stderr); **2** a bad flag (argparse's). ``ring``,
     ``columns`` and ``database`` are called only when needed, so ``--new-key`` works with nothing
     configured.
+
+    ``ring`` may take ``writes`` by keyword (:class:`RingForRun`, 0.37): it is told whether this
+    run writes — ``False`` for ``--status`` and ``--dry-run`` — and may refuse only a run that
+    would (a :class:`~eifi1_server_kit.at_rest.KeyRingError`, exit 1). A function that takes
+    nothing is called with nothing, as before.
     """
     args = _parser(prog, variable).parse_args(argv)
     stream = out or sys.stdout
@@ -430,7 +498,7 @@ def rotation_command(
             _command(
                 status=args.status,
                 dry_run=args.dry_run,
-                ring=ring(),
+                ring=_ring_for(ring, writes=not (args.status or args.dry_run)),
                 columns=list(columns()),
                 database=database(),
                 hint=hint,

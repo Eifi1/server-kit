@@ -864,7 +864,13 @@ good): ten codes `ABCD-EFGH-JKLM-NPQR` (no I, O, 0, 1) when it is switched on, k
 (`TwoFactorState.backup_codes`, `TwoFactorColumns.totp_backup_codes`), each good once in place of
 the code; and `user_admin_router`'s `POST /admin/users/{id}/two-factor-reset` (mounted with the
 store: acknowledged, never one's own, logged as `two_factor_reset`, the account told by the
-`two_factor_reset_notice` mail; the roster's `totp_enabled` reads the store). A password reset
+`two_factor_reset_notice` mail; the roster's `totp_enabled` reads the store). With 2FA off it
+asks nothing, logs nothing and mails nobody, but drops a setup left pending (0.37, keksdose:
+a `totp_pending_secret` no key opens stops the rotation at its row, and only its owner could
+replace it); `AccountService.reset_two_factor` answers `False` for it, nothing live reset, and
+writes nothing when none is pending. The route calls it with `pending_only=True` (0.37), which
+never touches a live factor: one switched on after the route's check stays, decided under the
+row's lock, for a live factor goes only with the confirmation. A password reset
 leaves 2FA on, and a new setup from a signed-in session is the way back from a lost
 authenticator too. `/auth/me` answers `totp_enabled` from the store. The setup, the
 confirmation and switching off are behind the app's `demo_guard`, and the service refuses a
@@ -2847,7 +2853,7 @@ statuses, the addresses sign-in looks up) stays readable; what a person wrote is
 | The setting and the gate (`at_rest`) | `AtRestSettings` (`data_keys: SecretStr \| None`, for the app's settings to inherit: `<APP>_DATA_KEYS`); `key_ring_spec(configured, *, development, deployed)` — the setting, the repository's development ring on a laptop only, `""` on a deployment; `key_ring_problems(configured, *, name, shipped=(), distinct_from=None)` → sentences for `settings.check_startup`: not set, a placeholder, unreadable, **a key the repository ships** (any one of them, by id), a key that is not random, a key that is another secret (`distinct_from={name: value}`: `settings.distinct_secrets_problems` compares whole values, and a ring is several keys, so each is compared); `key_ring_is_shipped(spec, shipped)` — positive evidence of a local database beside its host |
 | The ways onto it (`at_rest.formats`) | `PrefixedAesGcm(prefix, keys, *, base64=True)` — a legacy envelope `prefix ‖ nonce ‖ ciphertext ‖ tag`, the context alone as AAD (kastlan's `enc1:` and `KENC1\0`); `derive_key(material, *, info, salt=None)` — HKDF-SHA256, kastlan's derivation, for reading only; `SecretBoxFormat(box)` — the seal's `enc:v1:` values through the box that sealed them; `RingSeal(ring, *, writes="ring")` — the ring as the account layer's `SecretSeal` (the seal's errors), reading both and writing the ring's text form, or with `writes="secret_box"` (0.35, `SealWrites`) still the box's `enc:v1:` through the ring's first `SecretBoxFormat`, for the release before the switch (below, keksdose); `.column(table, column, *, context)` → the rotation's `SealedColumn` for a column it seals, stored as text and carrying its `writes` |
 | Columns (`at_rest.sql`) | `EncryptedText(context, length=None, *, ring, stored_as="bytes")`, `EncryptedJson(context, *, ring, stored_as="bytes")` (compact, `NaN` refused), `EncryptedBytes(…)`; `stored_as` `"bytes"` (`bytea`) or `"text"`; their base `EncryptedType`; `EncryptedColumnComparisonError` (`TypeError`: every operator but `IS [NOT] NULL`, `== None` and the ORM's column-to-column bookkeeping); `SealedColumn(table, column, context, stored_as="bytes", writes="ring")` (`context` may be a function of the row's primary key; `writes="secret_box"`, 0.35, a column the rotation holds back), `sealed_columns(metadata)`; `alembic_render_item` (writes `sa.LargeBinary()` / `sa.Text()`) |
-| Rotation (`at_rest.rotation`) | `rotate(transaction, ring, columns, *, batch=BATCH, dry_run=False)` → `Rotation(moved, skipped, held_back)` per `table.column` (`total_moved`, `total_skipped`; `held_back` the columns whose seal still writes the box's `enc:v1:`, each with `HELD_FOR_ROLLBACK`, untouched in a run and a dry run, 0.35); `key_status(transaction, ring, columns)` → `{table.column: Counter({kid: n})}`, `LEGACY` for values in no envelope of the ring; `stored_key_problems(transaction, ring, columns)` → sentences for the startup gate (keys not on the ring; one value per key opened); `rotation_command(argv=None, *, ring, columns, database, variable, hint="", prog=None, out=None)` — `--new-key [KID]`, `--status`, `--dry-run`, exit 0/1/2; `Transaction` (the app's unit of work: `database.unit_of_work`), `RotationDatabase` (the kit's `Database` is one), `BATCH` 200 |
+| Rotation (`at_rest.rotation`) | `rotate(transaction, ring, columns, *, batch=BATCH, dry_run=False)` → `Rotation(moved, skipped, held_back)` per `table.column` (`total_moved`, `total_skipped`; `held_back` the columns whose seal still writes the box's `enc:v1:`, each with `HELD_FOR_ROLLBACK`, untouched in a run and a dry run, 0.35); `key_status(transaction, ring, columns)` → `{table.column: Counter({kid: n})}`, `LEGACY` for values in no envelope of the ring; `stored_key_problems(transaction, ring, columns)` → sentences for the startup gate (keys not on the ring; one value per key opened); `rotation_command(argv=None, *, ring, columns, database, variable, hint="", prog=None, out=None)` — `--new-key [KID]`, `--status`, `--dry-run`, exit 0/1/2; a `ring` function that takes `writes` by keyword (`RingForRun`, 0.37) is told whether the run writes (`False` for `--status` and `--dry-run`) and may refuse only a run that would (`KeyRingError`, exit 1), one that takes nothing is called as before; `Transaction` (the app's unit of work: `database.unit_of_work`), `RotationDatabase` (the kit's `Database` is one), `BATCH` 200 |
 
 **The envelope** (Kurvenschmiede's v1). AES-256-GCM, a fresh random 96-bit nonce per value, the
 128-bit tag; two forms of one ciphertext:
@@ -2953,12 +2959,22 @@ raise SystemExit(
 )
 ```
 
-**Rotating** is three steps, the middle one the kit's: put a new key FIRST on the ring
-(`python -m garden.reencrypt --new-key`) and keep the old after it, deploy; run the rotation
-(`--status` says what is under which key, `--dry-run` what would move); take the old key off once
-the status counts none under it. The rotation pages by the primary key, each page its own
-transaction, reads only values whose header is not the current key's, and writes back with a
-compare-and-set: a value the app changed meanwhile is kept as written and counted as skipped.
+**Rotating takes two deploys** (keksdose, 0.37), then the kit's run:
+
+1. Add a new key (`python -m garden.reencrypt --new-key`) AFTER the current one, and deploy:
+   every instance opens it, none seals with it yet.
+2. Once every instance runs that ring, move the new key FIRST, the old one after it, and deploy;
+   then run the rotation (`--status` says what is under which key, `--dry-run` what would move).
+3. Take the old key off once the status counts none under it.
+
+Never the new key straight to the front: where instances read the ring when they start — a
+rolling deploy, Cloud Run's `latest` secret on an instance started after the edit — an instance
+on the new ring seals under a key one still on the old ring cannot open, and that value fails
+there (`DecryptionError`; through `RingSeal`, a second factor's 503) until it is replaced.
+
+The rotation pages by the primary key, each page its own transaction, reads only values whose
+header is not the current key's, and writes back with a compare-and-set: a value the app changed
+meanwhile is kept as written and counted as skipped.
 
 ### `eifi1_server_kit.app_routes`
 
@@ -3671,7 +3687,7 @@ Apps depend on a **published** version — the wheel attached to a tagged GitHub
 never on a path outside their repository (a build must not need anything beside it):
 
 ```sh
-uv add "eifi1-server-kit @ https://github.com/Eifi1/server-kit/releases/download/v0.36.0/eifi1_server_kit-0.36.0-py3-none-any.whl"
+uv add "eifi1-server-kit @ https://github.com/Eifi1/server-kit/releases/download/v0.37.0/eifi1_server_kit-0.37.0-py3-none-any.whl"
 ```
 
 With the image guard, the Resend client, the Paddle client, a router, the sync stamping (`[sync]`, 0.15), a cloud object store (`[gcs]`, `[s3]`, 0.26) the account layer's passkeys and ready tables (`[passkeys]`, `[sql]`, 0.29, with `[fastapi]`) its ready signer and hasher (`[jwt]`, `[bcrypt]`, 0.30) or its two-factor seal and encryption at rest (`[seal]`, 0.32 and 0.34), name the extra: `"eifi1-server-kit[billing,fastapi,images,mail] @ https://…/eifi1_server_kit-<version>-py3-none-any.whl"` (kastlan `[billing,fastapi,images,mail,sync]`, keksdose `[billing,fastapi,images]`, Kurvenschmiede `[billing,fastapi,mail]`). uv writes the two halves apart: the dependency with its extras in `[project] dependencies`, the wheel's URL in `[tool.uv.sources]`:
@@ -3681,7 +3697,7 @@ With the image guard, the Resend client, the Paddle client, a router, the sync s
 dependencies = ["eifi1-server-kit[billing,fastapi,images]"]
 
 [tool.uv.sources]
-eifi1-server-kit = { url = "https://github.com/Eifi1/server-kit/releases/download/v0.36.0/eifi1_server_kit-0.36.0-py3-none-any.whl" }
+eifi1-server-kit = { url = "https://github.com/Eifi1/server-kit/releases/download/v0.37.0/eifi1_server_kit-0.37.0-py3-none-any.whl" }
 ```
 
 **Moving to a new release** (kastlan's 0.51 adoption): edit the URL in `[tool.uv.sources]` —

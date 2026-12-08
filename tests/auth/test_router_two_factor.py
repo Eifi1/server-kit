@@ -523,3 +523,38 @@ async def test_the_service_s_reset_of_an_account_with_2fa_off_changes_nothing(tf
     service = tf.service(two_factor=tf.two_factor_store, secret_seal=tf.seal)
     assert await service.reset_two_factor(user) is False
     assert tf.mailer.of("two_factor_reset_notice") == []
+    assert user.id not in tf.two_factor_store.states, "nothing pending: nothing written"
+
+
+async def test_the_service_s_reset_with_2fa_off_drops_a_setup_left_pending(tf: World) -> None:
+    """keksdose (0.37): a pending secret this server cannot open stops the rotation at its row,
+    and only its owner could replace it. The reset drops it — still ``False`` and nobody told,
+    for nothing live was reset — and leaves the rest of the state as it was."""
+    user = tf.account()
+    service = tf.service(two_factor=tf.two_factor_store, secret_seal=tf.seal)
+    tf.two_factor_store.states[user.id] = TwoFactorState(pending_secret="enc:v1:no-key-opens-this", last_step=7)
+    assert await service.reset_two_factor(user) is False
+    assert tf.two_factor_store.states[user.id] == TwoFactorState(last_step=7)
+    assert tf.two_factor_store.locked == [user.id]
+    assert tf.mailer.of("two_factor_reset_notice") == []
+    # Pending and nothing to replace it: the setup starts again, the sign-in is as it was.
+    token = await tf.token_of(user)
+    response = await tf.call("POST", "/auth/me/2fa/enable", token=token, json={"code": "123456"})
+    assert code(response) == "two_factor_not_pending"
+
+
+async def test_the_service_s_pending_only_reset_never_touches_a_live_factor(tf: World) -> None:
+    """``pending_only`` (0.37): the reset of a caller that found 2FA off and asked no
+    confirmation. It drops a setup left pending; a factor that is live under the row's lock —
+    switched on since the caller looked — stays as it is, its own pending setup too, unmailed."""
+    user = tf.account()
+    service = tf.service(two_factor=tf.two_factor_store, secret_seal=tf.seal)
+    tf.two_factor_store.states[user.id] = TwoFactorState(pending_secret="enc:v1:no-key-opens-this")
+    assert await service.reset_two_factor(user, pending_only=True) is False
+    assert tf.two_factor_store.states[user.id] == TwoFactorState()
+    live = TwoFactorState(enabled=True, secret="enc:v1:x", pending_secret="enc:v1:y", last_step=3, backup_codes=("d",))
+    tf.two_factor_store.states[user.id] = live
+    assert await service.reset_two_factor(user, pending_only=True) is False
+    assert tf.two_factor_store.states[user.id] == live
+    assert tf.two_factor_store.locked == [user.id, user.id], "decided under the row's lock"
+    assert tf.mailer.of("two_factor_reset_notice") == []

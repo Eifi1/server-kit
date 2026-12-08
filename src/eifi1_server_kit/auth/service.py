@@ -1173,13 +1173,24 @@ class AccountService[UserT: AccountRow, SessionT: SessionRow, InvT: InvitationRo
             return bool(getattr(user, "totp_enabled", False))
         return (await self._two_factor.state(user.id)).enabled
 
-    async def reset_two_factor(self, user: UserT) -> bool:
+    async def reset_two_factor(self, user: UserT, *, pending_only: bool = False) -> bool:
         """An administrator's reset (0.32, ``user_admin``'s ``two-factor-reset``): every field
-        cleared, and the account told by mail after the commit. ``False``, with nothing
-        changed and nobody told, when it was off. The caller checks who may."""
+        cleared, and the account told by mail after the commit. ``False``, nobody told, when it
+        was off: nothing live was reset. A setup left pending goes all the same (0.37, keksdose)
+        — one this server cannot open stops the rotation at its row, and only its owner could
+        replace it — and with none pending nothing is written. The caller checks who may.
+
+        ``pending_only`` (0.37): only that, never a live factor — for a caller that found 2FA
+        off and asked no confirmation. A factor switched on since is left as it is, pending
+        setup and all, and the answer is ``False``: it goes only with the confirmation. Decided
+        under the row's lock, as the reset."""
         store, _ = self._second_factor()
         state = await store.state(user.id, lock=True)
         if not state.enabled:
+            if state.pending_secret is not None:
+                await store.save(user.id, replace(state, pending_secret=None))
+            return False
+        if pending_only:
             return False
         await store.save(user.id, TwoFactorState())
         self._send_later(

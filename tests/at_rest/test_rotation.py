@@ -6,7 +6,9 @@ status, the start-up proof and the command line. On SQLite (PostgreSQL in
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
+import itertools
 from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -22,6 +24,7 @@ from eifi1_server_kit.at_rest import (
     TEXT_PREFIX,
     DecryptionError,
     KeyRing,
+    KeyRingError,
     PrefixedAesGcm,
     RingSeal,
     SecretBoxFormat,
@@ -469,6 +472,30 @@ def test_the_command_prints_a_new_key_and_touches_nothing(capsys: pytest.Capture
     assert capsys.readouterr().out.startswith("k20")
 
 
+def test_the_help_says_rotating_takes_two_deploys_the_new_key_after_the_current_one_first(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """keksdose (0.37): the new key straight to the front lets an instance seal under a key
+    another, still on the old ring, cannot open. The help says the safe order, step by step."""
+
+    def untouched() -> Any:
+        raise AssertionError("--help needs no ring and no database")
+
+    with pytest.raises(SystemExit) as exit_:
+        rotation_command(["--help"], ring=untouched, columns=untouched, database=untouched, variable="GARDEN_DATA_KEYS")
+    assert exit_.value.code == 0
+    printed = capsys.readouterr().out
+    assert "under the current key of GARDEN_DATA_KEYS, its first" in printed
+    assert "Rotating takes two deploys, never one:" in printed
+    steps = [line.strip() for line in printed.splitlines() if line.lstrip()[:3] in {"1. ", "2. ", "3. "}]
+    assert steps == [
+        "1. add the new key (--new-key) AFTER the current one and deploy: every",
+        "2. once every instance runs that, move it FIRST and deploy; then run this;",
+        "3. take the old key off once --status counts none under it.",
+    ]
+    assert "to add AFTER the current key" in " ".join(printed.split())
+
+
 def test_the_command_counts_rotates_and_disposes_of_its_database(
     seeded: tuple[str, Rings], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -591,3 +618,64 @@ def test_the_command_answers_1_for_what_the_operator_must_mend(
         == 1
     )
     assert "Run once: npm run db:setup" in capsys.readouterr().err and Unreachable.disposed
+
+
+def test_the_command_tells_a_ring_function_that_asks_whether_the_run_writes(
+    seeded: tuple[str, Rings], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """keksdose (0.37): its ring refuses a run that would re-seal a deployed database under the
+    repository's keys, and lets ``--status`` and ``--dry-run`` look. The command tells it from
+    its own reading of the flags, an abbreviation included, so keksdose's parser can go."""
+    url, rings = seeded
+    asked: list[bool] = []
+
+    def ring_for_run(*, writes: bool) -> KeyRing:
+        asked.append(writes)
+        if writes:
+            raise KeyRingError("GARDEN_DATA_KEYS holds only the repository's keys: set the deployment's ring")
+        rings.now = BOTH
+        return BOTH
+
+    def run(*argv: str) -> int:
+        return rotation_command(
+            list(argv),
+            ring=ring_for_run,
+            columns=lambda: sealed_columns(schema(rings)),
+            database=lambda: _ExitWatch(DatabaseSettings(database_url=url), hide_parameters=False),
+            variable="GARDEN_DATA_KEYS",
+        )
+
+    assert run("--status") == 0 and run("--status", "--dry-run") == 0
+    assert run("--dry-run") == 0 and run("--dry") == 0
+    assert capsys.readouterr().out.count("2 value(s) would be re-sealed under 'new'.") == 2
+    assert asked == [False, False, False, False]
+    assert run() == 1
+    assert "set the deployment's ring" in capsys.readouterr().err
+    assert asked[4:] == [True]
+    assert run("--new-key") == 0 and len(asked) == 5, "--new-key asks for no ring"
+
+
+def test_a_ring_function_that_names_no_writes_is_called_with_nothing(
+    seeded: tuple[str, Rings], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """As before 0.37: ``writes`` goes only to a function that names it — not to one whose
+    ``**kwargs`` go on elsewhere, nor to one whose signature Python cannot read (a partial over
+    a builtin)."""
+    url, rings = seeded
+    rings.now = BOTH
+
+    def passes_on(**options: Any) -> KeyRing:
+        return parse_key_ring(f"{NEW},{OLD}", **options)
+
+    for ring in (passes_on, functools.partial(next, itertools.repeat(BOTH))):
+        assert (
+            rotation_command(
+                ["--dry-run"],
+                ring=ring,
+                columns=lambda: sealed_columns(schema(rings)),
+                database=lambda: _ExitWatch(DatabaseSettings(database_url=url), hide_parameters=False),
+                variable="GARDEN_DATA_KEYS",
+            )
+            == 0
+        )
+        assert "2 value(s) would be re-sealed under 'new'." in capsys.readouterr().out
