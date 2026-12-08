@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.37.0] (2026-12-08)
+
 ### Added
 
 * **at_rest (keksdose): `rotation_command` tells the ring function whether the run writes.**
