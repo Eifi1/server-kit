@@ -49,6 +49,15 @@ def test_no_stamp_counts_as_now() -> None:
     assert merge_lww(None, None, now=NOW) is True
 
 
+def test_an_upsert_without_a_stamp_wins_over_a_future_stamp() -> None:
+    """keksdose's rule (0.38): a stored stamp in the future is a clock's error. An unstamped
+    upsert, stamped server-now, would lose to it and leave the row unchangeable until the
+    clock caught up; it wins instead. A stamped one, clamped to now, still loses (above)."""
+    assert merge_lww(NOW + timedelta(hours=1), None, now=NOW) is True
+    assert merge_lww(NOW + timedelta(days=3), None, now=NOW, skew=timedelta(minutes=5)) is True
+    assert merge_lww(NOW + timedelta(hours=1), NOW, now=NOW) is False
+
+
 def test_naive_reads_as_utc_against_aware() -> None:
     """SQLite and kastlan's columns hand back naive values."""
     naive_noon = datetime(2026, 10, 19, 11, 0)

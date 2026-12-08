@@ -26,6 +26,15 @@ entry in the Conventional Commit; this file is assembled from them at release.
   keksdose passes `make_cursor=lambda **kw: WireCursor.model_validate(kw)` and drops
   `_wire_cursor`; no other app uses the module.
 
+### Changed
+
+* **sync (keksdose, Marcel 2026-12-08): an upsert without a stamp wins.** `merge_lww(existing,
+  None, …)` compared the stored stamp with server-now, so a stored stamp in the future, a
+  clock's error, beat an older client's change, and the row could not be changed until the
+  clock caught up. It is `True` now, and the winner is stamped server-now
+  (`clamp_stamp(None)`), keksdose's rule (`merge._server_copy_newer`). A stamped upsert,
+  clamped to now, still loses to a future stamp.
+
 ## [0.37.0] (2026-12-08)
 
 ### Added
