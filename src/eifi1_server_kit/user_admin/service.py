@@ -501,10 +501,15 @@ class UserAdminService[UserT: AccountRow]:
         """``POST /admin/users/{id}/two-factor-reset`` (0.32, Marcel 2026-11-14): another
         account's second factor off — never one's own (``self_action``: one's own goes through
         the settings or a backup code) — the scope's account-wide refusal, acknowledged; every
-        field cleared, its row logged, the account told by mail. Off already: nothing."""
+        field cleared, its row logged, the account told by mail. Off already: no confirmation,
+        no row, nobody told, the sign-in as it was — but a setup left pending goes (0.37,
+        keksdose: one this server cannot open stops the rotation, and only its owner could
+        replace it), with ``pending_only``: a factor switched on since the check is left as it
+        is, for a live factor goes only with the confirmation."""
         refuse_self(admin.id, target.id)
         await self.scope.refuse_account_wide(target, AdminAction.TWO_FACTOR_RESET)
         if not await self.accounts.two_factor_enabled(target):
+            await self.accounts.reset_two_factor(target, pending_only=True)
             return target
         await self._confirm(AdminAction.TWO_FACTOR_RESET, target, body)
         await self.accounts.reset_two_factor(target)

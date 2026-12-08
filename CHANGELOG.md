@@ -36,6 +36,19 @@ entry in the Conventional Commit; this file is assembled from them at release.
   the steps as a list (`RawDescriptionHelpFormatter`), and `--new-key`'s says where the entry
   goes. No behaviour changes.
 
+* **auth, user_admin (keksdose): the admin's two-factor reset drops a setup left pending while
+  2FA is off.** `AccountService.reset_two_factor` returned at once when 2FA was off, and
+  `UserAdminService.reset_two_factor` did not even call it: a `totp_pending_secret` no key opens,
+  which stops the rotation at its row, could be replaced only by its owner's new setup (or by
+  hand in SQL). With 2FA off, the account layer now clears `pending_secret` under the row's lock
+  when one is there and writes nothing when none is; it still answers `False` and mails nobody,
+  for nothing live was reset. `reset_two_factor(user, *, pending_only=False)` (new keyword):
+  with `True` it clears only a pending setup and never touches a live factor — a state live under
+  the row's lock is left as it is, pending setup and all, unmailed, `False`. The admin's
+  `POST /admin/users/{id}/two-factor-reset` calls it so on the branch that found 2FA off: still
+  no confirmation, no row, no mail, and its row answers what is there; a factor its owner switched
+  on after the route's check goes only with the confirmation. The confirmed branch is 0.36's.
+
 ## [0.36.0] (2026-12-07)
 
 ### Added

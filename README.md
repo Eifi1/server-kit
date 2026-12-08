@@ -864,7 +864,13 @@ good): ten codes `ABCD-EFGH-JKLM-NPQR` (no I, O, 0, 1) when it is switched on, k
 (`TwoFactorState.backup_codes`, `TwoFactorColumns.totp_backup_codes`), each good once in place of
 the code; and `user_admin_router`'s `POST /admin/users/{id}/two-factor-reset` (mounted with the
 store: acknowledged, never one's own, logged as `two_factor_reset`, the account told by the
-`two_factor_reset_notice` mail; the roster's `totp_enabled` reads the store). A password reset
+`two_factor_reset_notice` mail; the roster's `totp_enabled` reads the store). With 2FA off it
+asks nothing, logs nothing and mails nobody, but drops a setup left pending (0.37, keksdose:
+a `totp_pending_secret` no key opens stops the rotation at its row, and only its owner could
+replace it); `AccountService.reset_two_factor` answers `False` for it, nothing live reset, and
+writes nothing when none is pending. The route calls it with `pending_only=True` (0.37), which
+never touches a live factor: one switched on after the route's check stays, decided under the
+row's lock, for a live factor goes only with the confirmation. A password reset
 leaves 2FA on, and a new setup from a signed-in session is the way back from a lost
 authenticator too. `/auth/me` answers `totp_enabled` from the store. The setup, the
 confirmation and switching off are behind the app's `demo_guard`, and the service refuses a
