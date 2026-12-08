@@ -10,6 +10,19 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Added
+
+* **at_rest (keksdose): `rotation_command` tells the ring function whether the run writes.**
+  keksdose refuses a run that would re-seal a deployed database under the repository's
+  development ring, and lets `--status` and `--dry-run` look; to know which, it parsed the kit's
+  three flags a second time with a parser of its own. A `ring` function that takes `writes` by
+  keyword (`RingForRun`, new in `at_rest.rotation`) is now called with it: `True` for the run,
+  `False` for `--status` and `--dry-run` (abbreviations included, the command's own reading);
+  `--new-key` asks for no ring, as before. Its `KeyRingError` is the command's exit 1. A function
+  that names no `writes` — one of `**kwargs` alone, or one whose signature Python cannot read — is
+  called with nothing, as on 0.36: no app changes. keksdose passes its `_ring` as it is
+  (`ring=_ring`) and drops `_writes`.
+
 ### Fixed
 
 * **at_rest (keksdose): rotating takes two deploys, and the docs and the command's help say so.**

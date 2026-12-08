@@ -43,7 +43,8 @@ names it in ``held_back`` with the reason, :func:`rotation_command` prints that,
 the seal to ``writes="ring"`` (N+1) rotates the same column list.
 
 :func:`rotation_command` is the command line around it (``--new-key``, ``--status``,
-``--dry-run``), for an app's ``python -m <app>.reencrypt``; :func:`stored_key_problems` is
+``--dry-run``), for an app's ``python -m <app>.reencrypt``, and tells a ring function that takes
+``writes`` whether the run writes (:class:`RingForRun`, 0.37); :func:`stored_key_problems` is
 kastlan's start-up proof that the ring opens what is stored.
 """
 
@@ -51,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
@@ -86,6 +88,7 @@ __all__ = [
     "BATCH",
     "HELD_FOR_ROLLBACK",
     "LEGACY",
+    "RingForRun",
     "Rotation",
     "RotationDatabase",
     "Transaction",
@@ -338,6 +341,45 @@ class RotationDatabase(Protocol):
     async def dispose(self) -> None: ...
 
 
+class RingForRun(Protocol):
+    """A ring function :func:`rotation_command` tells whether the run writes (0.37, keksdose):
+    ``writes`` is ``True`` for the run itself, ``False`` for ``--status`` and ``--dry-run``,
+    which change nothing. keksdose refuses a run that would re-seal a deployed database under
+    the repository's development ring, and still lets both look::
+
+        def ring_for_run(*, writes: bool) -> KeyRing:
+            if writes and not local_database() and key_ring_is_shipped(active_ring_spec(), (DEV_DATA_KEYS,)):
+                raise KeyRingError("KEKSDOSE_DATA_KEYS holds only the repository's keys: …")  # exit 1
+            return active_ring()
+
+    ``writes`` is the command's own reading of its flags, abbreviations included, so the app
+    parses ``argv`` no second time. A function without a ``writes`` parameter is called with
+    nothing, as before.
+    """
+
+    def __call__(self, *, writes: bool) -> KeyRing: ...
+
+
+def _takes_writes(ring: Callable[..., KeyRing]) -> bool:
+    """Whether the app's ring function takes ``writes`` by keyword (:class:`RingForRun`): by that
+    name only, so a function of ``**kwargs`` that passes them on is called with nothing, as
+    before 0.37."""
+    try:
+        parameter = inspect.signature(ring).parameters.get("writes")
+    except TypeError, ValueError:  # a callable whose signature Python cannot read
+        return False
+    return parameter is not None and parameter.kind in {
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    }
+
+
+def _ring_for(ring: Callable[[], KeyRing] | RingForRun, *, writes: bool) -> KeyRing:
+    if _takes_writes(ring):
+        return cast("RingForRun", ring)(writes=writes)
+    return cast("Callable[[], KeyRing]", ring)()
+
+
 def _parser(prog: str | None, variable: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
@@ -409,7 +451,7 @@ async def _command(
 def rotation_command(
     argv: Sequence[str] | None = None,
     *,
-    ring: Callable[[], KeyRing],
+    ring: Callable[[], KeyRing] | RingForRun,
     columns: Callable[[], Iterable[SealedColumn]],
     database: Callable[[], RotationDatabase],
     variable: str,
@@ -440,6 +482,11 @@ def rotation_command(
     value that does not open (the sentence on stderr); **2** a bad flag (argparse's). ``ring``,
     ``columns`` and ``database`` are called only when needed, so ``--new-key`` works with nothing
     configured.
+
+    ``ring`` may take ``writes`` by keyword (:class:`RingForRun`, 0.37): it is told whether this
+    run writes — ``False`` for ``--status`` and ``--dry-run`` — and may refuse only a run that
+    would (a :class:`~eifi1_server_kit.at_rest.KeyRingError`, exit 1). A function that takes
+    nothing is called with nothing, as before.
     """
     args = _parser(prog, variable).parse_args(argv)
     stream = out or sys.stdout
@@ -451,7 +498,7 @@ def rotation_command(
             _command(
                 status=args.status,
                 dry_run=args.dry_run,
-                ring=ring(),
+                ring=_ring_for(ring, writes=not (args.status or args.dry_run)),
                 columns=list(columns()),
                 database=database(),
                 hint=hint,
