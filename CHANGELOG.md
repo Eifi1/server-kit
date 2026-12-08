@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.38.0] (2026-12-08)
+
 ### Added
 
 * **sync (keksdose): the paging helpers take an app's own cursor.** `begin_page`,
@@ -24,7 +26,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `SyncPageCursor` with the id as text, as before. `is_after` puts both sides through
   `page_order`, so a UUID resume compares as the row's text does (it raised a `TypeError`).
   keksdose passes `make_cursor=lambda **kw: WireCursor.model_validate(kw)` and drops
-  `_wire_cursor`; no other app uses the module.
+  `_wire_cursor`. kastlan (pinned at 0.25) calls `begin_page`, `cut_page` and
+  `cursor_at_start` with the default cursor: nothing changes for it.
 
 ### Changed
 
@@ -33,7 +36,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
   clock's error, beat an older client's change, and the row could not be changed until the
   clock caught up. It is `True` now, and the winner is stamped server-now
   (`clamp_stamp(None)`), keksdose's rule (`merge._server_copy_newer`). A stamped upsert,
-  clamped to now, still loses to a future stamp.
+  clamped to now, still loses to a future stamp. kastlan, the other caller (pinned at 0.25),
+  gets the rule when it moves up: its push passes a change's `updated_at` as it came.
 
 ## [0.37.0] (2026-12-08)
 
