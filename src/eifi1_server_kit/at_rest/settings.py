@@ -43,7 +43,10 @@ class AtRestSettings(BaseModel):
 
     #: ``kid:base64key[,kid:base64key…]``, the sealing key first
     #: (:func:`~eifi1_server_kit.at_rest.parse_key_ring`): Secret Manager on a deployment, never a
-    #: deploy literal. Unset on a laptop, :func:`key_ring_spec` answers the development ring.
+    #: deploy literal. Unset on a laptop, :func:`key_ring_spec` answers the development ring. A new
+    #: key goes on AFTER the current one, and first only a deploy later
+    #: (:mod:`~eifi1_server_kit.at_rest.rotation`): every instance must open it before one seals
+    #: with it.
     data_keys: SecretStr | None = None
 
 

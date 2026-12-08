@@ -10,6 +10,19 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Fixed
+
+* **at_rest (keksdose): rotating takes two deploys, and the docs and the command's help say so.**
+  `rotation_command`'s help, the `rotation` and `ring` docstrings and the README described one
+  step: the new key first on the ring, deploy, run. Where instances read the ring when they start
+  (a rolling deploy; Cloud Run's `latest` secret on an instance started after the edit), one on
+  the new ring seals under a key that one still on the old ring cannot open, and that value fails
+  there. The safe order, now in each: add the new key AFTER the current one and deploy (every
+  instance opens it, none seals with it); once every instance runs that, move it FIRST and deploy;
+  run the rotation; take the old key off once `--status` counts none under it. The help prints
+  the steps as a list (`RawDescriptionHelpFormatter`), and `--new-key`'s says where the entry
+  goes. No behaviour changes.
+
 ## [0.36.0] (2026-12-07)
 
 ### Added

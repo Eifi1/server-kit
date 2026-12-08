@@ -2953,12 +2953,22 @@ raise SystemExit(
 )
 ```
 
-**Rotating** is three steps, the middle one the kit's: put a new key FIRST on the ring
-(`python -m garden.reencrypt --new-key`) and keep the old after it, deploy; run the rotation
-(`--status` says what is under which key, `--dry-run` what would move); take the old key off once
-the status counts none under it. The rotation pages by the primary key, each page its own
-transaction, reads only values whose header is not the current key's, and writes back with a
-compare-and-set: a value the app changed meanwhile is kept as written and counted as skipped.
+**Rotating takes two deploys** (keksdose, 0.37), then the kit's run:
+
+1. Add a new key (`python -m garden.reencrypt --new-key`) AFTER the current one, and deploy:
+   every instance opens it, none seals with it yet.
+2. Once every instance runs that ring, move the new key FIRST, the old one after it, and deploy;
+   then run the rotation (`--status` says what is under which key, `--dry-run` what would move).
+3. Take the old key off once the status counts none under it.
+
+Never the new key straight to the front: where instances read the ring when they start — a
+rolling deploy, Cloud Run's `latest` secret on an instance started after the edit — an instance
+on the new ring seals under a key one still on the old ring cannot open, and that value fails
+there (`DecryptionError`; through `RingSeal`, a second factor's 503) until it is replaced.
+
+The rotation pages by the primary key, each page its own transaction, reads only values whose
+header is not the current key's, and writes back with a compare-and-set: a value the app changed
+meanwhile is kept as written and counted as skipped.
 
 ### `eifi1_server_kit.app_routes`
 
