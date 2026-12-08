@@ -10,6 +10,22 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+### Added
+
+* **sync (keksdose): the paging helpers take an app's own cursor.** `begin_page`,
+  `cut_page`, `cursor_at_start` and `page_of` were bound to `SyncPageCursor`, whose `id` is
+  text; keksdose's wire cursor types it as a `uuid.UUID` (a broken id is a 422, and
+  SQLAlchemy's `Uuid` binds only a UUID on SQLite), so it handed its cursor in against the
+  annotation and converted every cursor the kit built back (`pull._wire_cursor`). Now
+  `begin_page` and `page_of` read any cursor of the four fields (`PageCursor`, a
+  `Protocol`), `PageStart.resume` is `tuple[int, object]` with the id as the cursor carries
+  it, and `cut_page`, `cursor_at_start` and `page_of` take `make_cursor=` (a
+  `CursorFactory`), handed the last row's id as `id_of` reads it. Without it they build
+  `SyncPageCursor` with the id as text, as before. `is_after` puts both sides through
+  `page_order`, so a UUID resume compares as the row's text does (it raised a `TypeError`).
+  keksdose passes `make_cursor=lambda **kw: WireCursor.model_validate(kw)` and drops
+  `_wire_cursor`; no other app uses the module.
+
 ## [0.37.0] (2026-12-08)
 
 ### Added

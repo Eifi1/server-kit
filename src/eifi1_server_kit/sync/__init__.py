@@ -38,6 +38,8 @@ from eifi1_server_kit.sync.merge import (
 )
 from eifi1_server_kit.sync.paging import (
     SYNC_PAGE_LIMIT,
+    CursorFactory,
+    PageCursor,
     PageStart,
     begin_page,
     cursor_at_start,
@@ -87,8 +89,10 @@ __all__ = [
     "SYNC_PLAN_LIMIT",
     "SYNC_REJECTED",
     "AfterApplyContext",
+    "CursorFactory",
     "EntityRule",
     "KnowledgeCounter",
+    "PageCursor",
     "PageStart",
     "RuleContext",
     "ScopeRows",
