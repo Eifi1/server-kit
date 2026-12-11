@@ -3687,7 +3687,7 @@ Apps depend on a **published** version — the wheel attached to a tagged GitHub
 never on a path outside their repository (a build must not need anything beside it):
 
 ```sh
-uv add "eifi1-server-kit @ https://github.com/Eifi1/server-kit/releases/download/v0.38.0/eifi1_server_kit-0.38.0-py3-none-any.whl"
+uv add "eifi1-server-kit @ https://github.com/Eifi1/server-kit/releases/download/v0.39.0/eifi1_server_kit-0.39.0-py3-none-any.whl"
 ```
 
 With the image guard, the Resend client, the Paddle client, a router, the sync stamping (`[sync]`, 0.15), a cloud object store (`[gcs]`, `[s3]`, 0.26) the account layer's passkeys and ready tables (`[passkeys]`, `[sql]`, 0.29, with `[fastapi]`) its ready signer and hasher (`[jwt]`, `[bcrypt]`, 0.30) or its two-factor seal and encryption at rest (`[seal]`, 0.32 and 0.34), name the extra: `"eifi1-server-kit[billing,fastapi,images,mail] @ https://…/eifi1_server_kit-<version>-py3-none-any.whl"` (kastlan `[billing,fastapi,images,mail,sync]`, keksdose `[billing,fastapi,images]`, Kurvenschmiede `[billing,fastapi,mail]`). uv writes the two halves apart: the dependency with its extras in `[project] dependencies`, the wheel's URL in `[tool.uv.sources]`:
@@ -3697,7 +3697,7 @@ With the image guard, the Resend client, the Paddle client, a router, the sync s
 dependencies = ["eifi1-server-kit[billing,fastapi,images]"]
 
 [tool.uv.sources]
-eifi1-server-kit = { url = "https://github.com/Eifi1/server-kit/releases/download/v0.38.0/eifi1_server_kit-0.38.0-py3-none-any.whl" }
+eifi1-server-kit = { url = "https://github.com/Eifi1/server-kit/releases/download/v0.39.0/eifi1_server_kit-0.39.0-py3-none-any.whl" }
 ```
 
 **Moving to a new release** (kastlan's 0.51 adoption): edit the URL in `[tool.uv.sources]` —
@@ -4498,7 +4498,9 @@ each module's `__all__`, the signatures and docstrings as written, the `#:` comm
 constants and fields, enum values, and the `value` of a constant that is a plain number,
 string or boolean (0.21) — and writes `dist/server-kit-api.json` (format
 `eifi1-server-kit-api`, version 1), with each module's ui-kit contract and the mail layout
-rendered over synthetic samples in `en` and `de-CH`. `check.sh` runs it right after `uv
+rendered over synthetic samples in `en` and `de-CH` — with the words each sample took, and
+the samples again under two synthetic `MailBrand`s (0.39), which the showcase's designer
+holds its copy of the branded layout to. `check.sh` runs it right after `uv
 build`, so every release attaches it beside the wheel and the showcase pins it the same
 way. A new public module needs an `__all__` and a line in the exporter's `MODULES`; a test
 fails until it has both. Commits follow

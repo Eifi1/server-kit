@@ -16,7 +16,9 @@ hand, so it cannot drift from the code. Format version 1::
         values?: [{name, value}],                # enums
         value?: int | float | str | bool,        # a constant that is a plain literal
         methods?: [{name, signature, doc}]}]}],
-     mails: [{id, title, locale, subject, html}]}
+     mails: [{id, title, locale, subject, html, parts: {lang, intro, body, cta, link, outro}}],
+     branded_mails: [{id, locale, brand: {name, colour, on_colour, logo: {url, width, height} | null,
+       font, button_radius, address: [str], links: {lang: [{label, url}]}}, html}]}
 
 * **members** are each module's ``__all__``, in its order — public names only.
 * **signature** is the code as written: ``pick[T](locale: str | None, texts: Mapping[str,
@@ -41,6 +43,14 @@ hand, so it cannot drift from the code. Format version 1::
 * **mails** are :func:`~eifi1_server_kit.mail.render_mail` over SYNTHETIC sample texts
   ("Ada's Garden Planner", ``example.com``) in ``en`` and ``de-CH``, so the showcase can
   preview the one layout every app's mails share. No real person, product or address.
+* **parts** (0.39) are the words each sample mail's layout took, its placeholders filled:
+  ``render_message(subject=…, **parts)`` is its ``html`` again. The showcase's designer
+  lays them out with the brand a reader is designing.
+* **branded_mails** (0.39) are samples under :class:`~eifi1_server_kit.mail.MailBrand`: every
+  sample mail in every locale under a brand with a logo, an address and links per language,
+  and one under a brand with none of them. ``brand`` is the brand's fields as JSON. The
+  designer's copy of the branded layout is held to these byte for byte. Additive: format
+  version 1 still.
 
 Run ``uv run python scripts/export_api.py [--out PATH]``; the default is
 ``dist/server-kit-api.json``.
@@ -68,7 +78,7 @@ from typing import Any
 import pydantic
 
 import eifi1_server_kit
-from eifi1_server_kit.mail import MailText, render_mail
+from eifi1_server_kit.mail import MailBrand, MailLink, MailLogo, MailText, pick_entry, render_mail
 
 FORMAT = "eifi1-server-kit-api"
 VERSION = 1
@@ -669,16 +679,84 @@ SAMPLE_MAILS: tuple[tuple[str, str, Mapping[str, MailText], str, Mapping[str, An
 MAIL_LOCALES: tuple[str, ...] = ("en", "de-CH")
 
 
+def _parts(locale: str, texts: Mapping[str, MailText], link: str, values: Mapping[str, Any]) -> Json:
+    """The words the layout takes for ``locale``, filled in as :meth:`MailText.render` fills them."""
+    lang, text = pick_entry(locale, texts)
+    intro, body, cta, outro = (part.format_map(values) for part in (text.intro, text.body, text.cta, text.outro))
+    return {"lang": lang, "intro": intro, "body": body, "cta": cta, "link": link, "outro": outro}
+
+
 def sample_mails() -> list[Json]:
     """Each sample rendered through the kit's one layout, in every locale of
-    :data:`MAIL_LOCALES`."""
+    :data:`MAIL_LOCALES`, with the words it took."""
     mails: list[Json] = []
     for mail_id, title, texts, link, values in SAMPLE_MAILS:
         for locale in MAIL_LOCALES:
             message = render_mail(locale, texts, link=link, **values)
             mails.append(
-                {"id": mail_id, "title": title, "locale": locale, "subject": message.subject, "html": message.html}
+                {
+                    "id": mail_id,
+                    "title": title,
+                    "locale": locale,
+                    "subject": message.subject,
+                    "html": message.html,
+                    "parts": _parts(locale, texts, link, values),
+                }
             )
+    return mails
+
+
+#: The sample brands (0.39): one with every part a brand can have — a logo, a typeface with
+#: quotes to escape, an address and links per language — and one with only a name and a
+#: light colour, which takes a dark label. Synthetic, like the mails.
+SAMPLE_BRANDS: tuple[MailBrand, ...] = (
+    MailBrand(
+        name="Ada's Garden Planner",
+        colour="#1d6b46",
+        logo=MailLogo("https://garden.example.com/mail-logo.png", 160, 40),
+        font="'Garden Sans', Arial, Helvetica, sans-serif",
+        button_radius=8,
+        address=("Ada's Garden Planner Ltd", "1 Example Road, Example Town"),
+        links={
+            "de": (
+                MailLink("Impressum", "https://garden.example.com/de/impressum"),
+                MailLink("Datenschutz", "https://garden.example.com/de/datenschutz"),
+            ),
+            "en": (
+                MailLink("Imprint", "https://garden.example.com/imprint"),
+                MailLink("Privacy", "https://garden.example.com/privacy"),
+            ),
+        },
+    ),
+    MailBrand(name="Ada's Garden Planner", colour="#f2c94c", on_colour="#1f2937"),
+)
+
+
+def brand_json(brand: MailBrand) -> Json:
+    """A :class:`MailBrand`'s fields as JSON, every one, so a copy of the layout gets all of them."""
+    logo = brand.logo
+    return {
+        "name": brand.name,
+        "colour": brand.colour,
+        "on_colour": brand.on_colour,
+        "logo": None if logo is None else {"url": logo.url, "width": logo.width, "height": logo.height},
+        "font": brand.font,
+        "button_radius": brand.button_radius,
+        "address": list(brand.address),
+        "links": {lang: [{"label": item.label, "url": item.url} for item in row] for lang, row in brand.links.items()},
+    }
+
+
+def branded_mails() -> list[Json]:
+    """The first brand over every sample in every locale; the second over the first sample in
+    the first locale, which is all its branch of the layout needs."""
+    full, bare = SAMPLE_BRANDS
+    runs = [(full, sample, locale) for sample in SAMPLE_MAILS for locale in MAIL_LOCALES]
+    runs.append((bare, SAMPLE_MAILS[0], MAIL_LOCALES[0]))
+    mails: list[Json] = []
+    for brand, (mail_id, _title, texts, link, values), locale in runs:
+        message = render_mail(locale, texts, link=link, brand=brand, **values)
+        mails.append({"id": mail_id, "locale": locale, "brand": brand_json(brand), "html": message.html})
     return mails
 
 
@@ -693,6 +771,7 @@ def build() -> Json:
         "kit_version": eifi1_server_kit.__version__,
         "modules": [describe_module(name, doc, section) for name, doc, section in MODULES],
         "mails": sample_mails(),
+        "branded_mails": branded_mails(),
     }
 
 

@@ -10,6 +10,34 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.39.0] (2026-12-11)
+
+### Added
+
+* **mail: a company's mail (`MailBrand`).** Every mail had one plain layout: paragraphs, a
+  link and a grey footer, with no logo, no brand colour and no company footer. A
+  `MailBrand(name, colour, on_colour="#ffffff", logo=None, font=…, button_radius=4,
+  address=(), links={})` lays it out as a card 600 px wide: a rule in the brand colour, the
+  logo (`MailLogo(url, width, height)`, an https PNG or JPEG, since Gmail and Outlook show no
+  SVG) or the name, the action as a button in the brand colour, and a footer with the
+  company's address lines and its links per language (`MailLink(label, url)`, picked like a
+  mail's texts). The plain text ends with the same address and links. `use_mail_brand(brand)`
+  once at startup reaches every mail, the kit's own included (sign-in links, the admin's
+  test mail, the legal notices); `render_message`, `MailText.render`, `render_mail` and
+  `test_mail_message` also take `brand=`, which wins. The brand is checked when it is made:
+  `#rrggbb` colours, a button label under 4.5:1 on its fill (a `ValueError` naming the
+  ratio), a font stack of names and commas, corners from 0 to 24 px, a links table that has
+  `de-CH`, `de` or `en`. The body text, the footer and the canvas keep the kit's colours.
+  Without a brand every mail is the 0.38 layout to the byte, so nothing changes for an app
+  that sets none.
+* **The API export: each sample mail's words, and samples under a brand.** Every sample mail
+  in `server-kit-api.json` carries `parts`, the words its layout took
+  (`render_message(subject=…, **parts)` is its html again), and `branded_mails` holds the
+  samples under two synthetic `MailBrand`s, one with a logo, an address and links per
+  language and one with a name alone. The ui-kit showcase's designer lays a mail out under
+  the brand a reader designs, and holds its copy of the layout to these. Additive to format
+  version 1.
+
 ## [0.38.0] (2026-12-08)
 
 ### Added

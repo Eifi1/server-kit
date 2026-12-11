@@ -17,6 +17,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
 import eifi1_server_kit
+from eifi1_server_kit.mail import MailBrand, MailLink, MailLogo, render_message
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -80,11 +81,50 @@ class _Module(_Strict):
     members: list[_Member] = Field(min_length=1)
 
 
+class _Parts(_Strict):
+    lang: str
+    intro: str
+    body: str
+    cta: str
+    link: str
+    outro: str
+
+
 class _Mail(_Strict):
     id: str
     title: str
     locale: str
     subject: str
+    html: str
+    parts: _Parts
+
+
+class _Logo(_Strict):
+    url: str
+    width: int
+    height: int
+
+
+class _Link(_Strict):
+    label: str
+    url: str
+
+
+class _Brand(_Strict):
+    name: str
+    colour: str
+    on_colour: str
+    logo: _Logo | None
+    font: str
+    button_radius: int
+    address: list[str]
+    links: dict[str, list[_Link]]
+
+
+class _BrandedMail(_Strict):
+    id: str
+    locale: str
+    brand: _Brand
     html: str
 
 
@@ -94,6 +134,7 @@ class _Export(_Strict):
     kit_version: str
     modules: list[_Module]
     mails: list[_Mail]
+    branded_mails: list[_BrandedMail]
 
 
 @pytest.fixture(scope="module")
@@ -382,6 +423,46 @@ def test_the_sample_mails_are_synthetic_and_in_both_locales(data: dict[str, Any]
         assert set(re.findall(r'href="https://([^/"]+)', html)) == {"garden.example.com"}
     subjects = {mail["subject"] for mail in mails}
     assert {"Reset your password", "Confirm your new address", "Passwort zurücksetzen"} <= subjects
+
+
+def test_a_sample_mails_parts_are_what_its_layout_took(data: dict[str, Any]) -> None:
+    # The showcase's designer lays the parts out again under a brand: they must be the words
+    # exactly, placeholders filled, in the language the row is written in.
+    for mail in data["mails"]:
+        html, _text = render_message(subject=mail["subject"], **mail["parts"])
+        assert html == mail["html"], (mail["id"], mail["locale"])
+
+
+def _brand(fields: dict[str, Any]) -> MailBrand:
+    logo = fields["logo"]
+    return MailBrand(
+        name=fields["name"],
+        colour=fields["colour"],
+        on_colour=fields["on_colour"],
+        logo=None if logo is None else MailLogo(**logo),
+        font=fields["font"],
+        button_radius=fields["button_radius"],
+        address=fields["address"],
+        links={lang: [MailLink(**item) for item in row] for lang, row in fields["links"].items()},
+    )
+
+
+def test_the_branded_samples_carry_their_whole_brand(data: dict[str, Any]) -> None:
+    # The brand's JSON rebuilds the brand: a field the export forgot would render differently.
+    parts = {(mail["id"], mail["locale"]): mail for mail in data["mails"]}
+    branded = data["branded_mails"]
+    for sample in branded:
+        mail = parts[sample["id"], sample["locale"]]
+        html, _text = render_message(subject=mail["subject"], **mail["parts"], brand=_brand(sample["brand"]))
+        assert html == sample["html"], (sample["id"], sample["locale"])
+    # Both branches of the layout: a logo, an address and links, and a name alone.
+    assert any(sample["brand"]["logo"] and sample["brand"]["links"] for sample in branded)
+    assert any(sample["brand"]["logo"] is None and not sample["brand"]["address"] for sample in branded)
+    # A footer link in each sample's own language: de-CH finds the de row.
+    german = next(s for s in branded if s["locale"] == "de-CH" and s["brand"]["links"])
+    assert ">Impressum</a>" in german["html"] and ">Imprint</a>" not in german["html"]
+    for sample in branded:
+        assert set(re.findall(r'(?:href|src)="https://([^/"]+)', sample["html"])) <= {"garden.example.com"}
 
 
 def test_main_writes_the_file(exporter: ModuleType, data: dict[str, Any], tmp_path: Path, capsys: Any) -> None:
