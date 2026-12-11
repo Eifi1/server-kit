@@ -54,6 +54,12 @@ here; kastlan built its own on the same shape.
   ``send_email``, kastlan's ``account_mailer`` and Staunlabor's ``mailer_for`` as one: only
   ``resend`` named sends, a missing key or sender fails each mail with one log line by its
   kind, a demo address is skipped as sent, and a deployment may refuse the console.
+* **The sender's brand** (0.39): :class:`MailBrand` — the logo, the brand colour and the
+  button's text on it, the font, the button's corners and a footer with the company's
+  address and links — given once at startup (:func:`use_mail_brand`) lays every mail out
+  as a branded card: the kit's own (sign-in links, the admin's test mail, the legal
+  notices) and the app's. Without one, every mail is the plain layout it always was, to
+  the byte.
 """
 
 from __future__ import annotations
@@ -64,8 +70,9 @@ import logging
 import re
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from html import escape
 from typing import TYPE_CHECKING, Final, Literal, Protocol
 
@@ -88,7 +95,10 @@ __all__ = [
     "ConsoleMailer",
     "HtmlMailMessage",
     "MailBackend",
+    "MailBrand",
     "MailConfig",
+    "MailLink",
+    "MailLogo",
     "MailMessage",
     "MailSettings",
     "MailTestResult",
@@ -100,6 +110,7 @@ __all__ = [
     "UnsentMailer",
     "list_unsubscribe_headers",
     "mail_backend",
+    "mail_brand",
     "pick",
     "pick_entry",
     "render_mail",
@@ -107,6 +118,7 @@ __all__ = [
     "reply_to_address",
     "support_address",
     "test_mail_message",
+    "use_mail_brand",
 ]
 
 logger = logging.getLogger("eifi1_server_kit.mail")
@@ -140,6 +152,23 @@ _ONE_CLICK = "List-Unsubscribe=One-Click"
 _IDEMPOTENCY_KEY = re.compile(r"[!-~]{1,256}")
 #: What a Resend error ``name`` looks like (``validation_error``): only such a word is logged.
 _ERROR_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+#: A brand colour as :class:`MailBrand` takes it: ``#rrggbb``, the one form every mail
+#: client reads in an inline style.
+_HEX_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}")
+#: A CSS font stack (``"Frutiger", Arial, sans-serif``): names, commas, quotes, hyphens.
+#: Nothing that ends the declaration or the attribute it is written into.
+_FONT_STACK = re.compile(r"[A-Za-z0-9 ,'\"\-]{1,200}")
+#: The plain layout's footer (``#64748b`` on white is 4.76:1).
+_PLAIN_SMALL = "color:#64748b;font-size:12px"
+#: The branded card's colours, fixed so the text's contrast is the kit's to keep: the body
+#: text (14.7:1 on white), the footer (4.76:1) and the canvas around the card.
+_BRANDED_INK = "#1f2937"
+_BRANDED_MUTED = "#64748b"
+_BRANDED_CANVAS = "#f4f4f5"
+#: The card is 600 px wide with 32 px on each side: a logo is at most this wide.
+_LOGO_MAX_WIDTH = 536
+#: WCAG's minimum for normal text, which the button's label is (1.4.3).
+_TEXT_CONTRAST = 4.5
 
 
 def _language(tag: str) -> str:
@@ -244,6 +273,288 @@ class MailUnsubscribe:
         return None if self.one_click is None else list_unsubscribe_headers(self.one_click)
 
 
+def _linear(channel: int) -> float:
+    value = channel / 255
+    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+
+def _luminance(colour: str) -> float:
+    red, green, blue = (_linear(int(colour[index : index + 2], 16)) for index in (1, 3, 5))
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _contrast(first: str, second: str) -> float:
+    """WCAG 2's contrast ratio of two ``#rrggbb`` colours."""
+    lighter, darker = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _check_colour(value: str, what: str) -> str:
+    if not _HEX_COLOUR.fullmatch(value):
+        raise ValueError(f"{what} is a colour as #rrggbb: {value[:20]!r}")
+    return value.lower()
+
+
+@dataclass(frozen=True, slots=True)
+class MailLogo:
+    """The logo at the top of a branded mail (:class:`MailBrand`).
+
+    ``url`` is an ``https://`` image the app serves itself, a PNG or a JPEG: Gmail and
+    Outlook show no SVG, and a client that loads remote images only over https shows no
+    ``http://`` one. ``width`` and ``height`` are its size in CSS pixels as the mail draws
+    it, at most 536 wide (the card's content): Outlook draws an image without them at its
+    file's size. Serve it at twice that size for a sharp logo on a high-density screen.
+
+    A logo on a transparent background can vanish in a client that darkens mail on its
+    own (Outlook's dark mode, Gmail's app): give the image its own background.
+    """
+
+    url: str
+    width: int
+    height: int
+
+    def __post_init__(self) -> None:
+        if not self.url.startswith("https://") or any(char.isspace() for char in self.url):
+            raise ValueError(f"a mail's logo is an https:// URL with no space: {self.url[:60]!r}")
+        if not 1 <= self.width <= _LOGO_MAX_WIDTH:
+            raise ValueError(f"a mail's logo is 1 to {_LOGO_MAX_WIDTH} pixels wide: {self.width}")
+        if not 1 <= self.height <= _LOGO_MAX_WIDTH:
+            raise ValueError(f"a mail's logo is 1 to {_LOGO_MAX_WIDTH} pixels high: {self.height}")
+
+
+@dataclass(frozen=True, slots=True)
+class MailLink:
+    """One link in a branded mail's footer (:attr:`MailBrand.links`): the imprint, the
+    privacy policy. ``label`` in the table's language, ``url`` http(s)."""
+
+    label: str
+    url: str
+
+    def __post_init__(self) -> None:
+        _check_link(self.url, "a footer link")
+
+
+@dataclass(frozen=True, slots=True)
+class MailBrand:
+    """How a company's mail looks (0.39), for :func:`use_mail_brand` or a ``brand=``.
+
+    The layout is a card on a light grey canvas, 600 px wide: a rule in ``colour`` along
+    its top, the logo (or ``name`` in bold), the greeting and the paragraph, the action as
+    a button filled with ``colour`` and labelled in ``on_colour``, and a footer with the
+    mail's own last line, its unsubscribe line, the company's ``address`` and its
+    ``links``. The plain text gets the footer's address and links too.
+
+    * ``name`` — the company or product, the logo's ``alt`` text.
+    * ``colour`` and ``on_colour`` — ``#rrggbb``. The button's label must read on its fill:
+      under 4.5:1 is a :class:`ValueError` naming the ratio. A brand colour too light for
+      white text takes a dark ``on_colour``, or the darker shade the app's palette already
+      uses for its own buttons (ui-kit's ``--brand`` and ``--brand-contrast``).
+    * ``font`` — a CSS font stack. A mail client has only the fonts installed on the
+      reader's device, so a corporate typeface comes first and a common one after it.
+    * ``button_radius`` — the button's corners in pixels, 0 to 24; Outlook on Windows
+      draws them square whatever this is.
+    * ``address`` — the footer's lines as written, one per line: the company's legal name,
+      its street, its register.
+    * ``links`` — a table per language like a mail's texts (``{"de-CH": (MailLink(…), …),
+      "en": …}``), picked for the mail's language with :func:`pick_entry`'s fallback; it
+      must hold ``de-CH``, ``de`` or ``en``, so every mail finds a row.
+
+    Only ``name`` and ``colour`` are needed. The body text, the footer and the canvas keep
+    the kit's colours, so their contrast does not depend on the brand. Every value is
+    escaped where it is written, a URL as an attribute.
+    """
+
+    name: str
+    colour: str
+    on_colour: str = "#ffffff"
+    logo: MailLogo | None = None
+    font: str = "Arial, Helvetica, sans-serif"
+    button_radius: int = 4
+    address: Sequence[str] = ()
+    links: Mapping[str, Sequence[MailLink]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.name.strip():
+            raise ValueError("a mail's brand has a name")
+        colour = _check_colour(self.colour, "the brand's colour")
+        on_colour = _check_colour(self.on_colour, "the colour on the brand's colour")
+        ratio = _contrast(colour, on_colour)
+        if ratio < _TEXT_CONTRAST:
+            raise ValueError(
+                f"the button's label ({on_colour}) on the brand's colour ({colour}) is {ratio:.2f}:1;"
+                f" a label needs {_TEXT_CONTRAST}:1"
+            )
+        if not _FONT_STACK.fullmatch(self.font):
+            raise ValueError(f"a mail's font is a CSS font stack of names and commas: {self.font[:40]!r}")
+        if not 0 <= self.button_radius <= 24:
+            raise ValueError(f"a mail button's corners are 0 to 24 pixels: {self.button_radius}")
+        links = {key: tuple(row) for key, row in self.links.items()}
+        if links:
+            pick_entry(None, links)  # a KeyError now, not when a mail in another language is sent
+        object.__setattr__(self, "colour", colour)
+        object.__setattr__(self, "on_colour", on_colour)
+        object.__setattr__(self, "address", tuple(self.address))
+        object.__setattr__(self, "links", links)
+
+    def _links_for(self, lang: str) -> tuple[MailLink, ...]:
+        return tuple(pick_entry(lang, self.links)[1]) if self.links else ()
+
+
+_brand: MailBrand | None = None
+
+
+def use_mail_brand(brand: MailBrand | None) -> None:
+    """Lay every mail out with ``brand`` from now on (0.39), once at the app's startup::
+
+        use_mail_brand(MailBrand(name="Acme", colour="#0b5cad", logo=MailLogo(url, 160, 40)))
+
+    It reaches the mails the kit sends itself (the sign-in links, the admin's test mail,
+    the legal notices) as well as the app's own :func:`render_mail`. A ``brand=`` on a call
+    wins over it; ``None`` goes back to the plain layout."""
+    global _brand  # one brand per process, as one app runs in one
+    _brand = brand
+
+
+def mail_brand() -> MailBrand | None:
+    """The brand :func:`use_mail_brand` set, or ``None``."""
+    return _brand
+
+
+def _plain_document(
+    *,
+    subject: str,
+    tag: str,
+    intro: str,
+    body: str,
+    action: tuple[str, str] | None,
+    outro: str,
+    unsubscribe: MailUnsubscribe | None,
+) -> str:
+    content = f"<p>{escape(intro)}</p><p>{escape(body)}</p>"
+    if action is not None:
+        cta, link = action
+        content += f'<p><a href="{escape(link, quote=True)}">{escape(cta)}</a></p>'
+    content += f'<p style="{_PLAIN_SMALL}">{escape(outro)}</p>'
+    if unsubscribe is not None:
+        content += (
+            f'<p style="{_PLAIN_SMALL}">'
+            f'<a href="{escape(unsubscribe.page, quote=True)}">{escape(unsubscribe.label)}</a></p>'
+        )
+    return (
+        f'<!doctype html><html lang="{escape(tag, quote=True)}">'
+        f'<head><meta charset="utf-8"><title>{escape(subject)}</title></head>'
+        f"<body>{content}</body></html>"
+    )
+
+
+def _branded_document(
+    brand: MailBrand,
+    *,
+    subject: str,
+    tag: str,
+    intro: str,
+    body: str,
+    action: tuple[str, str] | None,
+    outro: str,
+    unsubscribe: MailUnsubscribe | None,
+) -> str:
+    font = escape(brand.font, quote=True)
+    if brand.logo is not None:
+        head = (
+            f'<img src="{escape(brand.logo.url, quote=True)}" width="{brand.logo.width}"'
+            f' height="{brand.logo.height}" alt="{escape(brand.name, quote=True)}"'
+            ' style="display:block;border:0;outline:none;text-decoration:none">'
+        )
+    else:
+        head = (
+            f'<span style="font-family:{font};font-size:20px;font-weight:700;color:{_BRANDED_INK}">'
+            f"{escape(brand.name)}</span>"
+        )
+    button = ""
+    if action is not None:
+        cta, link = action
+        corners = f"border-radius:{brand.button_radius}px"
+        button = (
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+            f'<td style="background:{brand.colour};{corners}">'
+            f'<a href="{escape(link, quote=True)}" style="display:inline-block;padding:12px 24px;'
+            f"font-family:{font};font-size:16px;font-weight:600;line-height:1.25;"
+            f'color:{brand.on_colour};text-decoration:none;{corners}">{escape(cta)}</a>'
+            "</td></tr></table>"
+        )
+    small = f"margin:0 0 8px;font-family:{font};font-size:12px;line-height:1.5;color:{_BRANDED_MUTED}"
+    link_style = f"color:{_BRANDED_MUTED}"
+    footer = f'<p style="{small}">{escape(outro)}</p>'
+    if unsubscribe is not None:
+        footer += (
+            f'<p style="{small}"><a href="{escape(unsubscribe.page, quote=True)}" style="{link_style}">'
+            f"{escape(unsubscribe.label)}</a></p>"
+        )
+    if brand.address:
+        footer += f'<p style="{small}">' + "<br>".join(escape(line) for line in brand.address) + "</p>"
+    links = brand._links_for(tag)
+    if links:
+        footer += (
+            f'<p style="{small}">'
+            + " · ".join(
+                f'<a href="{escape(item.url, quote=True)}" style="{link_style}">{escape(item.label)}</a>'
+                for item in links
+            )
+            + "</p>"
+        )
+    table = 'role="presentation" cellpadding="0" cellspacing="0" border="0"'
+    return (
+        f'<!doctype html><html lang="{escape(tag, quote=True)}"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">'
+        f"<title>{escape(subject)}</title></head>"
+        f'<body style="margin:0;padding:0;background:{_BRANDED_CANVAS}">'
+        f'<table {table} width="100%" style="background:{_BRANDED_CANVAS}"><tr>'
+        '<td align="center" style="padding:24px 12px">'
+        f'<table {table} width="600" style="width:100%;max-width:600px;background:#ffffff;'
+        f'border-top:4px solid {brand.colour}">'
+        f'<tr><td style="padding:24px 32px 0">{head}</td></tr>'
+        f'<tr><td style="padding:24px 32px 8px;font-family:{font};font-size:16px;line-height:1.5;'
+        f'color:{_BRANDED_INK}"><p style="margin:0 0 16px">{escape(intro)}</p>'
+        f'<p style="margin:0 0 24px">{escape(body)}</p>{button}</td></tr>'
+        f'<tr><td style="padding:24px 32px">{footer}</td></tr>'
+        "</table></td></tr></table></body></html>"
+    )
+
+
+def _layout(
+    *,
+    subject: str,
+    lang: str,
+    intro: str,
+    body: str,
+    action: tuple[str, str] | None,
+    outro: str,
+    unsubscribe: MailUnsubscribe | None = None,
+    brand: MailBrand | None = None,
+) -> tuple[str, str]:
+    """``(html, text)``: the one layout every mail goes through, branded or plain."""
+    tag = _lang_attribute(lang)
+    chosen = brand if brand is not None else _brand
+    document = _plain_document if chosen is None else partial(_branded_document, chosen)
+    html = document(
+        subject=subject, tag=tag, intro=intro, body=body, action=action, outro=outro, unsubscribe=unsubscribe
+    )
+    separator = _LINK_SEPARATORS.get(_language(tag).lower(), _LINK_SEPARATOR)
+    text = f"{intro}\n\n{body}"
+    if action is not None:
+        cta, link = action
+        text += f"\n\n{cta}{separator}{link}"
+    text += f"\n\n{outro}"
+    if unsubscribe is not None:
+        text += f"\n\n{unsubscribe.label}{separator}{unsubscribe.page}"
+    if chosen is not None:
+        lines = [*chosen.address, *(f"{item.label}{separator}{item.url}" for item in chosen._links_for(tag))]
+        if lines:
+            text += "\n\n" + "\n".join(lines)
+    return html, text
+
+
 def render_message(
     *,
     subject: str,
@@ -254,6 +565,7 @@ def render_message(
     link: str,
     outro: str,
     unsubscribe: MailUnsubscribe | None = None,
+    brand: MailBrand | None = None,
 ) -> tuple[str, str]:
     """``(html, text)`` for a transactional mail: greeting, one paragraph, one link, footer
     (keksdose ``infrastructure/email.py:50``).
@@ -281,29 +593,22 @@ def render_message(
     ``unsubscribe`` (a notification mail, :class:`MailUnsubscribe`) adds a last line after
     the footer, linking its ``page``: escaped and typeset like the action line —
     ``{label}: {page}`` in the text half.
+
+    ``brand`` (0.39, :class:`MailBrand`) lays it out as the company's card; without it the
+    brand :func:`use_mail_brand` set, and without that the plain layout. The text half then
+    ends with the brand's address and links, typeset like the action line.
     """
     _check_link(link, "a mail link")
-    tag = _lang_attribute(lang)
-    content = (
-        f"<p>{escape(intro)}</p><p>{escape(body)}</p>"
-        f'<p><a href="{escape(link, quote=True)}">{escape(cta)}</a></p>'
-        f'<p style="color:#64748b;font-size:12px">{escape(outro)}</p>'
+    return _layout(
+        subject=subject,
+        lang=lang,
+        intro=intro,
+        body=body,
+        action=(cta, link),
+        outro=outro,
+        unsubscribe=unsubscribe,
+        brand=brand,
     )
-    if unsubscribe is not None:
-        content += (
-            f'<p style="color:#64748b;font-size:12px">'
-            f'<a href="{escape(unsubscribe.page, quote=True)}">{escape(unsubscribe.label)}</a></p>'
-        )
-    html = (
-        f'<!doctype html><html lang="{escape(tag, quote=True)}">'
-        f'<head><meta charset="utf-8"><title>{escape(subject)}</title></head>'
-        f"<body>{content}</body></html>"
-    )
-    separator = _LINK_SEPARATORS.get(_language(tag).lower(), _LINK_SEPARATOR)
-    text = f"{intro}\n\n{body}\n\n{cta}{separator}{link}\n\n{outro}"
-    if unsubscribe is not None:
-        text += f"\n\n{unsubscribe.label}{separator}{unsubscribe.page}"
-    return html, text
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,7 +675,13 @@ class MailText:
     outro: str
 
     def render(
-        self, *, link: str, lang: str, unsubscribe: MailUnsubscribe | None = None, **values: object
+        self,
+        *,
+        link: str,
+        lang: str,
+        unsubscribe: MailUnsubscribe | None = None,
+        brand: MailBrand | None = None,
+        **values: object,
     ) -> MailMessage:
         """The mail with ``values`` filled in and the layout of :func:`render_message`;
         ``lang`` is the language this row is written in (its key in the table), so no
@@ -382,7 +693,7 @@ class MailText:
 
         ``unsubscribe`` makes it a notification mail: the footer line, and
         :attr:`MailMessage.headers` from its ``one_click``. Its ``label`` is used as
-        written, never formatted.
+        written, never formatted. ``brand`` as :func:`render_message` takes it.
         """
         subject, intro, body, cta, outro = (
             part.format_map(values) for part in (self.subject, self.intro, self.body, self.cta, self.outro)
@@ -396,6 +707,7 @@ class MailText:
             link=link,
             outro=outro,
             unsubscribe=unsubscribe,
+            brand=brand,
         )
         headers = unsubscribe.headers if unsubscribe is not None else None
         return MailMessage(subject=subject, text=text, html=html, headers=headers)
@@ -408,6 +720,7 @@ def render_mail(
     link: str,
     fallback: Sequence[str] = FALLBACK_LOCALES,
     unsubscribe: MailUnsubscribe | None = None,
+    brand: MailBrand | None = None,
     **values: object,
 ) -> MailMessage:
     """The recipient's mail from a table: :func:`pick_entry` for ``locale``, then
@@ -422,7 +735,7 @@ def render_mail(
         await mailer.send(user.email, message, kind="share_granted")
     """
     lang, text = pick_entry(locale, texts, fallback=fallback)
-    return text.render(link=link, lang=lang, unsubscribe=unsubscribe, **values)
+    return text.render(link=link, lang=lang, unsubscribe=unsubscribe, brand=brand, **values)
 
 
 class AccountNoticeKind(enum.StrEnum):
@@ -556,7 +869,9 @@ _TEST_MAIL_TEXTS: Mapping[str, _TestMailText] = {
 }
 
 
-def test_mail_message(locale: str | None, *, app_name: str, backend: str, sent_at: datetime) -> HtmlMailMessage:
+def test_mail_message(
+    locale: str | None, *, app_name: str, backend: str, sent_at: datetime, brand: MailBrand | None = None
+) -> HtmlMailMessage:
     """The admin's test mail (§9.2.3) in the admin's language, through :func:`pick_entry`'s
     fallback: subject "Test mail from {app}", a body naming the transport and the time
     (UTC, ``2026-10-19 14:05 UTC``). It names no recipient, so the route's log line and
@@ -570,21 +885,17 @@ def test_mail_message(locale: str | None, *, app_name: str, backend: str, sent_a
         return MailTestResult(sent=sent, mail_backend=backend)
 
     ``sent_at`` must be aware; a naive one is a :class:`ValueError`. The answer is an
-    :class:`HtmlMailMessage`: its ``html`` is a ``str``, never ``None``.
+    :class:`HtmlMailMessage`: its ``html`` is a ``str``, never ``None``. It is laid out with
+    the app's brand (:func:`use_mail_brand`, or ``brand``), so it shows what a real mail
+    will look like.
     """
     if sent_at.tzinfo is None or sent_at.utcoffset() is None:
         raise ValueError("sent_at must carry a time zone")
     lang, row = pick_entry(locale, _TEST_MAIL_TEXTS)
     values = {"app": app_name, "backend": backend, "time": sent_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")}
     subject, intro, body, outro = (part.format_map(values) for part in (row.subject, row.intro, row.body, row.outro))
-    tag = _lang_attribute(lang)
-    html = (
-        f'<!doctype html><html lang="{escape(tag, quote=True)}">'
-        f'<head><meta charset="utf-8"><title>{escape(subject)}</title></head>'
-        f"<body><p>{escape(intro)}</p><p>{escape(body)}</p>"
-        f'<p style="color:#64748b;font-size:12px">{escape(outro)}</p></body></html>'
-    )
-    return HtmlMailMessage(subject=subject, text=f"{intro}\n\n{body}\n\n{outro}", html=html)
+    html, text = _layout(subject=subject, lang=lang, intro=intro, body=body, action=None, outro=outro, brand=brand)
+    return HtmlMailMessage(subject=subject, text=text, html=html)
 
 
 # pytest collects a ``test_*`` function an app's test module imports; this one is not a test.
