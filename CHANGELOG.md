@@ -10,6 +10,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ## [Unreleased]
 
+## [0.39.0] (2026-12-11)
+
 ### Added
 
 * **mail: a company's mail (`MailBrand`).** Every mail had one plain layout: paragraphs, a
@@ -28,6 +30,13 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `de-CH`, `de` or `en`. The body text, the footer and the canvas keep the kit's colours.
   Without a brand every mail is the 0.38 layout to the byte, so nothing changes for an app
   that sets none.
+* **The API export: each sample mail's words, and samples under a brand.** Every sample mail
+  in `server-kit-api.json` carries `parts`, the words its layout took
+  (`render_message(subject=…, **parts)` is its html again), and `branded_mails` holds the
+  samples under two synthetic `MailBrand`s, one with a logo, an address and links per
+  language and one with a name alone. The ui-kit showcase's designer lays a mail out under
+  the brand a reader designs, and holds its copy of the layout to these. Additive to format
+  version 1.
 
 ## [0.38.0] (2026-12-08)
 
