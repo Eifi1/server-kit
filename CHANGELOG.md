@@ -42,9 +42,9 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Added
 
-* **sync (keksdose): the paging helpers take an app's own cursor.** `begin_page`,
+* **sync (App A): the paging helpers take an app's own cursor.** `begin_page`,
   `cut_page`, `cursor_at_start` and `page_of` were bound to `SyncPageCursor`, whose `id` is
-  text; keksdose's wire cursor types it as a `uuid.UUID` (a broken id is a 422, and
+  text; App A's wire cursor types it as a `uuid.UUID` (a broken id is a 422, and
   SQLAlchemy's `Uuid` binds only a UUID on SQLite), so it handed its cursor in against the
   annotation and converted every cursor the kit built back (`pull._wire_cursor`). Now
   `begin_page` and `page_of` read any cursor of the four fields (`PageCursor`, a
@@ -53,38 +53,38 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `CursorFactory`), handed the last row's id as `id_of` reads it. Without it they build
   `SyncPageCursor` with the id as text, as before. `is_after` puts both sides through
   `page_order`, so a UUID resume compares as the row's text does (it raised a `TypeError`).
-  keksdose passes `make_cursor=lambda **kw: WireCursor.model_validate(kw)` and drops
-  `_wire_cursor`. kastlan (pinned at 0.25) calls `begin_page`, `cut_page` and
+  App A passes `make_cursor=lambda **kw: WireCursor.model_validate(kw)` and drops
+  `_wire_cursor`. App B (pinned at 0.25) calls `begin_page`, `cut_page` and
   `cursor_at_start` with the default cursor: nothing changes for it.
 
 ### Changed
 
-* **sync (keksdose, Marcel 2026-12-08): an upsert without a stamp wins.** `merge_lww(existing,
+* **sync (App A, Marcel 2026-12-08): an upsert without a stamp wins.** `merge_lww(existing,
   None, …)` compared the stored stamp with server-now, so a stored stamp in the future, a
   clock's error, beat an older client's change, and the row could not be changed until the
   clock caught up. It is `True` now, and the winner is stamped server-now
-  (`clamp_stamp(None)`), keksdose's rule (`merge._server_copy_newer`). A stamped upsert,
-  clamped to now, still loses to a future stamp. kastlan, the other caller (pinned at 0.25),
+  (`clamp_stamp(None)`), App A's rule (`merge._server_copy_newer`). A stamped upsert,
+  clamped to now, still loses to a future stamp. App B, the other caller (pinned at 0.25),
   gets the rule when it moves up: its push passes a change's `updated_at` as it came.
 
 ## [0.37.0] (2026-12-08)
 
 ### Added
 
-* **at_rest (keksdose): `rotation_command` tells the ring function whether the run writes.**
-  keksdose refuses a run that would re-seal a deployed database under the repository's
+* **at_rest (App A): `rotation_command` tells the ring function whether the run writes.**
+  App A refuses a run that would re-seal a deployed database under the repository's
   development ring, and lets `--status` and `--dry-run` look; to know which, it parsed the kit's
   three flags a second time with a parser of its own. A `ring` function that takes `writes` by
   keyword (`RingForRun`, new in `at_rest.rotation`) is now called with it: `True` for the run,
   `False` for `--status` and `--dry-run` (abbreviations included, the command's own reading);
   `--new-key` asks for no ring, as before. Its `KeyRingError` is the command's exit 1. A function
   that names no `writes` — one of `**kwargs` alone, or one whose signature Python cannot read — is
-  called with nothing, as on 0.36: no app changes. keksdose passes its `_ring` as it is
+  called with nothing, as on 0.36: no app changes. App A passes its `_ring` as it is
   (`ring=_ring`) and drops `_writes`.
 
 ### Fixed
 
-* **at_rest (keksdose): rotating takes two deploys, and the docs and the command's help say so.**
+* **at_rest (App A): rotating takes two deploys, and the docs and the command's help say so.**
   `rotation_command`'s help, the `rotation` and `ring` docstrings and the README described one
   step: the new key first on the ring, deploy, run. Where instances read the ring when they start
   (a rolling deploy; Cloud Run's `latest` secret on an instance started after the edit), one on
@@ -95,7 +95,7 @@ entry in the Conventional Commit; this file is assembled from them at release.
   the steps as a list (`RawDescriptionHelpFormatter`), and `--new-key`'s says where the entry
   goes. No behaviour changes.
 
-* **auth, user_admin (keksdose): the admin's two-factor reset drops a setup left pending while
+* **auth, user_admin (App A): the admin's two-factor reset drops a setup left pending while
   2FA is off.** `AccountService.reset_two_factor` returned at once when 2FA was off, and
   `UserAdminService.reset_two_factor` did not even call it: a `totp_pending_secret` no key opens,
   which stops the rotation at its row, could be replaced only by its owner's new setup (or by
@@ -112,8 +112,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Added
 
-* **auth (keksdose): one name may be enough, per app — `AuthDeps(last_name_required=False)`.**
-  keksdose's Simple/Enhanced round lets a person give a first name alone. `name_incomplete(...,
+* **auth (App A): one name may be enough, per app — `AuthDeps(last_name_required=False)`.**
+  App A's Simple/Enhanced round lets a person give a first name alone. `name_incomplete(...,
   last_name_required=True)` and `first_name_of(..., last_name_required=True)` take the choice: with
   `False` only an empty first name is incomplete, and others see the first name whatever the last.
   The knob is a `last_name_required: ClassVar[bool]` on `RegisterRequest`, `ProfileUpdate` and
@@ -128,7 +128,7 @@ entry in the Conventional Commit; this file is assembled from them at release.
   nothing answers as on 0.35.1, with the same 422s (`string_too_short` at `last_name`) and the
   same schema.
 
-* **auth (keksdose): the account's feature level and opt-in areas.** keksdose stores a level
+* **auth (App A): the account's feature level and opt-in areas.** App A stores a level
   (`simple` | `enhanced`) and areas (shopping, assets, tax) per account; the kit has the
   mechanism, the words stay the app's (ui-kit 0.71's `FeatureProvider` reads them).
   `auth.sql.FeatureColumns`: `feature_level` String(16) and `feature_areas` JSON (JSONB on
@@ -146,17 +146,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 ### Fixed
 
-* **at_rest (keksdose): `sealed_columns` walks a schema with a foreign-key cycle without a
+* **at_rest (App A): `sealed_columns` walks a schema with a foreign-key cycle without a
   warning.** It walked `metadata.sorted_tables`, which SQLAlchemy cannot order when foreign keys
-  form a cycle (keksdose's budgets and users) and says so with a `SAWarning` ("Cannot correctly
-  sort tables"); keksdose silenced it around the call. The answer was sorted by table and column
+  form a cycle (App A's budgets and users) and says so with a `SAWarning` ("Cannot correctly
+  sort tables"); App A silenced it around the call. The answer was sorted by table and column
   name anyway, so the walk now takes the tables as declared: the same list, no warning.
 
 ## [0.35.0] (2026-12-04)
 
 ### Added
 
-* **at_rest (keksdose): `RingSeal(ring, writes="secret_box")`, the release that reads both and
+* **at_rest (App A): `RingSeal(ring, writes="secret_box")`, the release that reads both and
   still writes the box's `enc:v1:`.** The first `ring:v1:` value a ring-sealing release writes is
   one the release before cannot open, so a rollback past the switch lost that account's second
   factor. `writes` (`SealWrites`: `"ring"`, the default and the behaviour so far, or
@@ -165,9 +165,9 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `SecretBox` of the release before; N+1 writes `ring:v1:`, which N still opens. With no
   `SecretBoxFormat` on the ring, `"secret_box"` refuses to seal (`SecretKeyMissingError`, the
   two-factor routes' 503) rather than write anything else. The README's "Adopting encryption at
-  rest" has keksdose's recipe.
+  rest" has App A's recipe.
 
-* **at_rest (keksdose, Marcel): the rotation holds back a column whose seal still writes the
+* **at_rest (App A, Marcel): the rotation holds back a column whose seal still writes the
   box's `enc:v1:`.** Release N's rule — the TOTP columns are not rotated, or their `ring:v1:`
   values are lost to a rollback to the release before — was the README's alone. `SealedColumn`
   takes `writes` (`SealWrites`, now in `at_rest.ring`; an unknown value is a `ValueError`), and
@@ -180,48 +180,48 @@ entry in the Conventional Commit; this file is assembled from them at release.
   that flip is also the emergency rotation in release N, giving up the rollback to the release
   before.
 
-* **metrics (keksdose): `record_missed_job(name)`, a run the scheduler dropped.** keksdose counted
+* **metrics (App A): `record_missed_job(name)`, a run the scheduler dropped.** App A counted
   APScheduler's `EVENT_JOB_MISSED` as `outcome="missed"` on `<namespace>.job.runs` through the
   kit's private `_record_job`, and pinned that name in a test: `track_job` measures a run that
-  happened, and a missed one never starts. The public call records what keksdose recorded — the
+  happened, and a missed one never starts. The public call records what App A recorded — the
   counter, a duration of 0 s, the last success left alone — inert while metrics are off and never
-  raising. keksdose's `metrics.record_missed_job` calls it (or goes) and its test drops the pin.
+  raising. App A's `metrics.record_missed_job` calls it (or goes) and its test drops the pin.
 
-* **version.router (keksdose): `name` and `description` on `health_router` and `version_router`,
-  so an app's OpenAPI document stays its own.** keksdose kept its `/version` because the kit's
+* **version.router (App A): `name` and `description` on `health_router` and `version_router`,
+  so an app's OpenAPI document stays its own.** App A kept its `/version` because the kit's
   endpoint is `version_info`: another operation id (`version_info_api_v1_version_get`) and summary
   in the document its client types are generated from. `name` is the endpoint's name (the
   operation id `<name>_<path>_get`, the summary), `description` the operation's (`None`: none;
   the defaults `HEALTH_DESCRIPTION` and `VERSION_DESCRIPTION`). With `health_router(version=…,
-  description=None)` and `version_router(…, name="version")` keksdose's document is the same to
-  the byte: a test builds keksdose's own routes and models beside the kit's and compares them.
+  description=None)` and `version_router(…, name="version")` App A's document is the same to
+  the byte: a test builds App A's own routes and models beside the kit's and compares them.
   The routers are the `fastapi` extra's, imported from the submodule —
   `from eifi1_server_kit.version.router import health_router, version_router` — and not from
   `eifi1_server_kit.version`, which stays layer 1 (Pydantic and the standard library).
 
-* **settings (keksdose): `is_deployed` takes `local_origins` and `blank_url`, the two places
-  keksdose's `app_base_url_is_remote` reads a URL otherwise.** keksdose counts only this machine
+* **settings (App A): `is_deployed` takes `local_origins` and `blank_url`, the two places
+  App A's `app_base_url_is_remote` reads a URL otherwise.** App A counts only this machine
   as a laptop — a private address, a `.local` name and a dotless machine name are a deployment
   (a self-install on a server at home is one nobody watches) — and an empty URL as a laptop; the
-  kit counted the first three as a laptop and the empty URL as a deployment, so keksdose kept its
+  kit counted the first three as a laptop and the empty URL as a deployment, so App A kept its
   own property for `check_startup` and its engine's `hide_parameters`. `local_origins`
   (`LocalOrigins`: `"private_network"`, `origin_is_local` as before, or `"this_machine"`:
   `localhost` and `.localhost`, loopback, `0.0.0.0`/`::`) and `blank_url` (`BlankUrl`:
   `"deployed"` as before, or `"local"`) make each difference a choice;
-  `is_deployed(url, local_origins="this_machine", blank_url="local")` answers keksdose's table
-  (`test_jwt_secret_gate.py`) unchanged. Beyond it, two kinds of answer move towards "deployed":
+  `is_deployed(url, local_origins="this_machine", blank_url="local")` answers App A's table
+  (its JWT-secret gate test) unchanged. Beyond it, two kinds of answer move towards "deployed":
   Cloud Run's variables count besides the URL (`environ={}` keeps the URL alone), and a value set
-  but unreadable (`keksdose.app` without its scheme), which its reading called a laptop, is a
-  deployment either way. Three move towards a laptop, which keksdose's exact set (`localhost`,
+  but unreadable (a bare domain without its scheme), which its reading called a laptop, is a
+  deployment either way. Three move towards a laptop, which App A's exact set (`localhost`,
   `127.0.0.1`, `0.0.0.0`, `::1`) called a deployment: a name under `.localhost`
   (`http://app.localhost:5174`; `localhost.` with its root dot too), any other loopback address
   (`http://127.0.0.2:8000`, the rest of 127.0.0.0/8) and `::` (`http://[::]:8000`) — each reached
-  from this machine alone, like the four keksdose counted (RFC 6761 for `.localhost`), so a
+  from this machine alone, like the four App A counted (RFC 6761 for `.localhost`), so a
   placeholder secret there is no more exposed than on `localhost`. An unknown value is a
   `ValueError`. The defaults are unchanged.
 
-* **request_log (keksdose): the options keksdose's own line needs, so it can drop its copy.**
-  keksdose kept `infrastructure/request_logger.py` and took only `redact_query` and `redact_body`:
+* **request_log (App A): the options App A's own line needs, so it can drop its copy.**
+  App A kept its own request logger and took only `redact_query` and `redact_body`:
   the kit's line wrote the route's template and never the address, rated a 4xx and a slow request
   INFO and logged no traceback, and read its switches once. `RequestLogMiddleware` gains
   `path=True` (the line's `path`, the path as sent, named by the `message`) with `content_paths`
@@ -229,87 +229,87 @@ entry in the Conventional Commit; this file is assembled from them at release.
   template however the path is spelt, a request no route matches included; `…/{token}/all` kept
   apart); `client=True` (the peer's address as `client`); `errors=True` (the class of the
   `Exception` the app raised as `error`, and `log_lines` logs its traceback; a cancel names none,
-  under Fixed); `client_errors=True`, `slow_after` and `error_severity="raised"` for keksdose's
+  under Fixed); `client_errors=True`, `slow_after` and `error_severity="raised"` for App A's
   severity (every 4xx and anything slower a WARNING, an ERROR only when the app raised); and
   `enabled`, `query`, `body` and `client` as `Switch`es, a bool or a function read on every
-  request. `log_lines(logger, message=access_message)` writes keksdose's shape,
+  request. `log_lines(logger, message=access_message)` writes App A's shape,
   `GET /api/v1/x?q=*** -> 200 12.3ms client=… err=… body=…`. All off by default: an app that
   passes none writes the line as before, but for a cancelled request (under Fixed).
-  keksdose passes its settings, `_CONTENT_PATHS` as three templates, `{"q", "payee", "memo"}` and
+  App A passes its settings, `_CONTENT_PATHS` as three templates, `{"q", "payee", "memo"}` and
   `_UNLOGGED_BODY_PATHS` (README) and deletes the rest; its method prints as `OTHER` when no route
   can have it, a body as the route read it (`<N bytes, not read>` when the route never did), and a
   control character in a path as `%XX`.
 
-* **database (keksdose): jobs on the app's own engine, and the request's session without
-  `app.state.database`.** keksdose kept its `background_session`, `release_for_long_wait`,
+* **database (App A): jobs on the app's own engine, and the request's session without
+  `app.state.database`.** App A kept its `background_session`, `release_for_long_wait`,
   `get_db_session` and `commit_boundary`: the kit's job session built its engine from the
-  settings, past keksdose's `create_engine` (its SQLite PRAGMAs and busy timeout, its Cloud SQL
+  settings, past App A's `create_engine` (its SQLite PRAGMAs and busy timeout, its Cloud SQL
   socket, its `hide_parameters` rule, and the guard its tests put on that function), and the
-  kit's request dependencies read `app.state.database`, which keksdose's module-level factory,
+  kit's request dependencies read `app.state.database`, which App A's module-level factory,
   rebound per test, is not. `background_session(engine_factory=…, prepare=…)` builds the job's
   engine with the app's function, looked up when the job starts, and runs `prepare` on the new
-  session first (keksdose's RLS bypass); the block disposes the engine and
+  session first (App A's RLS bypass); the block disposes the engine and
   `release_for_long_wait` lets its connection go, as with the settings, which still work as
   before (`prepare` too). `database.dependencies.session_dependencies(sessions)` →
   `SessionDependencies`: `db_session`, `commit_boundary`, `request_unit_of_work` and
   `request_session` over the app's own session factory, asked on every request.
 
-* **assistant (keksdose): the service and the routes can answer as keksdose's did.** keksdose took
+* **assistant (App A): the service and the routes can answer as App A's did.** App A took
   the corpus, Gemini and the price book (0.34) and kept its service, router and wire, because the
   kit's would change what its users and its API see. Each difference is an option now, the kit's
   behaviour the default: `AssistantService(fill_empty_answers=False)` stores an empty answer as the
   model gave it (the kit's: `texts.no_match`, not answered); `AssistantService(coded_refusals=False)`
-  answers a refusal with its status and sentence alone, `{"detail": …}`, as keksdose's
+  answers a refusal with its status and sentence alone, `{"detail": …}`, as App A's
   `HTTPException`s did — `AssistantError(…, coded=False)`, whose code stays on the exception, and
   `contract_error_response` leaves out the code and `extra` of any refusal whose `coded` is false;
   `AssistantDeps(locale_max_length=None)` takes a thread's `?locale=` of any length (the kit's: 10,
   a longer one a 422); and `AssistantWire.ask_body` is the body `POST /ask` reads, an app's subclass
-  of `AssistantAsk` (keksdose's holds `locale` to 8 characters).
+  of `AssistantAsk` (App A's holds `locale` to 8 characters).
 
-* **assistant (keksdose): its OpenAPI document and its answers stay its own.** keksdose's port
+* **assistant (App A): its OpenAPI document and its answers stay its own.** App A's port
   onto 0.35.0.dev1's service, routes and wire worked, but its document — its client types are
   generated from it — and a few answers moved. Each is an option now, the kit's default unchanged
   (a test pins the default document as 0.35.0.dev1 built it): `AssistantStatusBase`, the status
-  without `ai`, which keksdose's `data_*` status subclasses (the service fills `ai` only into an
-  `AssistantStatus`); `AssistantWire.link`, the class `link_for` builds, so keksdose's own
+  without `ai`, which App A's `data_*` status subclasses (the service fills `ai` only into an
+  `AssistantStatus`); `AssistantWire.link`, the class `link_for` builds, so App A's own
   `AssistantLink`, named by its message model, carries its description into the document;
   `AssistantService.offered(user)`, the status's `enabled` (the switch, a refused demo session),
-  which keksdose's `status_extra` asks instead of repeating the rule; and
+  which App A's `status_extra` asks instead of repeating the rule; and
   `AssistantService(log_model_failures=False)`, a failed model answered from the corpus without
-  the kit's WARNING (keksdose records its metric alone). On the routes: `AssistantDeps.operations`
+  the kit's WARNING (App A records its metric alone). On the routes: `AssistantDeps.operations`
   (`AssistantOperations` of `AssistantOperation(name, description=None)` for `status`,
   `list_threads`, `read_thread`, `ask` and `delete_thread`), each route's name — its operation id
   and summary — and description, the kit's by default (the endpoints lost their docstrings, which
   FastAPI would put in place of a `None`); `AssistantDeps.after_status`, the app's own router put
-  right after `GET /status` under the kit's prefix, tags and guards, where keksdose's
+  right after `GET /status` under the kit's prefix, tags and guards, where App A's
   `PUT /data-consent` sat in its document; and a `toolkit` dependency may answer a function of the
-  validated body (`wire.ask_body`) instead of a `Toolkit`, so keksdose's tools write their
+  validated body (`wire.ask_body`) instead of a `Toolkit`, so App A's tools write their
   headlines in the ask's `locale` without declaring the body under the kit's parameter name —
   which also read it twice, a malformed body's errors listed twice in the 422. With
   `operations`, `after_status`, `wire` (its status on `AssistantStatusBase`, its `link`, its
-  `ask_body`) and `locale_max_length=None`, keksdose's document is the same to the byte — a test
-  builds keksdose's own routes and models beside the kit's and compares them —, and with the
-  service's three switches off its answers are its own. One thing moves for keksdose and stays: a
-  thread's `last_message_at` is the answer's time, where keksdose's was the question's.
+  `ask_body`) and `locale_max_length=None`, App A's document is the same to the byte — a test
+  builds App A's own routes and models beside the kit's and compares them —, and with the
+  service's three switches off its answers are its own. One thing moves for App A and stays: a
+  thread's `last_message_at` is the answer's time, where App A's was the question's.
 
 ### Changed
 
-* **version: the wire shapes write keksdose's schemas into the OpenAPI document.**
-  `HealthResponse.status` is required in an answer's schema, without a default (keksdose's
+* **version: the wire shapes write App A's schemas into the OpenAPI document.**
+  `HealthResponse.status` is required in an answer's schema, without a default (App A's
   `status: str`), while `HealthResponse(version=…)` still builds with `"ok"`; `HealthResponse`,
   `VersionResponse`, `ChangelogVersion` and `ChangelogSection` carry no description in the
   document (their docstrings stay in the code); `VERSION_DESCRIPTION` breaks its line where
-  keksdose's does. No answer changes. **Kurvenschmiede**, the one app on `health_router`, sees its
+  App A's does. No answer changes. **App C**, the one app on `health_router`, sees its
   document's `HealthResponse` lose its description and list `status` as required without
-  `"default": "ok"`; kastlan and Staunlabor answer `/health` themselves, and no app mounts
+  `"default": "ok"`; App B and Staunlabor answer `/health` themselves, and no app mounts
   `version_router` yet.
 
 * **assistant: `POST /assistant/ask` signs in and reads its body before the switch.** The switch
   was a route dependency, checked first: a switched-off install answered an anonymous ask 404
-  where keksdose's own answered 401, and a malformed body 404 where it answered 422. It is
+  where App A's own answered 401, and a malformed body 404 where it answered 422. It is
   checked once the user and the body are resolved, so the order is 401, 422, then 404 — then the
   `ask_guards` (402) and the toolkit, as before; a lapsed account's ask while off is still the
-  404. No app mounts the kit's assistant routes yet (kastlan's port is paused); the README
+  404. No app mounts the kit's assistant routes yet (App B's port is paused); the README
   described the switch first, and now describes this order.
 
 ### Fixed
@@ -328,7 +328,7 @@ entry in the Conventional Commit; this file is assembled from them at release.
   before the answer and its status after it: `CLIENT_CLOSED_REQUEST` moves to `request_log`, and
   `metrics` re-exports it. **Who it reaches**: no app runs the kit's middleware yet. Staunlabor
   keeps its own `staunlabor/request_log.py` (with the same `500` written in a `finally`, its own to
-  fix), Kurvenschmiede and kastlan write no request line through it, and keksdose, moving to it
+  fix), App C and App B write no request line through it, and App A, moving to it
   with this release, wrote no line for a cancelled request; the kit's writes `-> 499` at INFO. An
   app that adopts it from here on counts a closed tab as no 5xx.
 
@@ -352,33 +352,33 @@ entry in the Conventional Commit; this file is assembled from them at release.
 - **`dependency_check` finds the repository's top level from a worktree's pre-push.** git
   hands a hook `GIT_DIR`, and a `GIT_DIR` without `GIT_WORK_TREE` makes
   `git rev-parse --show-toplevel` answer the directory it is asked in: a uv project in
-  `backend/` then found no `package-lock.json`, no alert counted as fixed on the branch, and
-  the push was refused although the same check run by hand passed (Kurvenschmiede's release
+  a subdirectory then found no `package-lock.json`, no alert counted as fixed on the branch, and
+  the push was refused although the same check run by hand passed (App C's release
   push from a worktree). The new `top_level(project)` first asks git with `GIT_DIR`,
   `GIT_WORK_TREE` and `GIT_INDEX_FILE` unset, the rule shared-workflows' commit check
-  follows; a set `GIT_WORK_TREE` is trusted as before. Kurvenschmiede can drop the
+  follows; a set `GIT_WORK_TREE` is trusted as before. App C can drop the
   `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE` in its `.husky/pre-push`.
 
 ## [0.34.1] (2026-12-02)
 
 ### Fixed
 
-* **legal.sql (Kurvenschmiede): `LegalChangeMailColumns.sent_at` puts no default into the
+* **legal.sql (App C): `LegalChangeMailColumns.sent_at` puts no default into the
   database.** 0.34.0 gave it `server_default=now()` "for a raw insert" beside `default=utc_now`, so
-  an app that decides every default in its model and none in the database (Kurvenschmiede since
+  an app that decides every default in its model and none in the database (App C since
   its migration `0025`, with a test over every revision) had to write a migration for it and then
   override the column to take it off again; the README's "Alembic finds nothing to change" was
   wrong for it. The store writes `sent_at` itself on every record, and an ORM insert gets
-  `utc_now`, so nothing changes for a kit caller. keksdose's and kastlan's own `DEFAULT now()`,
+  `utc_now`, so nothing changes for a kit caller. App A's and App B's own `DEFAULT now()`,
   from their migrations, may stay: neither compares server defaults. A test now finds every
   public column mixin of the kit and holds it to the rule: a database default only where a
   writer outside the kit needs one — `FeedbackReplyColumns`' `kind` and `created_at`, which
-  keksdose's and kastlan's feedback loops leave out of their raw `INSERT`s. Kurvenschmiede drops
-  its `sent_at` override in `domain/models/legal_change.py`.
+  App A's and App B's feedback loops leave out of their raw `INSERT`s. App C drops
+  its `sent_at` override in its legal-change model.
 
-* **notifications.settings_router (Kurvenschmiede): the unsubscribe window may be the app's, and
+* **notifications.settings_router (App C): the unsubscribe window may be the app's, and
   its 429 names the wait.** The window lived in the router, one per router and so per process for
-  an app that builds its routers at import: a test suite could not empty it, and Kurvenschmiede
+  an app that builds its routers at import: a test suite could not empty it, and App C
   turned it off (`unsubscribe_limit=None`) for a guard of its own. `NotificationSettingsDeps`
   takes `unsubscribe_window`, the app's window read per request (`lambda request:
   request.app.state.auth_limiters.unsubscribe`), so it lives and is reset with the app's other
@@ -386,41 +386,41 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `ThrottledError` (`Retry-After`, `{"detail": …}`, no code), its sentence now naming the seconds
   the header says ("Too many unsubscribe requests — please try again in N seconds.") where it said
   "in a moment"; `unsubscribe_throttled` takes the app's (a string, or a function of the
-  seconds). Kurvenschmiede deletes `_limit` and `unsubscribe_limit=None` in
-  `adapters/api/notifications_router.py` and passes its window and sentence instead.
+  seconds). App C deletes `_limit` and `unsubscribe_limit=None` in
+  its notifications router and passes its window and sentence instead.
 
-* **demo.router (Kurvenschmiede): an app's own answer models type-check.** `DemoSessionDeps`'
+* **demo.router (App C): an app's own answer models type-check.** `DemoSessionDeps`'
   `token_model` and `me_model` were typed as the kit's `TokenResponse[Any]` and `UserResponse`, so
-  a model the app writes out rather than subclasses (Kurvenschmiede's, for its frontend's mirror
+  a model the app writes out rather than subclasses (App C's, for its frontend's mirror
   test) needed `# type: ignore[arg-type]` on both. They are `type[BaseModel]` now, defaults
   unchanged; what the narrower type promised is checked when the router is built instead: a
   `token_model` without `access_token`, `refresh_token`, `user` or `expires_at` (which the route
   writes, and a model without would silently drop) is a `TypeError`. A test module mypy checks
-  builds the deps from spelled-out models with no ignore. Kurvenschmiede deletes the two
-  `# type: ignore[arg-type]` in `adapters/api/demo_router.py`.
+  builds the deps from spelled-out models with no ignore. App C deletes the two
+  `# type: ignore[arg-type]` in its demo router.
 
-* **auth.router (Kurvenschmiede): an app's own answer models type-check in `AuthDeps` too.**
+* **auth.router (App C): an app's own answer models type-check in `AuthDeps` too.**
   `me_model`, `token_model` and `challenge_model` were typed as the kit's `UserResponse`,
-  `TokenResponse[Any]` and `PasswordChangeChallenge`, so the models Kurvenschmiede writes out for
+  `TokenResponse[Any]` and `PasswordChangeChallenge`, so the models App C writes out for
   its mirror test needed `# type: ignore[arg-type]` (or would under mypy, as its `me_model`). They
   are `type[BaseModel]` now, defaults unchanged, and what the narrower types promised is checked
   when the router is built: a `token_model` without `access_token`, `refresh_token` or `user`
   (every session answer writes them), or a `challenge_model` without `challenge_token` or
   `requires_password_change` (the field a client narrows `/auth/login`'s answer on), is a
   `TypeError`. A test module mypy checks builds the deps from spelled-out models with no ignore.
-  Kurvenschmiede deletes the two `# type: ignore[arg-type]` in `accounts.py`.
+  App C deletes the two `# type: ignore[arg-type]` in its accounts module.
 
 ## [0.34.0] (2026-12-02)
 
 ### Changed
 
-* **database.schema (Kurvenschmiede): a refusing `check_schema` waits as long as the database
+* **database.schema (App C): a refusing `check_schema` waits as long as the database
   takes, and says when there is none to reach.** `timeout` defaults to unbounded with
   `refuse=True` (5 s advisory, as before): a cold database that answers slowly is the very case a
   refusing check is for, and 5 s let such a boot go on and serve it stale. A database it cannot
   reach is still not knowing — the boot goes on (Marcel: the app works on without its database) —
   but is said at WARNING when refusing, by the error's class only (its text may carry the URL);
-  before, it was skipped without a word. Kurvenschmiede's own probe in front of the check goes.
+  before, it was skipped without a word. App C's own probe in front of the check goes.
 
 * **app_routes: the kit's own routers are `DeferredRouter`s, so an app that mounts them builds
   each of their routes once.** `auth_router`, `invitations_admin_router`, `account_jobs_router`,
@@ -443,7 +443,7 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `NewSubscription`) and `billing.service` (`BillingService`, `PlanGrant`, `PlanState`,
   `send_billing_notices` → `NoticeRun`, `billing_writes`, `BUYER_PREFIX`) need neither FastAPI
   nor SQLAlchemy. `billing.router` (the `fastapi` extra): `billing_router(BillingDeps(…))` with
-  the seven `/billing` routes and, with `in_app_cancel`, kastlan's `POST /billing/cancel` and
+  the seven `/billing` routes and, with `in_app_cancel`, App B's `POST /billing/cancel` and
   `POST /billing/resume`; `billing_webhook_router` (`POST /webhooks/{provider}`, one
   transaction); `billing_admin_router` (`GET /admin/plans`, and with `plan_target` the plan
   change). Each a `DeferredRouter`, with the apps' paths, shapes, codes and endpoint names; one
@@ -451,15 +451,15 @@ entry in the Conventional Commit; this file is assembled from them at release.
   service's); a payer without a row is 503 `billing_not_configured`; the overview's currency is
   the subscription's first. `billing.sql` (the `sql` extra): `SubscriptionColumns`,
   `UserPayerColumn`, `BuyerColumn`, `BillingEventColumns` as column mixins whose tables the app
-  names (keksdose's columns: Alembic finds no change; Kurvenschmiede widens three words), and
+  names (App A's columns: Alembic finds no change; App C widens three words), and
   `SqlSubscriptionStore`, `SqlBillingEventStore`, `SqlBillingNoticeStore` (the claim is
   `FOR UPDATE SKIP LOCKED`). `billing.testing` gains in-memory stores and the three ports'
-  contract suites; `billing` gains kastlan's two shapes, `PayerPlanOut` (`current`) and
+  contract suites; `billing` gains App B's two shapes, `PayerPlanOut` (`current`) and
   `BillingStatusWithStanding`. The README says per app what it deletes and calls instead.
 
 * **metrics (round C of the kit inventory): OpenTelemetry metrics pushed over OTLP/HTTP, the
-  `otel` extra.** keksdose's `infrastructure/metrics.py`, its generic part. `MetricsSettings`
-  (keksdose's eight `metrics_*` settings, the headers a `SecretStr`, percent-decoded by
+  `otel` extra.** App A's metrics module, its generic part. `MetricsSettings`
+  (App A's eight `metrics_*` settings, the headers a `SecretStr`, percent-decoded by
   `parse_otlp_headers`), `setup_metrics(settings, namespace=…)` (off by default and without an
   exporter; a test's `reader`; not OpenTelemetry's global provider, so FastAPI 0.15x's own HTTP
   metrics stay off instead of counting every request twice), `flush_metrics`, `shutdown_metrics`,
@@ -475,13 +475,13 @@ entry in the Conventional Commit; this file is assembled from them at release.
   shared by the request log and the metrics.
 
 * **at_rest (round C of the kit inventory, Marcel's decision of 2026-12-01): encryption at rest,
-  Kurvenschmiede's key ring with ids and rotation.** `KeyRing` / `parse_key_ring` seal with the
+  App C's key ring with ids and rotation.** `KeyRing` / `parse_key_ring` seal with the
   first key and open with any, AES-256-GCM with the key id and a context (`table.column`, or a
-  row's own) in the associated data, in Kurvenschmiede's bytes envelope or the same as text
-  (`ring:v1:<kid>:…`); its stored values and `KURVENSCHMIEDE_DATA_KEYS` read unchanged.
+  row's own) in the associated data, in App C's bytes envelope or the same as text
+  (`ring:v1:<kid>:…`); its stored values and its `<APP>_DATA_KEYS` read unchanged.
   `AtRestSettings`, `key_ring_spec`, `key_ring_problems` (for `check_startup`: a deployment on a
   shipped, patterned or reused key does not start) and `key_ring_is_shipped`. The ways onto it,
-  `at_rest.formats`: `PrefixedAesGcm` and `derive_key` (kastlan's `enc1:` values and `KENC1`
+  `at_rest.formats`: `PrefixedAesGcm` and `derive_key` (App B's `enc1:` values and `KENC1`
   files), `SecretBoxFormat` (the seal's `enc:v1:`), `RingSeal` (the ring as the account layer's
   `SecretSeal`). With the `sql` extra: `at_rest.sql` — `EncryptedText`, `EncryptedJson`,
   `EncryptedBytes` on `bytea` or `text`, SQL comparison refused, `sealed_columns`,
@@ -492,18 +492,18 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 * **database.testing: `postgres_database` drops the tables a test built, and empties on one
   engine per worker.** A table the models do not declare is dropped before the emptying:
-  Kurvenschmiede's `test_errors` builds an `alembic_version`, and the next test in the worker
+  App C's `test_errors` builds an `alembic_version`, and the next test in the worker
   booted against it (an EMPTIED one would be no better: it reads as "never migrated", which the
   refusing schema check refuses). A table a suite builds on purpose belongs in
   `postgres_metadata`. And the emptying no longer opens an engine, a connection and an event loop
-  per test (Kurvenschmiede measured 91 ms a test against 82 with its own fixture): one engine and
+  per test (App C measured 91 ms a test against 82 with its own fixture): one engine and
   one connection per worker, on an `asyncio.Runner` of the plugin's own that runs only between
   tests and is never the thread's current loop — an asyncpg connection belongs to the loop that
   opened it, and no test's loop ever touches this one. One idle connection per worker for the
   run, pinged before each use, disposed before the database is dropped.
 * **dev_switch, settings: a machine's name without a dot is a local origin.** `origin_is_local`
   (and so `is_deployed`) counted `http://bench-laptop:5175` as a public origin, so a developer
-  reaching the dev server by the machine's name booted as a deployment; Kurvenschmiede keeps it a
+  reaching the dev server by the machine's name booted as a deployment; App C keeps it a
   laptop's (its `app_base_url_is_public`) and asked the kit to. Only a LAN resolves such a name
   (the hosts file, mDNS, the search domain), as only a LAN reaches a private address, which was
   local already. Still not local, because the internet may answer for them: a number (a browser
@@ -514,22 +514,22 @@ entry in the Conventional Commit; this file is assembled from them at release.
 * **limiter: `EdgeSettings.edge_token`, set, is 32 or more URL-safe characters, or the settings
   refuse to load.** Caddy sets the edge header from the secret and reads `{…}` in it as a
   placeholder, and a trailing newline makes every proxied request an invalid one; either way the
-  header stops matching and every caller shares the edge's window. keksdose and Kurvenschmiede
+  header stops matching and every caller shares the edge's window. App A and App C
   declared their own two fields for this pattern alone (`^(|[A-Za-z0-9_-]{32,})$`); with it on the
-  mixin they can inherit it (Kurvenschmiede's ask). `EDGE_TOKEN_PATTERN` is the rule. The refusal
+  mixin they can inherit it (App C's ask). `EDGE_TOKEN_PATTERN` is the rule. The refusal
   shows `SecretStr('**********')`, never the value. Unset and empty load as before. Every app's
   token is `secrets.token_urlsafe` (32 or 48 bytes) today, and no app inherits the mixin yet.
 
 * **database.testing: `empty_tables(url_or_engine, metadata, *, drop_stray_tables=False)`.** An
-  engine instead of the URL empties on it and leaves it open (Kurvenschmiede's harness empties on
+  engine instead of the URL empties on it and leaves it open (App C's harness empties on
   the engine the test then uses). `drop_stray_tables=True` drops the default schema's tables
   `metadata` does not declare, CASCADE on PostgreSQL, before the sequences restart — only in a
   test worker's database (`WORKER_DATABASE`'s shape, any stem); another PostgreSQL database is
-  refused with `ForeignDatabaseError` before anything opens. With both, Kurvenschmiede's
+  refused with `ForeignDatabaseError` before anything opens. With both, App C's
   `app_database` fixture can drop its own stray-table and sequence code.
 
 * **database: `owe_before_commit(session, step, *items)`, the step that asks the database last.**
-  Kurvenschmiede's object store must ask, after the transaction's last write and before its
+  App C's object store must ask, after the transaction's last write and before its
   commit, which of the keys it let go a row still names (its earlier ask: "a before-commit step
   on `SqlAfterCommit`"). Its own `before_commit` listener asked at a SAVEPOINT's release too —
   SQLAlchemy fires the event there — and deleted, after the outer commit, a file under the row an
@@ -545,12 +545,12 @@ entry in the Conventional Commit; this file is assembled from them at release.
   (`downgrade_hint=`).** `describe_drift` and `check_schema` take the app's downgrade command,
   `{head}` in it this build's head, and end the "ahead" sentence with it ("… Run there: cd backend
   && uv run alembic downgrade 0048"); without one the advice stays in words, as in 0.33, since a
-  downgrade drops what the newer revisions added. Kurvenschmiede's local text named it before
+  downgrade drops what the newer revisions added. App C's local text named it before
   0.33.
 
-* **assistant (round C of the kit inventory, B9): the help assistant, keksdose's and kastlan's
-  port of it as one package.** The corpus and its search (`HelpCorpus`, `SearchTuning`: keksdose's
-  weights the default, kastlan's word-start, common-token, `qr` and tour rules as options; locales
+* **assistant (round C of the kit inventory, B9): the help assistant, App A's and App B's
+  port of it as one package.** The corpus and its search (`HelpCorpus`, `SearchTuning`: App A's
+  weights the default, App B's word-start, common-token, `qr` and tour rules as options; locales
   resolved both ways, `?focus=` and an optional `?tour=` link, role-gated links) and the corpus
   script's helpers (`assistant.corpus_build`: `lookup`, `prose_for`, `corpus_document`'s checks,
   `corpus_main`'s write and `--check`); the model port (`AssistantModel`, `AssistantAnswer`,
@@ -562,7 +562,7 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `AssistantLedger`: the usage ledger every ceiling counts, which a deleted conversation does not
   give back), `AssistantService` (the install switch, a per-account, a demo and a demo-population
   ceiling a UTC day, the question stored before the model is asked, any model failure answered from
-  the corpus with its tokens kept), keksdose's wire shapes (`AssistantWire` for an app's narrowed
+  the corpus with its tokens kept), App A's wire shapes (`AssistantWire` for an app's narrowed
   ids and status fields) and the coded refusals (`AssistantError`, in `CONTRACT_ERRORS`).
   `assistant.router.assistant_router(AssistantDeps(...))`: the five routes as a `DeferredRouter`
   (the `fastapi` extra). `assistant.gemini.GeminiAssistant`: Gemini on Vertex AI, one JSON request
@@ -575,13 +575,13 @@ entry in the Conventional Commit; this file is assembled from them at release.
 ### Fixed
 
 * **dependency_check: an alert counts only the copies inside its vulnerable range.** 0.33.0 held
-  every copy of the package in the lockfile to the first patched version, so keksdose's alert 76
+  every copy of the package in the lockfile to the first patched version, so App A's alert 76
   (minimatch `>= 11.0.0, <= 11.0.6`, every 11.x copy at 11.0.10) stayed "open" over minimatch 3.1.5
   and 5.1.9 for eslint — outside the range — and blocked every push until the default branch's lock
   changed, which only a push could do. `fixed_here` now reads the alert's `vulnerable_version_range`
   (GitHub's comma-separated comparators, one syntax for npm and pip; `in_vulnerable_range`); a range
   it cannot read falls back to the first patched version, and an unreadable lockfile stays unfixed
-  as before. Inherited from keksdose's `check-dependencies.py`; found by keksdose's adoption.
+  as before. Inherited from App A's dependency-check script; found by App A's adoption.
 
 ### Added
 
@@ -592,20 +592,20 @@ entry in the Conventional Commit; this file is assembled from them at release.
   with the app's readiness, its steps for a fresh account and its deletion as hooks;
   `demo.router.demo_session_router(DemoSessionDeps(...))` — `POST /auth/demo-session`: the gate,
   the mint, one session on the account layer to the account's end, the app's token model back.
-  keksdose's, Kurvenschmiede's and kastlan's copies as one.
+  App A's, App C's and App B's copies as one.
 
 * **notifications (round B of the kit inventory): the switches' table, the settings and the
   one-click unsubscribe routes.** `notifications.switches` (re-exported):
   `NotificationSwitchStore`, the port, and `NotificationSwitches(store, registry)` — `switches`,
   `update`, `stop_emails`, `unsubscribe` → `Unsubscribed {stopped}`. `notifications.sql`:
-  `NotificationSwitchColumns` (the type's column named by `__type_column__`, so kastlan's
-  `type_id` fits), `InAppSwitchColumn`, `PushSwitchColumn` — Kurvenschmiede's and kastlan's tables
+  `NotificationSwitchColumns` (the type's column named by `__type_column__`, so App B's
+  `type_id` fits), `InAppSwitchColumn`, `PushSwitchColumn` — App C's and App B's tables
   to the column — and `SqlNotificationSwitchStore` (a type with every switch unset loses its row;
   `stored_for` for a fan-out). `notifications.settings_router.notification_settings_router`:
   `GET`/`PATCH /notifications/settings` (with the app's knobs through `NotificationKnobStore`) and
   `POST /notifications/unsubscribe/{token}` and `…/all` behind a per-caller window
   (`UNSUBSCRIBE_LIMIT`). `notifications.testing`: `InMemoryNotificationSwitchStore` and
-  `check_notification_switch_store`. The four routes keksdose, Kurvenschmiede and kastlan each
+  `check_notification_switch_store`. The four routes App A, App C and App B each
   wrote.
 
 * **legal (round B of the kit inventory): the record of who was mailed, the admin's send and the
@@ -616,11 +616,11 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `send_due(store)` (the daily job's: one batch of every change open today) — over the port
   `LegalChangeMailStore`; `LegalChangeError` (`legal_change_unknown` 404, `legal_change_sending`
   409), answered by `install_contract_error_handlers`. `legal.sql`: `LegalChangeMailColumns`
-  (Kurvenschmiede's `legal_change_mails` to the column) and `SqlLegalChangeMails` (recipients,
+  (App C's `legal_change_mails` to the column) and `SqlLegalChangeMails` (recipients,
   the record committed as it goes, the progress in one statement). `legal.router`:
   `legal_router` (`GET /legal/changes`) and `legal_admin_router` (`GET /admin/legal-changes`,
   `POST /admin/legal-changes/send`). `legal.testing`: the fake and the contract suite. The table,
-  the service and the routes keksdose, Kurvenschmiede and kastlan each wrote.
+  the service and the routes App A, App C and App B each wrote.
 
 * **feedback (round B of the kit inventory): the feedback loop as a command.** `feedback.loop`:
   `FeedbackLoopDeps` (the app's session, its `FeedbackService` without alerts, whom it acts as,
@@ -631,8 +631,8 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `"ua": "feedback-loop"`), committed once; `mail_reaches_nobody` refuses `--resolve` while the
   mail goes to the console against a database that is not this machine's; never an address on the
   screen. `feedback.sql.first_admin_actor(session, accounts, *, role)`: the active admin with the
-  lowest id as a `FeedbackActor`. Kurvenschmiede's `feedback_loop.py`, in place of keksdose's
-  `feedback-live-*.sh` SQL and kastlan's `feedback-db.sh`. No FastAPI; no SQLAlchemy but the app's.
+  lowest id as a `FeedbackActor`. App C's feedback-loop module, in place of App A's
+  feedback scripts' SQL and App B's feedback script. No FastAPI; no SQLAlchemy but the app's.
 
 * **jobs (round B of the kit inventory): the job registry and its one route.** `jobs` is a package
   now (its 0.8 names unchanged). `Job(name, run, description, schedule)`, `JobRegistry` (a
@@ -641,7 +641,7 @@ entry in the Conventional Commit; this file is assembled from them at release.
   left work, and `JobError` — `job_unknown` 404, `job_running` 409 for a second run beside a first
   in one process — answered by `install_contract_error_handlers`. `jobs.router.jobs_router(registry,
   *, guards, prefix="/ops")`: `POST /ops/jobs/{name}`, refusing to be built without a guard —
-  kastlan's `ops_router.py` and keksdose's admin "run now" as one, in place of Kurvenschmiede's
+  App B's ops router and App A's admin "run now" as one, in place of App C's
   route per job.
 
 * **mail (round B of the kit inventory): the transport from the app's settings.** `MailSettings`
@@ -651,12 +651,12 @@ entry in the Conventional Commit; this file is assembled from them at release.
   only when named (`mail_backend`), `ResendClient` with `reply_to_address(settings)`, an
   `UnsentMailer` that fails every mail by its kind when the key or the sender is missing, the
   console showing the content only where asked, refused where a deployment must send
-  (`backend_name` then `CONSOLE_REFUSED`), and a demo address skipped as sent — Kurvenschmiede's
-  `mailer()`, keksdose's `send_email`, kastlan's `account_mailer` and Staunlabor's `mailer_for`
+  (`backend_name` then `CONSOLE_REFUSED`), and a demo address skipped as sent — App C's
+  `mailer()`, App A's `send_email`, App B's `account_mailer` and Staunlabor's `mailer_for`
   as one.
 
 * **tours (round B of the kit inventory): the table and its store, the `sql` extra.**
-  `tours.sql.TourCompletionColumns` is Kurvenschmiede's and kastlan's `tour_completions` to the
+  `tours.sql.TourCompletionColumns` is App C's and App B's `tour_completions` to the
   column (`user_id` CASCADE, `tour_id` `VARCHAR(64)`, `completed_at` `timestamptz` NULL, primary key
   `(user_id, tour_id)` in that order), so either swaps its model with no migration;
   `SqlTourProgressStore(session, model)` is the upsert both wrote (one `INSERT … ON CONFLICT DO
@@ -669,18 +669,18 @@ entry in the Conventional Commit; this file is assembled from them at release.
 
 * **auth (round A of the kit inventory A6): `SqlAfterCommit` drops the work queued inside a
   savepoint that rolled back.** It ran that work at the outer commit all the same — a mail for a
-  write that did not happen (Kurvenschmiede's inventory found its `_drop_uncommitted` dropped
+  write that did not happen (App C's inventory found its `_drop_uncommitted` dropped
   only at the outer transaction's end). It now queues through `database.owe`: work queued before
   and after the savepoint still goes with the commit, each item on its own, a failing one logged
   as before.
 
 ### Added
 
-* **app_routes (keksdose's cold-start lift, round A of the kit inventory A1): the routes built
+* **app_routes (App A's cold-start lift, round A of the kit inventory A1): the routes built
   once.** `DeferredRouter` records its decorators' routes, `mount(app, router, prefix=)` builds
   each once on the app from exactly what an inclusion would have passed on, and
   `shared_dependency_analysis()` analyses each shared sub-dependency once while the app is
-  assembled. A plain router goes through `mount` as through `include_router`. keksdose's import
+  assembled. A plain router goes through `mount` as through `include_router`. App A's import
   went from 4.3–5.7 s to 2.8–2.9 s with an identical OpenAPI; the kit's test compares a mounted
   app with an included one route for route and in the schema. The `fastapi` extra.
 
@@ -690,17 +690,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
   required; a `job` engine takes one connection), `Database` (one per app on
   `app.state.database`: `.sessions`, `.unit_of_work()`, `.ensure_reachable(hint=)` →
   `DatabaseUnreachableError`, `.dispose()`), `unit_of_work(session)`, `background_session` and
-  `release_for_long_wait` — Staunlabor's, keksdose's, Kurvenschmiede's and kastlan's copies as
+  `release_for_long_wait` — Staunlabor's, App A's, App C's and App B's copies as
   one (the `sql` extra). `database.dependencies` (with the `fastapi` extra): `RequestSession` /
   `request_session`, the route's session committed function-scoped, so a failing commit is the
-  answer's 500; or keksdose's `db_session` / `DbSession` with an app-wide `commit_boundary`. The
+  answer's 500; or App A's `db_session` / `DbSession` with an app-wide `commit_boundary`. The
   README's account-layer recipe uses it in place of its snippet.
 
 * **limiter (round A of the kit inventory A3): the caller's address in one call.**
   `request_client_ip(request, settings, *, edge_header)` is `vouched_hops` and `client_ip` on a
   request and the app's settings, and `caller_address(settings, *, edge_header)` the same as the
   one-argument function `AuthDeps.client_address` takes, the settings (or `get_settings`) read
-  at every request — the wrapper keksdose, Kurvenschmiede, Staunlabor and kastlan each wrote.
+  at every request — the wrapper App A, App C, Staunlabor and App B each wrote.
   `EdgeSettings` is the mixin for their two settings: `trusted_proxy_hops` (0) and `edge_token`
   (a `SecretStr`); `EdgeConfig` types an app's own settings with the same names. The
   docstring of `auth.router.peer_address` no longer tells an app to write it itself.
@@ -715,17 +715,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `PydanticSerializationError`) answer as a crash, never as the caller's 400. All off by
   default; an app's own handler for one of these classes, registered before the call, is kept.
   `server_error_handler(expose_detail=, error_logger=)` and `value_error_response` are the
-  handlers, for an app that registers them itself — Kurvenschmiede's, Staunlabor's and
-  keksdose's copies as one.
+  handlers, for an app that registers them itself — App C's, Staunlabor's and
+  App A's copies as one.
 
 * **settings (round A of the kit inventory A5): the startup gate.** `check_startup(problems, *,
   deployed, log=None)` refuses a deployment with any problem (`StartupRefusedError`, a
   `RuntimeError` naming them all) and only warns on a laptop ("… Development only."): the three
-  steps Kurvenschmiede's `verify_deployment`, Staunlabor's `check_deployment`, kastlan's
-  `validate_security` and keksdose's lifespan each wrote around `secret_problems`.
+  steps App C's `verify_deployment`, Staunlabor's `check_deployment`, App B's
+  `validate_security` and App A's lifespan each wrote around `secret_problems`.
   `is_deployed(app_base_url, *, environ=None)` is Staunlabor's rule (Cloud Run's `K_SERVICE` or
   `CLOUD_RUN_JOB`, or an origin that is not `origin_is_local`; both fail towards "deployed"),
-  `CLOUD_RUN_VARIABLES` its two names, and `distinct_secrets_problems({name: value})` kastlan's
+  `CLOUD_RUN_VARIABLES` its two names, and `distinct_secrets_problems({name: value})` App B's
   "the seal key is not the JWT secret". `secret_problems` reads a `SecretStr` as its text. The
   checks stay the app's: the rules differ per app.
 
@@ -734,36 +734,36 @@ entry in the Conventional Commit; this file is assembled from them at release.
   list once the outermost transaction commits; a rollback, a failed commit or a session closed
   with its transaction open drops them, a savepoint's rollback only those owed inside it, and a
   savepoint's release sends nothing yet. `owe_on_rollback` is the mirror (work done before the
-  commit that only the commit makes right). keksdose's `infrastructure/after_commit.py`, with
+  commit that only the commit makes right). App A's after-commit module, with
   owing before any SQL beginning a transaction (as `SqlAfterCommit` does) and the outermost
-  transaction's end without a commit dropping what was owed; Kurvenschmiede's two copies lack
+  transaction's end without a commit dropping what was owed; App C's two copies lack
   the savepoint rule. Re-exported by `eifi1_server_kit.database`, with `Send`.
 
 * **database.schema (round A of the kit inventory A7): the schema-drift check at boot.**
   `check_schema(engine, migrations, *, refuse=False, timeout=5.0, hint=, log=)` compares
-  `alembic_version` with the head of the migrations directory: advisory (keksdose's
-  `schema_check.py`: one ERROR line, never a refusal) or `refuse=True` (Kurvenschmiede's
+  `alembic_version` with the head of the migrations directory: advisory (App A's
+  schema check: one ERROR line, never a refusal) or `refuse=True` (App C's
   `schema.verify`: `SchemaOutOfDateError`). Behind (with the pending revisions) and ahead (a
   database migrated by other code, which upgrading cannot fix) are told apart; not knowing — no
   `alembic_version`, no database, no files, out of time — stays quiet. `read_schema_state`,
-  `SchemaState`, `describe_drift` and `stamp_head` (Kurvenschmiede's, for a database `create_all`
+  `SchemaState`, `describe_drift` and `stamp_head` (App C's, for a database `create_all`
   built). Alembic stays the app's, imported only when the files are read, in a thread.
 
 * **dev_switch.router (round A of the kit inventory A8): the dev switch's two routes.**
   `dev_switch_router(DevSwitchDeps(gate=, switcher=, roles=, plans=, clock=, guards=,
   answer_model=))`: `GET` and `POST /dev/switch`, out of the schema, the gate first (a 404 to
   anybody), then the app's guards, then its `DevSwitcher` (`current()`, `switch(request)` with
-  the body through `validate_dev_switch`). keksdose's, Kurvenschmiede's and kastlan's
-  `dev_router.py` as one; the writes stay the app's. `eifi1_server_kit.dev_switch` is a package
+  the body through `validate_dev_switch`). App A's, App C's and App B's
+  dev routers as one; the writes stay the app's. `eifi1_server_kit.dev_switch` is a package
   now, its imports unchanged.
 
 * **version (round A of the kit inventory A9): the running version, its changelog and the health
   check.** `parse_changelog`, `load_changelog`, `released_at` and the wire shapes
-  `ChangelogVersion`, `ChangelogSection`, `VersionResponse`, `HealthResponse` (keksdose's
-  `changelog_service.py` and schemas, a bullet's continuation lines now joined to it); and
+  `ChangelogVersion`, `ChangelogSection`, `VersionResponse`, `HealthResponse` (App A's
+  changelog service and schemas, a bullet's continuation lines now joined to it); and
   `version.router` (the `fastapi` extra): `health_router(version=)` for `GET /health`
-  `{status, version}`, `version_router(version=, changelog=)` for keksdose's `GET /version`
-  with `include_changelog`. The `/health` all four apps answer and keksdose's `/version`, once.
+  `{status, version}`, `version_router(version=, changelog=)` for App A's `GET /version`
+  with `include_changelog`. The `/health` all four apps answer and App A's `/version`, once.
 
 * **request_log (round A of the kit inventory A10): one line per API request, nothing of the
   visitor.** `RequestLogMiddleware` (pure ASGI, layer 1): the route's template (never the path as
@@ -771,7 +771,7 @@ entry in the Conventional Commit; this file is assembled from them at release.
   share (`CpuShares`), a cold start, a budget's 429 and the app's `flags`; on request the query
   (`redact_query`) and a write's JSON body as the route read it (`redact_body`, `<not logged>`
   under `unlogged_bodies`). `json_lines` (Staunlabor's JSON on standard output, the default) and
-  `log_lines(logger)` (keksdose's and kastlan's logging). `route_template(scope)` reads the
+  `log_lines(logger)` (App A's and App B's logging). `route_template(scope)` reads the
   template on FastAPI 0.15x's included routers too; `errors`' crash line uses it.
 
 * **database.testing (round A of the kit inventory A11): a pytest plugin for an app's tests on
@@ -781,11 +781,11 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `postgres_database` (emptied and its sequences restarted per test), `postgres_empty_database`
   (for the migrations). `drop_database` is Staunlabor's fix — the role's own sessions ended, then
   a plain DROP retried on SQLSTATE 55006, never `WITH (FORCE)` — the refusal read by its SQLSTATE
-  through the dialect's wrapper (Kurvenschmiede's finding). While loaded, no test may open a
-  PostgreSQL database but the plugin's (`ForeignDatabaseError`, keksdose's dev #543).
+  through the dialect's wrapper (App C's finding). While loaded, no test may open a
+  PostgreSQL database but the plugin's (`ForeignDatabaseError`, App A's dev #543).
   `schema_differences`, `migration_chain_problems` and `revisions_importing` are the
   models-equal-migrations checks. No database configured skips, or fails with
-  `EIFI1_REQUIRE_POSTGRES=1` (kastlan's). The kit's own suite loads it (`tests/conftest.py`), and
+  `EIFI1_REQUIRE_POSTGRES=1` (App B's). The kit's own suite loads it (`tests/conftest.py`), and
   `tests/test_sql_on_postgresql.py` no longer drops `WITH (FORCE)`. The API export describes a
   pytest fixture by its function.
 
@@ -793,14 +793,14 @@ entry in the Conventional Commit; this file is assembled from them at release.
   `python -I -m eifi1_server_kit.dependency_check`, run by an app's pre-push hook from its uv
   project: GitHub's open Dependabot alerts block the push (exit 1) unless the lockfile nearest the
   alert's manifest already holds every copy of the package at or past the fix, or no longer holds
-  it (kastlan's and keksdose's rule, now for npm and uv alike); offline or without a `gh` login it
+  it (App B's and App A's rule, now for npm and uv alike); offline or without a `gh` login it
   warns and passes. Newer minor and patch versions of the direct dependencies — `[project]
   dependencies`, the extras (new) and every dependency group, and each npm project, its workspaces
   read from its `package.json` — are a report that never blocks; majors are left out, holds held.
   Each app's differences are `[tool.eifi1-server-kit.dependency-check]` in its `pyproject.toml`
   (`repo`, default the checkout's; `npm`; `holds`, `"*"` for never), a key it does not know exit
-  2. `SKIP_DEPENDENCY_CHECK=1` skips it. It replaces the `scripts/check-dependencies.py` of
-  keksdose, Kurvenschmiede, Staunlabor, kastlan and this repository, whose own is deleted (its
+  2. `SKIP_DEPENDENCY_CHECK=1` skips it. It replaces the dependency-check script of
+  App A, App C, Staunlabor, App B and this repository, whose own is deleted (its
   hook runs the module); the README says what each app deletes and what its hook runs instead.
 
 * **database.local_setup (the apps' repository tooling): the local PostgreSQL, set up once.**
@@ -810,17 +810,17 @@ entry in the Conventional Commit; this file is assembled from them at release.
   own — one idempotent psql script on standard input, through `sudo -u postgres` or
   `PG_SUPERUSER_DSN`. The password is `<APP>_DB_PASSWORD`, else `<app>_dev`; an existing role keeps
   its own unless the variable is set. Without a terminal for sudo it stops before the first
-  statement and prints the statements to paste. It replaces Kurvenschmiede's, Staunlabor's and
-  kastlan's `scripts/setup-postgres.sh` and keksdose's `scripts/setup-test-pg.sh` (the README
+  statement and prints the statements to paste. It replaces App C's, Staunlabor's and
+  App B's Postgres setup scripts and App A's test Postgres setup script (the README
   says what each app's `db:setup` runs instead); `database.testing`'s message for an unreachable
   database names it.
 
 ## [0.32.0] (2026-11-15)
 
-server-kit 0.32.0: the account layer that keksdose, Kurvenschmiede and Staunlabor move onto
-together. keksdose's last gaps (KG-1 to KG-11): **two-factor sign-in** on its rules, its secret
+server-kit 0.32.0: the account layer that App A, App C and Staunlabor move onto
+together. App A's last gaps (KG-1 to KG-11): **two-factor sign-in** on its rules, its secret
 sealed (`auth.seal`, the new `seal` extra), with **backup codes and an admin reset**; the app's
-hooks on the signed-out paths, the deletion and the invitation. Kurvenschmiede's teams as the
+hooks on the signed-out paths, the deletion and the invitation. App C's teams as the
 **opt-in** `eifi1_server_kit.teams` (its tables column for column), and its gaps: the
 placeholders for import-time routers (`install_account_layer`), the group invitation's own mail,
 the roster's rows in one batch. A **minor** with **no breaking change**: every new port, hook and
@@ -829,7 +829,7 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
 
 ### Added
 
-* **user_admin, auth (keksdose's rule, auth §3.2): `AdminUserRowBase`**, the roster's row
+* **user_admin, auth (App A's rule, auth §3.2): `AdminUserRowBase`**, the roster's row
   without the formatted `display_name`: an answer about another person carries `first_name` and
   `last_name` (and `name_incomplete`), and only the signed-in user's own `UserResponse` keeps
   `display_name`. `UserAdminDeps.row_model` (and `UserAdminService(row_model=)`) takes an
@@ -839,13 +839,13 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   `name_completion_exempt()` without the derived names; `UserResponse` is `UserCore` plus
   `display_name` and `name_incomplete`, unchanged.
 
-* **auth (keksdose's move onto the admin's invitation routes):** the `invite` and
+* **auth (App A's move onto the admin's invitation routes):** the `invite` and
   `invite_resend` rows record `sent`, whether the mail went out, after their other keys
   (`invitation_id`, `role`, a caller's `team_role`, …), so ui-kit's log reader says "Mail not
   sent". As the admin's mails log `{sent}`: the invitation is committed (`commit_now`), mailed,
   and then its row written, in the request's transaction after that commit.
 
-* **auth (keksdose's move onto the admin's invitation routes): a re-invitation is the new
+* **auth (App A's move onto the admin's invitation routes): a re-invitation is the new
   request's.** With `reuse_open_invitations`, the address's re-used row (an expired one too) takes
   the new request's language (the body's, else the admin's, as a new one), its note, and the
   admin re-inviting as `invited_by_user_id`. `InvitationStore.remint` gains the keywords
@@ -857,7 +857,7 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   `False`) is true when `POST /admin/invitations` re-used a row and on every
   `…/{id}/resend`.
 
-* **auth (keksdose's move onto the admin's invitation routes):**
+* **auth (App A's move onto the admin's invitation routes):**
   `AccountPolicy.list_accepted_invitations` (default `False`): `GET /admin/invitations` lists the
   accepted invitations too, status `accepted`, in the same order (newest first, the higher id
   first on a tie). `InvitationStore.listing(*, accepted=False)` answers them with
@@ -866,12 +866,12 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   a store whose `listing` takes it) do. Re-sending or withdrawing a listed accepted one is still
   `invitation_closed`.
 
-* **user_admin (keksdose's move onto the admin router): the roster's summary and filters are the
+* **user_admin (App A's move onto the admin router): the roster's summary and filters are the
   app's too.** `UserAdminHooks.summary(admin)` answers the app's counts for `GET /admin/users`'
-  `summary` (keksdose's install-wide `total`, `by_plan`, `by_privacy_mode`, …), merged under the
+  `summary` (App A's install-wide `total`, `by_plan`, `by_privacy_mode`, …), merged under the
   kit's `active_admins`, which an app cannot override; `UserAdminDeps.summary_model` types the
   summary in the OpenAPI (it declares `active_admins`, else a `ValueError` when the router is
-  built). `UserAdminDeps.roster_query_model` adds the app's own filters (keksdose's plan, privacy
+  built). `UserAdminDeps.roster_query_model` adds the app's own filters (App A's plan, privacy
   mode, created and last-login ranges) to `GET /admin/users` alone, as query parameters, and
   hands the instance to `RosterStore.page(…, filters=)` through `AdminScope.roster(…,
   filters=)`; a model naming a kit parameter (`limit`, `q`, …) is a `ValueError`. `filters` is
@@ -880,20 +880,20 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   `SqlRosterStore` subclass applies it in `filter_clause(filters)`. Without them the summary is
   `{active_admins}` and the query the kit's, as before.
 
-* **auth (keksdose's erasure):** `AuthHooks.erasure_identifiers(user)` adds the app's own strings
-  for the person to the kit's when an erasure anonymises the feedback (keksdose's
+* **auth (App A's erasure):** `AuthHooks.erasure_identifiers(user)` adds the app's own strings
+  for the person to the kit's when an erasure anonymises the feedback (App A's
   `legacy_display_name`, which older report stamps hold); `erasure_identifiers(…, extra=)` takes
   them under the same rules. `purge_files` says its keys are bare (`object_key(key)` is the path).
 
-* **auth (keksdose's KG-5):** `AccountPolicy.mail_date` (`(day, locale) -> str`, default
-  `mail_date`) writes a mail's `{date}`, the deletion mail's erasure day: keksdose writes it as a
+* **auth (App A's KG-5):** `AccountPolicy.mail_date` (`(day, locale) -> str`, default
+  `mail_date`) writes a mail's `{date}`, the deletion mail's erasure day: App A writes it as a
   sentence does ("6. November 2026"), never numerically.
 
-* **auth (Kurvenschmiede's review of 0.32.0.dev3):** an app's `mail_texts` table for `invitation`
+* **auth (App C's review of 0.32.0.dev3):** an app's `mail_texts` table for `invitation`
   or `group_invitation` stands for `invitation_account` or `group_invitation_account` too, unless
   the app names that kind itself; before, the existing account's invitation kept the kit's words.
 
-* **auth (keksdose's KG-1): two-factor sign-in**, keksdose's rules exactly. With
+* **auth (App A's KG-1): two-factor sign-in**, App A's rules exactly. With
   `AuthDeps(two_factor=…, secret_seal=…)` (one without the other is a `ValueError`) the router
   mounts `POST /auth/login/2fa {challenge_token, code}` and `POST /auth/me/2fa/setup {password}`,
   `/enable {code}` and `/disable {password, code}`. `/login` answers an account with 2FA on
@@ -922,11 +922,11 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   the account told by `AccountMailText.TWO_FACTOR_RESET_NOTICE` (`two_factor_reset_notice`, seven
   languages); the roster's `totp_enabled` reads the store. Helpers `new_backup_codes`,
   `backup_code_digest`, `backup_code_spent`, `BACKUP_CODE_COUNT`, `BACKUP_CODE_ALPHABET`.
-* **auth.seal (the `seal` extra, `cryptography>=42`):** `SecretBox(keys, *, label=…)`, keksdose's
+* **auth.seal (the `seal` extra, `cryptography>=42`):** `SecretBox(keys, *, label=…)`, App A's
   `secret_box` lifted: AES-256-GCM, `enc:v1:` values bound to their row by the AAD
-  (`totp_secret_aad`, `totp_pending_secret_aad`, keksdose's bytes), several keys newest first,
+  (`totp_secret_aad`, `totp_pending_secret_aad`, App A's bytes), several keys newest first,
   never a plaintext fallback; `SecretKeyMissingError` and `SecretUnreadableError` under
-  `SecretSealError`. keksdose's stored values open with `label=b"keksdose.secret_box.v1"`.
+  `SecretSealError`. App A's stored values open with its own `label=`.
 * **auth (0.32):** `new_totp_secret()`, `totp_uri(secret, *, account, issuer)` (pyotp's
   `provisioning_uri` byte for byte) and `totp_code(secret, *, now)`, the code an authenticator
   shows, for tests.
@@ -935,7 +935,7 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   UPDATE` where the kit asks. **auth.testing:** `InMemoryTwoFactorStore`,
   `check_two_factor_store` and `totp_code`.
 
-* **auth.router (Kurvenschmiede's gap 1):** `install_account_layer(app, deps)` and the
+* **auth.router (App C's gap 1):** `install_account_layer(app, deps)` and the
   placeholders `app_current_user`, `app_admin` and `app_account_service` (the first two take the
   kit's bearer scheme, so an app's route on them declares it in `app.openapi()`). An app's own routers
   are made when their module is imported, before its `AuthDeps` exist, so they could not call
@@ -947,49 +947,49 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   `FeedbackDeps(actor=app_feedback_actor)`. A module-level dependency, where a closure over
   `current_user(deps)` under `from __future__ import annotations` silently dropped the feedback
   routes from `app.openapi()`; the README says so.
-* **user_admin (Kurvenschmiede's G13):** `UserAdminHooks.to_rows(users)`, a page's roster rows at
+* **user_admin (App C's G13):** `UserAdminHooks.to_rows(users)`, a page's roster rows at
   once (one per account, in order; a `ValueError` otherwise), so the app reads its own columns in
   one query instead of one per row. It wins over `to_row`; a single action's row is a batch of
   one.
-* **auth (Kurvenschmiede's gap 2):** `AccountMailText.GROUP_INVITATION` (`group_invitation`, sent
+* **auth (App C's gap 2):** `AccountMailText.GROUP_INVITATION` (`group_invitation`, sent
   under the `invitation` kind): an invitation whose `invitation_group` answers a name is mailed
   in the kit's own words naming the group, in seven languages; one without a group gets the
   general invitation as before.
-* **objects (keksdose):** `purge_objects(..., object_key=None)`: the keys are the app's names for
-  its files (keksdose's `s3://bucket/<key>` locators, a local path) and `object_key` maps each to
+* **objects (App A):** `purge_objects(..., object_key=None)`: the keys are the app's names for
+  its files (App A's `s3://bucket/<key>` locators, a local path) and `object_key` maps each to
   the store's key; what the purge answers and logs stays in the app's names.
-* **auth (Kurvenschmiede's ui-kit dev.2 run):** `InvitationAccepted.group` (`InvitationGroup`:
+* **auth (App C's ui-kit dev.2 run):** `InvitationAccepted.group` (`InvitationGroup`:
   `id`, `name`), what `invitation_group` names, in `POST /auth/invitations/accept`'s answer, so
   ui-kit 0.65's page says what the account joined; `None` without the hook or a group.
-* **auth, user_admin (keksdose's KG-7):** `AuthHooks.sessions_ended` and
+* **auth, user_admin (App A's KG-7):** `AuthHooks.sessions_ended` and
   `UserAdminHooks.activating` may answer a mapping: its counts join the detail of the admin's
-  `deactivate`, `password_change_require` and `reactivate` rows (keksdose's
+  `deactivate`, `password_change_require` and `reactivate` rows (App A's
   `revoked_api_token_count`, `live_api_token_count`). `AccountService.end_sessions_noting(user,
   reason)` answers the count and the hook's mapping; `end_sessions` still answers the count.
-* **auth (keksdose's KG-8):** `AuthHooks.deletion_requesting(user)`, after the kit's own checks and
-  before a deletion request changes anything: a kit refusal it raises (keksdose's
+* **auth (App A's KG-8):** `AuthHooks.deletion_requesting(user)`, after the kit's own checks and
+  before a deletion request changes anything: a kit refusal it raises (App A's
   `household_has_members`) refuses the request with nothing deactivated, ended, mailed or logged.
-* **auth (keksdose's KG-2):** `AuthHooks.bind_anonymous(user)`, the app's binding on a signed-out
+* **auth (App A's KG-2):** `AuthHooks.bind_anonymous(user)`, the app's binding on a signed-out
   path that names an account (a reset, a verification or an address change's link, the forced
   change's challenge, and the sign-in itself, by password or passkey, before the challenge's
   `challenge_extras`), called as soon as the account is loaded and before any other hook reads
-  under it (keksdose's key wraps are FORCE row-level security on the current user).
-* **auth (keksdose's KG-4):** `AuthHooks.invitation_accepting(user, invitation)`, before an existing
-  account's accept spends anything: a kit refusal refuses it (keksdose refuses a registration
+  under it (App A's key wraps are FORCE row-level security on the current user).
+* **auth (App A's KG-4):** `AuthHooks.invitation_accepting(user, invitation)`, before an existing
+  account's accept spends anything: a kit refusal refuses it (App A refuses a registration
   invitation for an existing account, a budget invitation passes). Which invitations the admin's
   list shows stays the app's store's: `listing()` answers the kinds the admin manages.
-* **auth (keksdose's KG-5):** the invitation mails fill `{inviter}` (who invited, in the invitee's
+* **auth (App A's KG-5):** the invitation mails fill `{inviter}` (who invited, in the invitee's
   language's name order); an address that already has an account gets the `invitation_account` or
   `group_invitation_account` kind ("join" where a new address reads "register"), whose kit words
   are the general ones and which an app's own table words apart; the deletion mails fill
   `{privacy}`, `AccountLinks.privacy`'s link (default `/privacy`).
-* **teams (Marcel 2026-11-14; Kurvenschmiede's teams, lifted): the opt-in teams module.** An
+* **teams (Marcel 2026-11-14; App C's teams, lifted): the opt-in teams module.** An
   app that mounts neither router and uses no mixin sees no change. `eifi1_server_kit.teams`:
-  `TeamRole` and Kurvenschmiede's wire shapes field for field (`TeamOut`, `AdminTeamOut` with
+  `TeamRole` and App C's wire shapes field for field (`TeamOut`, `AdminTeamOut` with
   `grant_count`, `AdminTeamsResponse {teams, levels}`, `TeamMemberOut`, `TeamInvitationOut`,
   `TeamInvited`, `TeamIn`, `TeamMemberIn`, `TeamMemberRoleIn`); the port `TeamStore`, its rows
   and `team_scope` (a team invitation is the account layer's own, `{"team_id", "team_role"}` in
-  its scope); `TeamsService` on Kurvenschmiede's rules (the version, a re-add as a role change,
+  its scope); `TeamsService` on App C's rules (the version, a re-add as a role change,
   no row for no change, the manager's one-query reach, the system team a 404 everywhere, an
   unknown address invited into the team through `AccountService.create_invitation` and its
   open invitation sent again instead); `TeamHooks(deleting, member_added, billing_gate,
@@ -1006,9 +1006,9 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   levels, `POST` (201), `PATCH` (`If-Match` optional), `DELETE` (204, an optional
   `ActionConfirmation` body), and `POST`, `PATCH`, `DELETE` on members.
 * **teams.sql (the `sql` extra):** `TeamColumns`, `TeamMemberColumns` and `TeamInvitationColumns`,
-  Kurvenschmiede's tables column for column (Alembic's comparison finds no change);
+  App C's tables column for column (Alembic's comparison finds no change);
   `SqlTeamStore`; `SqlTeamInvitationStore`, which writes a scope's team into `team_id` and
-  `team_role` (Kurvenschmiede's `TeamInvitations`, lifted). **teams.testing:**
+  `team_role` (App C's `TeamInvitations`, lifted). **teams.testing:**
   `InMemoryTeamStore` and `check_team_store`.
 * **auth (for the teams):** `AccountService.create_invitation(…, scope=, detail=)`: a scope the
   caller decided, stored past the `invitation_scope` hook, and more detail on the `invite` row;
@@ -1016,14 +1016,14 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   (`deleted_group_names(ids)`, the name a `group_delete` row kept), on `SqlAdminActionLog` and
   `InMemoryAdminActionLog`.
 
-* **feedback.sql (Kurvenschmiede's review of 0.32.0.dev4):** `SqlAttachmentStorage.keys_in_use(keys)`,
+* **feedback.sql (App C's review of 0.32.0.dev4):** `SqlAttachmentStorage.keys_in_use(keys)`,
   the keys an upload row of a living account still holds. An erasure's keys count what the
   reports name, not the uploads, so the same bytes another person uploaded and has not filed
   yet would lose their content-addressed object; an app's `AuthHooks.purge_files` asks it
   before `purge_objects` (README, "Adopting the feedback and translation review tables").
 
-* **auth (keksdose's review of 0.32.0.dev4): `AuthHooks.observe(event, outcome)`**, so an app
-  counts its sign-in funnel again (keksdose's `keksdose_auth_events_total(event, outcome)` and
+* **auth (App A's review of 0.32.0.dev4): `AuthHooks.observe(event, outcome)`**, so an app
+  counts its sign-in funnel again (App A's `<app>_auth_events_total(event, outcome)` and
   its Grafana panel): the answers fold reasons into one code on purpose, and the other hooks
   never see a refusal. The service tells the observer every decision of the signed-out flows
   and the refresh, once, at the flow's end: the new `AuthEvent` (`eifi1_server_kit.auth`, a
@@ -1040,23 +1040,23 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
 
 ### Changed
 
-* **user_admin (keksdose's move onto the admin router):** `POST
+* **user_admin (App A's move onto the admin router):** `POST
   /admin/users/{id}/password-change` refuses a deactivated account with `409 account_inactive`,
   the admin mails' refusal, before anything else: nothing changes, no session ends, no row is
-  logged. It allowed it before (the requirement waited for the return); keksdose refuses it.
+  logged. It allowed it before (the requirement waited for the return); App A refuses it.
 
-* **user_admin (keksdose's move onto the admin router):** the `reviewer` row's detail is the
+* **user_admin (App A's move onto the admin router):** the `reviewer` row's detail is the
   account's scope before and after, `{"from": {"locales", "areas"}, "to": {"locales", "areas"}}`
   (`locales` a list, `[]` for none; `areas` a list or `None`), where it was `{"locales",
   "areas"}`, the new scope alone. Rows written before keep the old shape; ui-kit 0.65's log reader
   reads both.
 
-* **auth (keksdose's KG-11):** `POST /auth/logout` carries the app's `demo_guard` ("signing out
+* **auth (App A's KG-11):** `POST /auth/logout` carries the app's `demo_guard` ("signing out
   everywhere"), as the password, address, passkey, deletion and export routes do; a demo still
   ends its own session (`DELETE /auth/sessions/current`).
 * **auth:** 0.31's `{group}` in an app's own `invitation` table: a group invitation is its own
   mail now, so an app that words it itself names `group_invitation` in `AuthDeps.mail_texts`.
-* **auth (Kurvenschmiede):** an admin's invitation whose body names no `locale` is written in
+* **auth (App C):** an admin's invitation whose body names no `locale` is written in
   the inviting admin's language, not the schema's `de-CH`; a body that names one wins, and an
   admin with no language of their own still gets the default.
 
@@ -1067,24 +1067,24 @@ gains `TwoFactorColumns` (with `totp_backup_codes`) only where the app mixes it 
   with feedback files and no hook kept the erased person's files without noticing. Set the hook
   (`objects.purge_objects`) wherever the account layer runs beside feedback attachments.
 
-* **auth.sql (keksdose's review of 0.32.0.dev3):** every nullable JSON column of `auth.sql`, and
+* **auth.sql (App A's review of 0.32.0.dev3):** every nullable JSON column of `auth.sql`, and
   so of `teams.sql`, writes `None` as SQL `NULL` rather than JSON `null`, as `feedback.sql`'s
   already did: an invitation without a scope was stored as JSON `null`, so an app's
   `scope IS NULL` (its RLS policy) missed the kit's own rows.
 
 ### Documentation
 
-* **README (keksdose's KG-6):** `password_changing`'s extras ride on both the voluntary and the forced
+* **README (App A's KG-6):** `password_changing`'s extras ride on both the voluntary and the forced
   change's answer, and the hook may refuse with the app's own exception, which the app's handler
-  answers (keksdose's `wrap_required`); a test pins it.
+  answers (App A's `wrap_required`); a test pins it.
 
 ## [0.31.0] (2026-11-14)
 
-server-kit 0.31.0: what the first two apps on the account layer found (Kurvenschmiede's move
+server-kit 0.31.0: what the first two apps on the account layer found (App C's move
 inventory, Staunlabor's 0.30 adoption), the purge race, the daily jobs as the scheduler's
 routes, and the feedback's and the verdicts' ready tables. A **minor** with **one breaking
 change** (the erase hook is told who erased, a 0.30 hook no app had written yet). The reset
-request no longer tells by its time whether an account exists (Kurvenschmiede's audit F29):
+request no longer tells by its time whether an account exists (App C's audit F29):
 **no app deploys the kit's account routes on an older version.** No 0.29/0.30 Protocol gains a
 method and no `[sql]` table a column; the feedback and review tables are new.
 
@@ -1102,7 +1102,7 @@ method and no `[sql]` table a column; the feedback and review tables are new.
   test fakes with `sleep`.
 * **auth:** `AuthHooks.on_email_changed(user, old, new)` (G4): an address change was confirmed,
   called after the switch and after the new address's open invitations attached
-  (Kurvenschmiede moves the shares waiting for the old address there). A refused confirmation
+  (App C moves the shares waiting for the old address there). A refused confirmation
   calls nothing.
 * **user_admin.ports:** `AccountLogScrub` (`scrub_account(user_id)`, optional, runtime-checkable,
   like 0.30's `AcceptedInvitations`; G2): the erasure also clears `target_email` on every log row
@@ -1113,26 +1113,26 @@ method and no `[sql]` table a column; the feedback and review tables are new.
   *, actor_id, user_id, other_user_id)`. An app's own log without it is scrubbed by address, as
   in 0.30.
 * **user_admin.ports:** `AdminActionsByEmail` (`page_by_email(*, target_email, target_user_id,
-  limit, offset)`, optional, runtime-checkable; G9, Kurvenschmiede): `GET /admin/actions` takes
+  limit, offset)`, optional, runtime-checkable; G9, App C): `GET /admin/actions` takes
   `?target_email=` (trimmed and lower-cased, combinable with `target`), so an invitation's rows,
   which name an address and no account, can be found. **auth.sql:**
   `SqlAdminActionLog.page_by_email`; **auth.testing:** `InMemoryAdminActionLog.page_by_email`.
   An app's own log without it answers that query with `501`; 0.29's `page` is unchanged.
-* **auth (G7, Kurvenschmiede):** `AuthHooks.invitation_creating(admin, body, existing, scope)`,
+* **auth (G7, App C):** `AuthHooks.invitation_creating(admin, body, existing, scope)`,
   before an admin's invitation is stored: the account that already has the address (or `None`)
   and the scope `invitation_scope` answered; a kit refusal refuses it, with nothing stored,
-  logged or sent (Kurvenschmiede refuses an address with an account, `email_taken`). And
+  logged or sent (App C refuses an address with an account, `email_taken`). And
   `AccountPolicy.reuse_open_invitations` (default off): an invitation to an address with an
   open one of the same role and scope sends that one again (a new link, 14 more days,
   `invite_resend`) instead of adding a second row.
-* **auth (G5/G6, Kurvenschmiede):** `AuthHooks.invitation_group(invitation) -> GroupRef | None`:
+* **auth (G5/G6, App C):** `AuthHooks.invitation_group(invitation) -> GroupRef | None`:
   the group an invitation is for (a team). Its `id` goes on the invitation's `invite`,
   `invite_resend` and `invite_revoke` rows (`target_group_id`), its `name` into the invitation
   mail's new `{group}` placeholder (empty without a group). The kit's own invitation text names
   none; an app's own table (`AuthDeps.mail_texts`) may ("you are invited to the team {group}").
-* **objects (the purge race; Kurvenschmiede's flaky 404):** `purge_objects(...,
+* **objects (the purge race; App C's flaky 404):** `purge_objects(...,
   spare_written_within=None, now=None)` and `PURGE_SPARE_RECENT` (5 minutes). With
-  content-addressed keys (keksdose's and Kurvenschmiede's `<sha12>.<ext>`) two rows share an
+  content-addressed keys (App A's and App C's `<sha12>.<ext>`) two rows share an
   object, and the erasure's and a deleted comment's shared-key check runs inside the
   transaction while the delete runs after the commit: a byte-identical upload committed in
   between lost its file. Such an upload writes the object again, so a purge that spares files
@@ -1170,7 +1170,7 @@ method and no `[sql]` table a column; the feedback and review tables are new.
 
 ### Changed
 
-* **auth (security, Kurvenschmiede's audit F29):** the reset request no longer tells by its time
+* **auth (security, App C's audit F29):** the reset request no longer tells by its time
   whether an account exists. Its mail moved from `later()` (which a function-scoped unit of
   work ran inside the request, so an existing account answered a provider's round trip later)
   to `commit_now()` and an inline send bounded by the time left to `answer_floor`; every path,
@@ -1202,7 +1202,7 @@ method and no `[sql]` table a column; the feedback and review tables are new.
 * **objects:** `purge_objects` spares a file written in the last 5 minutes by default
   (`spare_written_within=PURGE_SPARE_RECENT`), asking each key's age first: one listing more
   per key, and a file a racing upload names stays for the orphan sweep. `spare_written_within=None`
-  removes at once, as before — for keys no two rows share (kastlan's `<uuid>_<sha12>`) or a
+  removes at once, as before — for keys no two rows share (App B's `<uuid>_<sha12>`) or a
   store that cannot list.
 
 ### Documentation
@@ -1217,7 +1217,7 @@ docs/user-admin-harmonization.md §3–§6, Marcel 2026-11-13: the admin goes in
 the erasure, a demo's fixed-end session, and the gaps Staunlabor's 0.29 pilot found. A
 **minor** with **one breaking change** (the console mailer's default); everything else is
 additive for 0.29: no 0.29 Protocol gains a method, no `[sql]` table a column, so an app's 0.29
-migration needs nothing new. Staunlabor adopts it first, Kurvenschmiede moves onto the account
+migration needs nothing new. Staunlabor adopts it first, App C moves onto the account
 layer with it.
 
 ### ⚠ BREAKING CHANGES
@@ -1240,7 +1240,7 @@ layer with it.
   mail) and `POST /admin/mail/test`. Over `UserAdminService`, `AdminPolicy`, `UserAdminHooks`
   (`to_row`, `attention`, `confirmation`, `role_changing`, `activating`, `group_names`) and
   `ADMIN_ACTIONS` (`user_admin.service`; `AdminPolicy.app_actions` adds an app's own actions' levels to the
-  roster's, Kurvenschmiede's `transfer` and `plan`), on layer 1's rules. The kit settles where the apps
+  roster's, App C's `transfer` and `plan`), on layer 1's rules. The kit settles where the apps
   differed: no change writes no row; the refusals in the order account, self, account-wide,
   last admin, confirmation; a demo target is `demo_refused`; deactivating ends every session
   and clears nothing else; reactivating withdraws a pending deletion (`deletion_cancel`, then
@@ -1249,7 +1249,7 @@ layer with it.
   window, and logs `{sent}`.
 * **user_admin.scope:** `AdminScope` (§12.4: which accounts an admin sees and acts on, their
   roles as one or a set, the grantable ones, the last-admin count, the account-wide refusal,
-  the log's fields) and `GlobalScope`. A company scope is the app's (kastlan's, later); the
+  the log's fields) and `GlobalScope`. A company scope is the app's (App B's, later); the
   kit's tests run a company-scope fake through the same router.
 * **user_admin.ports:** `RosterStore` (`page`, `counts` → `RosterCounts`,
   `deletion_requested`) and `AcceptedInvitations` (`forget_accepted`, optional), new protocols
@@ -1308,7 +1308,7 @@ layer with it.
 ### Changed
 
 * **auth:** `SessionsEndedReason` gains `PASSWORD_CHANGE_REQUIRED`: an app's exhaustive `match`
-  on the reason adds the case (keksdose's `sessions_ended` hook is the one that matches today).
+  on the reason adds the case (App A's `sessions_ended` hook is the one that matches today).
 * **auth:** a signed-in request and the sessions list also refuse a session row whose
   `expires_at` has passed (the policy's own check agrees for every session the kit starts and
   refreshes; it makes `start_session`'s end hold on the server).
@@ -1355,7 +1355,7 @@ breaking** (every change to an existing name is additive). Staunlabor is the fir
   required, each challenge answered once.
 * **auth:** the account mails in seven languages (`auth.mails`: `AccountMailText`,
   `ACCOUNT_MAIL_TEXTS`, `ACCOUNT_MAIL_KINDS`, `ACCOUNT_MAIL_VALUES`, `account_mail_texts`,
-  `mail_date`), lifted from Kurvenschmiede's with the app's name as `{app}`; an app may replace
+  `mail_date`), lifted from App C's with the app's name as `{app}`; an app may replace
   a kind (`AuthDeps.mail_texts`), checked when the router is built.
 * **auth:** the passkey ceremonies over py_webauthn (`auth.passkeys`: `RelyingParty`,
   `registration_options`, `authentication_options`, `verify_registration`,
@@ -1372,7 +1372,7 @@ breaking** (every change to an existing name is additive). Staunlabor is the fir
   `session_not_found`, `invitation_not_found`, `invitation_closed` and
   `invitation_scope_invalid` (the ui-kit's words follow); `AuthError(..., headers=)`.
 * **auth:** `AuthLimiters` gains `redeem` and `refresh` (per IP), `password_check`,
-  `email_change` and `export` (per account), keksdose's numbers (`REDEEM_PER_IP`,
+  `email_change` and `export` (per account), App A's numbers (`REDEEM_PER_IP`,
   `REFRESH_PER_IP`, `PASSWORD_CHECK_PER_ACCOUNT`, `EMAIL_CHANGE_PER_ACCOUNT`,
   `EXPORT_PER_ACCOUNT`); the old windows and constructor are as they were.
 * **auth.ports:** the ports the account layer runs on, each app's adapters or the `sql`
@@ -1397,13 +1397,13 @@ breaking** (every change to an existing name is additive). Staunlabor is the fir
 ## [0.28.0] (2026-11-13)
 
 server-kit 0.28.0: the edge-token proof for the per-IP windows, ahead of the account layer
-(Marcel, 2026-11-13: keksdose, Kurvenschmiede and Staunlabor get the fixes as soon as
+(Marcel, 2026-11-13: App A, App C and Staunlabor get the fixes as soon as
 possible). A **minor**: one new public name, **nothing breaking**; `client_ip` is unchanged.
 
 ### Added
 
 * **limiter:** `vouched_hops(headers, *, trusted_hops, edge_header, edge_token) -> int`,
-  keksdose's `trusted_hops()` (audit 2026-10-12 B-1) lifted with the header's name as a
+  App A's `trusted_hops()` (audit 2026-10-12 B-1) lifted with the header's name as a
   parameter. A Cloud Run backend's `run.app` URL is public, so a request that skips the edge
   gets ONE appended `X-Forwarded-For` entry; with three hops trusted the window keyed on an
   entry the caller wrote (Staunlabor measured 150 of 150 forged requests through the sign-in
@@ -1429,15 +1429,15 @@ the server-kit 0.27 section.
   that forgot it silently brought back the collision between two apps on one Resend team. Left
   out it is Python's `TypeError`; `None` (a setting nobody set) is a `TypeError` saying the base
   URL is required, so a `QueueService` refuses it when it is built. The 0.22 key without the
-  host is gone. The apps' code already passes it (keksdose `notification_queue_service.py`,
-  kastlan `overdue_mail.py`; Kurvenschmiede uses neither); an app test that builds either
+  host is gone. The apps' code already passes it (App A's notification queue service,
+  App B's overdue mail; App C uses neither); an app test that builds either
   without it must add it.
 
 ### Added
 
 * **auth:** a shared computer's session ends on the server, 15 minutes idle or 4 hours. Chrome
   and Firefox restore a closed tab with its `sessionStorage`, so the tab storage alone does not
-  end a shared session (kastlan's finding).
+  end a shared session (App B's finding).
   - `SharedDeviceChoice`, mixed into `LoginRequest` and `RegisterRequest`: `shared_device`,
     false when the form leaves it out. An app adds it to its passkey finish.
   - A challenge carries the choice to the step that starts the session:
@@ -1457,7 +1457,7 @@ the server-kit 0.27 section.
     every request) and the sign-out contract: the client revokes its own session
     (`DELETE /auth/sessions/current`) before it drops its tokens.
 * **objects:** `exists(key)` and `check()` on the port and every backend, `ensure_bucket()` on
-  `LocalObjectStore` and `S3ObjectStore` (keksdose's needs before it moves onto the store).
+  `LocalObjectStore` and `S3ObjectStore` (App A's needs before it moves onto the store).
   - `exists` reads the object's metadata, never its bytes; `False` means absent and only that,
     a store that cannot say raises `ObjectStoreError`.
   - `check()` makes one cheap request for a readiness probe and raises unless the store is
@@ -1470,21 +1470,21 @@ the server-kit 0.27 section.
 
 ### Documentation
 
-* Kurvenschmiede keeps its feedback in plain text and has no customers: the notes in
+* App C keeps its feedback in plain text and has no customers: the notes in
   `feedback`, `dev_switch` and `user_admin.audit` (and the README) no longer name its sealed
   titles or its CUSTOMER role.
 
 ## [0.26.0] (2026-11-12)
 
 server-kit 0.26.0: one object store for the apps' stored files (Marcel, 2026-11-12:
-Kurvenschmiede's feedback attachments move to an object store, and the store goes into the
+App C's feedback attachments move to an object store, and the store goes into the
 kit). A **minor**: a new module and two new extras, **nothing breaking**; the base install is
 unchanged.
 
 ### Added
 
-* **objects:** one object store for the apps' files, lifted from keksdose's
-  `invoice_file_store.py`.
+* **objects:** one object store for the apps' files, lifted from App A's
+  invoice file store.
   - `ObjectStore`: async `save(key, data, *, content_type=None)`, `read(key)`,
     `remove(key)` (raises on failure; a missing object counts as removed) and
     `list_objects(prefix="")` → `StoredObject(key, modified)`, in key order.
@@ -1493,7 +1493,7 @@ unchanged.
     Default Credentials (on Cloud Run, the runtime service account). Extra `gcs`
     (`google-cloud-storage>=3.0.0`).
   - `S3ObjectStore(bucket, *, endpoint=, access_key=, secret_key=, region=None)` or
-    `(bucket, *, client=)`: S3-compatible through minio, keksdose's current path. Extra `s3`
+    `(bucket, *, client=)`: S3-compatible through minio, App A's current path. Extra `s3`
     (`minio>=7.2.20`).
   - `purge_objects(store, keys, *, reason, concurrency=16)`: removes each key once with bounded
     concurrency, never raises, returns the keys it left.
@@ -1506,17 +1506,17 @@ unchanged.
 ## [0.25.0] (2026-11-12)
 
 server-kit 0.25.0: the backend half of round 0.61 (ui-kit 0.61) — Marcel, 2026-11-12:
-Kurvenschmiede's feedback area works exactly like keksdose's. A **minor**: it adds a module of
+App C's feedback area works exactly like App A's. A **minor**: it adds a module of
 public names, and **nothing breaking**. Per-app steps: ui-kit's `docs/adopt-0.61.md`, the
 server-kit 0.25 section.
 
 ### Added
 
-* **feedback:** a notice opens its reports as keksdose's do, through one link builder
-  (`feedback.links`, lifted from keksdose's `feedback_notice_url`, `feedback_url` and
-  `bundle_texts`). Kurvenschmiede and kastlan linked `?row=` alone, so the pages' `?ids=` set
+* **feedback:** a notice opens its reports as App A's do, through one link builder
+  (`feedback.links`, lifted from App A's `feedback_notice_url`, `feedback_url` and
+  `bundle_texts`). App C and App B linked `?row=` alone, so the pages' `?ids=` set
   (ui-kit 0.59) never opened from their mails, and a status filter left on still hid the list
-  under the opened row (keksdose live #500).
+  under the opened row (App A live #500).
   - `feedback_inbox_href(ids)` for `feedback_received`: `/feedback?ids=123&row=123`, a crash
     bundle `/feedback?ids=7,8,9`.
   - `my_feedback_href(ids)` for a reply or a comment on the person's own report:
@@ -1531,14 +1531,14 @@ server-kit 0.25 section.
 
 ## [0.24.0] (2026-11-11)
 
-server-kit 0.24.0: the backend half of round 0.60 (ui-kit 0.60) — finding C-7 of keksdose's
+server-kit 0.24.0: the backend half of round 0.60 (ui-kit 0.60) — finding C-7 of App A's
 legal audit of 2026-11-11. A **minor**: it adds one public name, and **nothing breaking**:
 `anonymise_feedback` keeps its signature. Per-app steps: ui-kit's `docs/adopt-0.60.md`, the
 server-kit 0.24 section.
 
 ### Fixed
 
-* **auth.sql (keksdose's finding on 0.32.0.dev3):** a JSON column left empty (an invitation's or a
+* **auth.sql (App A's finding on 0.32.0.dev3):** a JSON column left empty (an invitation's or a
   log row's `scope`, the review scope, the backup codes) is written as SQL `NULL`, not JSON `null`,
   so an app's `scope IS NULL` (an RLS policy, a filter) finds the kit's rows. Existing JSON-`null`
   values read back as `None` as before; an app that filters on `IS NULL` updates them once
@@ -1586,7 +1586,7 @@ server-kit 0.23 section.
 
 ## [0.22.0] (2026-11-10)
 
-server-kit 0.22.0: the backend half of round 0.58 (ui-kit 0.58) — keksdose's legal audit of
+server-kit 0.22.0: the backend half of round 0.58 (ui-kit 0.58) — App A's legal audit of
 2026-11-09. The terms promise to announce a material change at least 30 days ahead, by email
 and in the app, and no app could mail every account; Marcel kept both channels (legal
 contract decision 10), and the kits provide the means. A **minor**: it adds public names,
@@ -1625,14 +1625,14 @@ section.
 
 ## [0.21.0] (2026-11-04)
 
-server-kit 0.21.0: the backend half of round 0.55 (ui-kit 0.55) — kastlan's reuse audit of
+server-kit 0.21.0: the backend half of round 0.55 (ui-kit 0.55) — App B's reuse audit of
 2026-11-02 (proposals 9–12: the TOTP replay rule, the startup guards, the throttle's 429 and
-the small ones), keksdose's audit item F-63 (2026-11-01), and a dependency audit for every
+the small ones), App A's audit item F-63 (2026-11-01), and a dependency audit for every
 backend's gate that blocks on high and critical, as the ui-kit's npm audit does. A **minor**:
 it adds public names, and **nothing breaking** — no name removed or renamed, and an app that
 does nothing keeps working as it did. One type widens: `UserResponse.role` becomes
 `str | None`, but stays required (always in the answer, `null` only for an account with no
-role); an app that narrows it to its enum (keksdose) keeps a required string, and an app that
+role); an app that narrows it to its enum (App A) keeps a required string, and an app that
 reads the kit's own class sees the `None` in mypy. What an app may notice without a code
 change: a refused mail's log line holds Resend's error name instead of its body, and
 `parse_sort` accepts `name.` where it answered 422. Per-app steps: ui-kit's
@@ -1640,20 +1640,20 @@ change: a refused mail's log line holds Resend's error name instead of its body,
 
 ### Security
 
-* **auth:** a TOTP code is accepted once (RFC 6238 §5.2; kastlan accepted one code twice in
-  its window, keksdose's AU-10). `totp_matched_step(secret, code, *, now, window=1)` answers
+* **auth:** a TOTP code is accepted once (RFC 6238 §5.2; App B accepted one code twice in
+  its window, App A's AU-10). `totp_matched_step(secret, code, *, now, window=1)` answers
   the time step a code matches, one either side of now, the latest match winning, every
   step compared in constant time with the standard library's `hmac` (no pyotp); a malformed
   code or a backup code is `None`, and an empty or non-base32 secret raises.
   `totp_step_accepted(matched, last_step)` takes only a step after the account's last
   accepted one. `TOTP_DIGITS` 6, `TOTP_STEP_SECONDS` 30, `TOTP_WINDOW` 1.
-* **auth:** one 2FA challenge completes one sign-in (keksdose's AU-10, its second half).
+* **auth:** one 2FA challenge completes one sign-in (App A's AU-10, its second half).
   `TOTP_STEP_CLAIM` (`"totp_step"`), `two_factor_challenge_claims(sub, *, last_step, now)`
   (the five-minute challenge with the account's last accepted step in it) and
   `two_factor_challenge_is_spent(claims, last_step)` (a code was accepted since it was
   minted). A challenge without the claim reads as `None`; anything but an integer or `None`
   there is spent. Read the step with the row locked.
-* **mail:** `ResendClient` logs no response body (kastlan's reuse audit, proposal 12). A
+* **mail:** `ResendClient` logs no response body (App B's reuse audit, proposal 12). A
   refused mail's line held `response.text[:500]`, and Resend's message can name the
   recipient; it now holds the kind, the attempt, the status and Resend's error `name`
   (`validation_error`), a name that is not a plain identifier left out too.
@@ -1663,18 +1663,18 @@ change: a refused mail's log line holds Resend's error name instead of its body,
 * **dev-switch:** `database_is_local(url, *, ports=LOCAL_DATABASE_PORTS,
   socket_dirs=LOCAL_SOCKET_DIRS)`, the database half of the local-run proof (proposal 11).
   The host alone is no proof: a `cloud-sql-proxy` to a deployment listens on 127.0.0.1 too
-  (kastlan's `feedback-db.sh` on 5433–5436, as the live database's role). Local is a
+  (App B's feedback script on 5433–5436, as the live database's role). Local is a
   loopback host on a port the app's own Postgres listens on (5432; every tunnel the apps
   start uses another), or a unix socket in `/run/postgresql`, `/var/run/postgresql` or
   `/tmp`. No host, several hosts or ports, `0.0.0.0`, `/cloudsql`, SQLite and an
   unparsable URL are not; `ports=` is the one explicit allow.
 * **settings:** `secret_problems(value, *, name="The secret", min_length=32,
   placeholders=())`, the sentences for a startup log: not set, a placeholder
-  (`PLACEHOLDER_SECRET`, keksdose's `change[-_]?me` searched anywhere without case, or the
+  (`PLACEHOLDER_SECRET`, App A's `change[-_]?me` searched anywhere without case, or the
   app's own public values), too short (`MIN_SECRET_LENGTH` 32). The value never reaches a
-  sentence (kastlan's `.env.example` placeholder passed its length check).
+  sentence (App B's `.env.example` placeholder passed its length check).
 * **auth:** `ChallengeKind.WEBAUTHN_REGISTER` (`"webauthn_register"`) and `WEBAUTHN_AUTH`
-  (`"webauthn_auth"`), the passkey ceremonies' strings keksdose and kastlan both sign, five
+  (`"webauthn_auth"`), the passkey ceremonies' strings App A and App B both sign, five
   minutes each in `CHALLENGE_LIFETIMES`; `challenge_claims(…, extra=)` carries a ceremony's
   `challenge` or the 2FA step, under the access token's rules.
 * **limiter:** `ThrottledError(detail, retry_after)` and `charge(limiter, key, detail)`, one
@@ -1682,7 +1682,7 @@ change: a refused mail's log line holds Resend's error name instead of its body,
   `{"detail": <the app's sentence>}`, **no `code`** (Marcel, 2026-11-04), and `Retry-After`
   in whole seconds; `detail` may be a function of those seconds. A `hit()` of `0.0` is a
   refusal. In `CONTRACT_ERRORS`.
-* **mail:** `AccountNoticeKind.PASSKEY_ADDED_NOTICE` (`"passkey_added_notice"`), keksdose's
+* **mail:** `AccountNoticeKind.PASSKEY_ADDED_NOTICE` (`"passkey_added_notice"`), App A's
   mail to an account when a passkey is added (F-63; AU-1).
 * **dependency_audit:** `python -m eifi1_server_kit.dependency_audit`, the dependency audit
   for every backend's gate, standard library only: `uv audit --locked` over the whole lock,
@@ -1693,24 +1693,24 @@ change: a refused mail's log line holds Resend's error name instead of its body,
   required and printed; `--project` names another lock's directory. It replaces pip-audit
   in each app's `check:security:backend`.
 * **export:** a constant that is a plain number, string or boolean carries its `value` in
-  `server-kit-api.json` (`DEFAULT_PAGE_SIZE` 25, `MAX_PAGE_SIZE` 200, which keksdose's
+  `server-kit-api.json` (`DEFAULT_PAGE_SIZE` 25, `MAX_PAGE_SIZE` 200, which App A's
   roster copies into TypeScript); a module that implements no ui-kit contract (the
   dependency audit) has no `contract` key. Format version 1 still.
 
 ### Changed
 
 * **auth:** `UserResponse.role` is `str | None`, still required: `null` for an account that
-  holds no role (a kastlan user in no company). A subclass that narrows it keeps a required
+  holds no role (an App B user in no company). A subclass that narrows it keeps a required
   string; `AdminUserRow` inherits the `null`, which ui-kit's `UserRosterRow` already reads.
 * **limiter:** `retry_after_header` is never below `1`, a negative wait included (a `hit()`
   answer never is).
 
 ### Fixed
 
-* **user_admin:** `parse_sort` reads keksdose's grammar, `key[.asc|.desc]` split at the
+* **user_admin:** `parse_sort` reads App A's grammar, `key[.asc|.desc]` split at the
   first dot with `""` as no direction: `name.` is ascending and `-name.` descending, where
-  the kit refused them (F-63). Its docstring cites keksdose's `transactions_service`, not
-  the retired `domain/sorting.py`.
+  the kit refused them (F-63). Its docstring cites App A's `transactions_service`, not
+  its retired sorting module.
 
 ### CI
 
@@ -1724,13 +1724,13 @@ change: a refused mail's log line holds Resend's error name instead of its body,
 * **readme:** an app moves to a new release by editing the wheel's URL in
   `[tool.uv.sources]` and running `uv lock --upgrade-package eifi1-server-kit` — not a
   second `uv add "… @ url"`, which writes the dependency line again and merges the extras it
-  names into the app's (kastlan's 0.51 adoption). kastlan's extras list gains `sync`.
+  names into the app's (App B's 0.51 adoption). App B's extras list gains `sync`.
 * **readme:** "The dependency audit": the command, the exit codes, the exception flag.
 
 ## [0.20.0] (2026-10-26)
 
 server-kit 0.20.0: the backend half of round 0.51 (ui-kit 0.51), the dev clock behind ui-kit's
-`DevMenu` "Time" section (keksdose dev #640), shaped by the 0.51 build reviews (kastlan S2, S3).
+`DevMenu` "Time" section (App A dev #640), shaped by the 0.51 build reviews (App B S2, S3).
 A **minor** with no breaking change to a name, but the dev switch's answer gains a field:
 a test that compares it whole adds `"today": None`. Per-app steps: ui-kit's
 `docs/adopt-0.51.md`, the server-kit 0.20 lines.
@@ -1757,7 +1757,7 @@ a test that compares it whole adds `"today": None`. Per-app steps: ui-kit's
 ## [0.19.0] (2026-10-21)
 
 server-kit 0.19.0: the backend half of round 0.48 (ui-kit 0.48), from the 0.47 build reviews
-(keksdose N3). A **minor** that **breaks** only a test helper (under **⚠ BREAKING
+(App A N3). A **minor** that **breaks** only a test helper (under **⚠ BREAKING
 CHANGES**): `check_comment_store` needs the app's `attachment_url`. No route, model or column
 changes. Per-app steps: ui-kit's `docs/adopt-0.48.md`, the server-kit 0.19 section.
 
@@ -1766,25 +1766,25 @@ changes. Per-app steps: ui-kit's `docs/adopt-0.48.md`, the server-kit 0.19 secti
 * **feedback (testing):** `check_comment_store(…, attachment_url=)` is required and must be
   one of the `policy=`'s URLs (pass the app's own policy): the old default under the
   policy's prefix tested no real upload and could be one the app's routes refuse.
-  keksdose and Kurvenschmiede already pass it; kastlan doesn't call it.
+  App A and App C already pass it; App B doesn't call it.
 
 ### Changed
 
 * **deps:** the lock takes pydantic 2.14.1 (pydantic-core 2.50.1), pydantic-settings 2.16.1,
   ruff 0.17.1 and starlette 1.9.0; fastapi is tested up to 0.157 (lock 0.157.0) with the dev
-  cap `<0.158`, past the newest version any app runs (Kurvenschmiede 0.143.0).
+  cap `<0.158`, past the newest version any app runs (App C 0.143.0).
 
 ### Docs
 
 * **feedback:** what `check_comment_store` asserts when the erasure's `apply` deletes the
   file: only that the comment's `attachment_url` reads back `None` — a store may delete the
-  file there (Kurvenschmiede) or keep it as an unattached upload (keksdose); the app's test
+  file there (App C) or keep it as an unattached upload (App A); the app's test
   asserts which.
 
 ## [0.18.0] (2026-10-21)
 
 server-kit 0.18.0: the backend half of round 0.47 (ui-kit 0.47), from the 0.46 build reviews
-(keksdose N12/N13, S4) and keksdose live #447 (feedback §12). A **minor** that **breaks**
+(App A N12/N13, S4) and App A live #447 (feedback §12). A **minor** that **breaks**
 (under **⚠ BREAKING CHANGES**): a sent `timezone` is refused, as 0.16 and 0.17 announced, and
 an app with public comments adds one nullable column. Per-app steps: ui-kit's
 `docs/adopt-0.47.md`, the server-kit 0.18 section.
@@ -1792,7 +1792,7 @@ an app with public comments adds one nullable column. Per-app steps: ui-kit's
 ### ⚠ BREAKING CHANGES
 
 * **notifications, auth:** a sent `timezone` is a 422, as announced (ignored in 0.16 and
-  0.17): on `PATCH /notifications/settings`, keksdose's `/push/settings` shim and
+  0.17): on `PATCH /notifications/settings`, App A's `/push/settings` shim and
   `PATCH /auth/me`, as any unknown field. Only a stale ≤0.45 bundle still sends one.
 * **feedback:** `FeedbackCommentRow` requires `attachment_url`: an app with comments adds a
   nullable `VARCHAR(500)` column. `check_comment_store` writes a comment with a file.
@@ -1810,7 +1810,7 @@ an app with public comments adds one nullable column. Per-app steps: ui-kit's
   else names and hands them to a comment store that is a `FeedbackCommentFilePurge`
   (`purge_files(keys)`, before the commit) — keep or purge, the app decides.
 * **feedback:** `check_repository(…, replies=, comments=)` checks that `urls_named_except`
-  names every entry's and comment's file, on the excepted reports too (keksdose S4).
+  names every entry's and comment's file, on the excepted reports too (App A S4).
 
 ### Docs
 
@@ -1820,7 +1820,7 @@ an app with public comments adds one nullable column. Per-app steps: ui-kit's
 
 ## [0.17.0] (2026-10-20)
 
-server-kit 0.17.0: the apps' 0.46 adoption findings (keksdose, kastlan, Kurvenschmiede). A
+server-kit 0.17.0: the apps' 0.46 adoption findings (App A, App B, App C). A
 **minor** only because it adds public names (`parse_push_body`, `parse_push_replace`,
 `PushBodyInvalidError`, …), which the policy reserves for a minor — **nothing breaking**: no
 name removed or renamed, and an app needs no code change to take it. A stale `timezone` is
@@ -1837,32 +1837,32 @@ behaviour an app's tests may notice: `PATCH /auth/me` with an unknown device zon
   now answers 422s as `{"detail": [{"type", "loc", "msg"}, ...]}` only;
   `redact_validation_errors=False` opts out, and an app's own `RequestValidationError`
   handler wins.
-* **notifications:** push bodies are parsed without echoing secrets (keksdose S1):
+* **notifications:** push bodies are parsed without echoing secrets (App A S1):
   `parse_push_body(model, body)` and `parse_push_replace(body)` validate an untyped body and
   raise `PushBodyInvalidError` (422 `push_body_invalid`, the failing fields named, no value, no
   chained `ValidationError`), so neither `old_auth` nor a key reaches the answer or a traceback.
 * **auth:** an unknown or malformed device zone is dropped on `PATCH /auth/me`
   (`ProfileUpdate`), as `RegisterRequest` does, so a browser with newer tzdata keeps saving the
-  rest (Kurvenschmiede S2).
+  rest (App C S2).
 * **user_admin:** `AdminUserRow` no longer inherits `device_timezone`: a person's zone never
-  reaches the admin roster (Kurvenschmiede S1).
+  reaches the admin roster (App C S1).
 
 ### Added
 
-* **notifications:** `InboxItem.company_id` (kastlan N7); `FlushPort.still_wanted` may take a
-  keyword `now=`, and the flush passes its own `now` to a port that does (keksdose N8; a port
+* **notifications:** `InboxItem.company_id` (App B N7); `FlushPort.still_wanted` may take a
+  keyword `now=`, and the flush passes its own `now` to a port that does (App A N8; a port
   without it is called as before).
 * **errors:** `validation_error_response`, the redacting 422 handler the installer registers.
 
 ### Docs
 
-* **notifications:** the unsubscribe key takes a dedicated secret (keksdose S2).
-* **feedback:** the alerts docstring says kastlan awaits the alert inside `filed`.
+* **notifications:** the unsubscribe key takes a dedicated secret (App A S2).
+* **feedback:** the alerts docstring says App B awaits the alert inside `filed`.
 
 ## [0.16.0] (2026-10-19)
 
 server-kit 0.16.0: the backend half of round 0.46 (ui-kit 0.46), from the 0.45 build reviews
-(kastlan, keksdose, Kurvenschmiede) and the D2 amendment of local-first sync
+(App B, App A, App C) and the D2 amendment of local-first sync
 (`docs/local-first-harmonization.md`), plus notifications §10 and feedback §11 (settled
 2026-10-19, the zone amended 2026-10-20) and local-first §2's named sync scopes. A **minor**,
 not the 0.15.1 it was prepared as: it adds public names, and it **breaks** three things an app
@@ -1874,7 +1874,7 @@ may notice without code are under **Changed**. Per-app steps: ui-kit's `docs/ado
 ### ⚠ BREAKING CHANGES
 
 * **feedback:** the legacy rework append is a coded 422 (feedback contract §10.3; Marcel
-  2026-10-19, kastlan and Kurvenschmiede agreed). A body-only PATCH that appends to a report
+  2026-10-19, App B and App C agreed). A body-only PATCH that appends to a report
   outside OPEN / READY / IN_PROGRESS — the rework of a client from before ui-kit 0.40, which
   0.13–0.15 converted into an entry — is refused before anything is written:
   `LegacyReworkAppendError` (a `FeedbackValidationError`), answered `{"detail": "This page is
@@ -1887,19 +1887,19 @@ may notice without code are under **Changed**. Per-app steps: ui-kit's `docs/ado
   sends the push on `switches.push`, no longer on `app`; `resolve_switches` answers `push`
   (a type's `push=None` takes its `app` default in a registry with push, `null` in one built
   with `push_channel=False`). A `TypeSwitches` built by hand without `push` sends no push.
-  **keksdose migrates first** (`app = push = enabled`, `migrate_enabled_to_channels`), or a
-  type switched off would push again by its default. kastlan and Kurvenschmiede build their
-  registry with `push_channel=False` (else kastlan's `app=False` types read `push: false`).
+  **App A migrates first** (`app = push = enabled`, `migrate_enabled_to_channels`), or a
+  type switched off would push again by its default. App B and App C build their
+  registry with `push_channel=False` (else App B's `app=False` types read `push: false`).
   `NotificationType`'s repr and the settings' JSON carry `push` (and `bundle`).
 * **notifications, auth:** the zone is automatic only (notifications §10.3, amended
   2026-10-20): the account's zone is the device last used, else Zurich, and nobody picks one.
   `QuietHoursFields.timezone` and `QuietHoursUpdate.timezone` are removed, so the settings'
   answer carries no zone; `UserResponse` / `ProfileUpdate` have no `timezone` either. A
   `timezone` sent anyway — a stale 0.45 bundle's picker or its quiet hours' first entry, to
-  `PATCH /notifications/settings`, keksdose's `/push/settings` shim (through
+  `PATCH /notifications/settings`, App A's `/push/settings` shim (through
   `QuietHoursUpdate`) or `PATCH /auth/me` — is **ignored in 0.16 and 0.17** (dropped before the checks,
   never written) **and refused from 0.18** as any unknown field (`extra="forbid"`, a 422): the
-  PWA keeps old bundles for days (keksdose S2/S3). Quiet hours read `effective_zone(user.device_timezone)` (below); an app moves its stored
+  PWA keeps old bundles for days (App A S2/S3). Quiet hours read `effective_zone(user.device_timezone)` (below); an app moves its stored
   settings zone to `users.device_timezone` in the bump's migration.
 
 ### Added
@@ -1907,7 +1907,7 @@ may notice without code are under **Changed**. Per-app steps: ui-kit's `docs/ado
 * **notifications (round 0.46, §10):** `NotificationType(push=, bundle=)`,
   `NotificationTypes(push_channel=)` and `.push_channel`; `TypeSwitches.push`,
   `TypeSwitchesPatch.push`, `StoredSwitches.push`; `apply_switches_patch(couple_push_to_app=)`
-  (keksdose's `{app}`-only bundles, with the `/push/*` aliases); `migrate_enabled_to_channels`;
+  (App A's `{app}`-only bundles, with the `/push/*` aliases); `migrate_enabled_to_channels`;
   `NotificationChannelError` (422 `notification_channel_not_offered`, also on `{push}` where
   the app has none); per device `PushDeviceUpdate(muted_types)`,
   `PushDeviceResponse.muted_types`, `device_receives`, `read_muted_types`, `apply_muted_types`;
@@ -1949,20 +1949,20 @@ may notice without code are under **Changed**. Per-app steps: ui-kit's `docs/ado
   skew)`, and an optional `skew=` on `merge_lww` and `clamp_stamp`. A SLOW clock's edits no
   longer lose to a colleague's later-arriving older edit; without `client_now`, 0.15.0's
   behaviour.
-* **sync:** named scopes, `sync.scopes` (local-first §2.4; lifted from kastlan's
-  `sync_scopes.py`, its handover rules left to the app as guards): `SyncScope` (`name`, `roles`,
+* **sync:** named scopes, `sync.scopes` (local-first §2.4; lifted from App B's
+  sync scopes, its handover rules left to the app as guards): `SyncScope` (`name`, `roles`,
   `readable`, `writable`, `withheld`, `after_apply`; `pull_order(walk)` for the paged pull's
   `entities`), `EntityRule` (`create`/`update` schemas, `deletable`, `fixed_parents`,
   `fixed_fields`, `guard`), the `ScopeRows` port (`find`, `parent_id`, `references`),
   `RuleContext`, `AfterApplyContext` (`found`: the live rows, mutated by the apply; `before`: a
-  snapshot of the fields each allowed change sends, taken before the apply — kastlan S5),
+  snapshot of the fields each allowed change sends, taken before the apply — App B S5),
   `async sort_changes(scope, changes, rows)` →
   `SortedChanges(allowed, rejections, context)` (one rejection per refused change; a child of a
   refused new row is refused with it; `refuse_whole()` for a client without `refusals`),
   `SyncScopeError`, and `withhold(scope, change)`: a scope's `withheld` `"<entity>.<field>"`
-  never reaches a device and a push that writes one is rejected (D14; kastlan:
+  never reaches a device and a push that writes one is rejected (D14; App B:
   `estates.qr_iban`). Layer 1, no extra.
-* **mail:** `HtmlMailMessage`, a `MailMessage` whose `html` is a `str` (keksdose N2).
+* **mail:** `HtmlMailMessage`, a `MailMessage` whose `html` is a `str` (App A N2).
 * **user_admin:** `group_name_problem(name)` → `GroupNameProblem` (`blank` / `too_long` /
   `control_character` / `secret_shaped`) or `None`, for the app's 422 on a new bad name;
   `DETAIL_NAME_MAX_LENGTH` (200); `audit_detail(detail, *, action=)`, which
@@ -1971,7 +1971,7 @@ may notice without code are under **Changed**. Per-app steps: ui-kit's `docs/ado
 ### Changed
 
 * **tours:** the export spells `completed_at` with `Z`, as the wire does (was `isoformat()`'s
-  `+00:00`; Kurvenschmiede). **A test that pins the export's value must be re-pinned.**
+  `+00:00`; App C). **A test that pins the export's value must be re-pinned.**
 * **mail:** `test_mail_message` returns `HtmlMailMessage` (still a `MailMessage`).
 * **notifications:** a push service's 404/410 marks the device gone (`gone_at`) instead of
   deleting it at once (§10.6 rule 4; the app's reaper); the daily reap deletes it after
@@ -1981,9 +1981,9 @@ may notice without code are under **Changed**. Per-app steps: ui-kit's `docs/ado
 ### Fixed — from the 0.45 build reviews
 
 * **user_admin:** a company's `group_rename` records its `{from, to}` names, which 0.15.0
-  documented but `audit_detail` refused (a 500; kastlan K8). The names are cleaned, never
+  documented but `audit_detail` refused (a 500; App B K8). The names are cleaned, never
   refused: control and format characters out, whitespace collapsed, cut at 200 with an
-  ellipsis, a blank or secret-shaped name dropped (kastlan S1). Every other detail stays tokens.
+  ellipsis, a blank or secret-shaped name dropped (App B S1). Every other detail stays tokens.
 
 ### CI
 
@@ -1993,8 +1993,8 @@ may notice without code are under **Changed**. Per-app steps: ui-kit's `docs/ado
 ### Docs
 
 * **sync:** the rows of one flush share a knowledge — take it with `SELECT … FOR UPDATE` or one
-  atomic `INSERT … ON CONFLICT DO UPDATE … RETURNING` (kastlan K5); **tours:** the export's
-  spelling and the vulture note (Kurvenschmiede).
+  atomic `INSERT … ON CONFLICT DO UPDATE … RETURNING` (App B K5); **tours:** the export's
+  spelling and the vulture note (App C).
 
 ## [0.15.0] (2026-10-19)
 
@@ -2029,10 +2029,10 @@ company's switch and rename; `docs/admin-harmonization.md`), tour progress on th
   sent_at)` in seven languages, naming the app, the transport and the time, never the
   recipient; `MAIL_TEST_KIND` (`mail_test`), `MAIL_TEST_LIMIT` (3 per 10 minutes),
   `MailTestResult` `{sent, mail_backend}`. No router: the app's route awaits its own send.
-* **user_admin:** `AdminAction.GROUP_DEACTIVATE` and `GROUP_REACTIVATE` (kastlan's operator
+* **user_admin:** `AdminAction.GROUP_DEACTIVATE` and `GROUP_REACTIVATE` (App B's operator
   switching a company off and on, §9.1.3), both at `none`; a company's `group_rename` logs
   `{from, to}` (its name is business data), a team's still logs `{}`.
-* **sync:** local-first sync, the server half (§1.5, §1.6): keksdose's `/sync` shapes
+* **sync:** local-first sync, the server half (§1.5, §1.6): App A's `/sync` shapes
   (`SyncChange` with the device's `updated_at`, `SyncRequest` with `refusals` and `paged`,
   `SyncResponse` with the new per-change `rejections: [SyncRejection]`, `SyncPageCursor`,
   `SYNC_REJECTED`, `SYNC_PLAN_LIMIT`); the merge rule (`merge_lww`: the latest edit time wins,
@@ -2056,7 +2056,7 @@ company's switch and rename; `docs/admin-harmonization.md`), tour progress on th
 
 * **sync:** the stamping hook stamps a synced model without `updated_at` with its knowledge
   only, and writes naive UTC into a naive timestamp column (asyncpg refuses an aware value
-  there); `SyncChange.id`'s text arm is 1–200 characters (kastlan, Kurvenschmiede, keksdose).
+  there); `SyncChange.id`'s text arm is 1–200 characters (App B, App C, App A).
 * **tours:** a naive stored `completed_at` is read as UTC (a store over `timestamp without time
   zone`).
 
@@ -2074,7 +2074,7 @@ billing §16 (the portal for the buyer only, an in-app cancel), the admin area
   `BillingOverview` gains `portal` (`"open"` | `"buyer_only"`) and `buyer_name`, from
   `from_row(…, viewer_is_buyer=, buyer_name=)`; a person-payer app passes neither and stays
   `"open"`.
-* **billing:** `BillingStanding` (`GET /billing/status`'s standing, as kastlan had its own) with
+* **billing:** `BillingStanding` (`GET /billing/status`'s standing, as App B had its own) with
   the same `portal` and `buyer_name`, so the payment-failed banner can name the buyer.
 * **billing:** `cancel_at_period_end(row, client)` and `resume_scheduled_cancel(row, client)`, the
   in-app cancel and its undo for every admin who reads the overview (`POST /billing/cancel`,
@@ -2097,7 +2097,7 @@ reported.
 
 * **feedback:** `check_reply_store` writes its rework entry's file under the app's own
   attachment policy (`policy=`) or a file the app stored (`attachment_url=`), so a store that
-  resolves the file accepts it (Kurvenschmiede).
+  resolves the file accepts it (App C).
 
 ### Changed
 
@@ -2169,9 +2169,9 @@ had reported.
 
 * **feedback:** `outcome` answers as the newest reply's body (§9.7), as the viewer reads
   it, so a client from before 0.38 shows the latest answer; the frozen column only while
-  a report has no reply (kastlan).
+  a report has no reply (App B).
 * **feedback:** `create_reply` and `hide_comment` refuse a demo with `demo_refused` before
-  the role's 403, as every other write does (Kurvenschmiede).
+  the role's 403, as every other write does (App C).
 
 ## [0.11.0] (2026-10-14)
 
@@ -2180,7 +2180,7 @@ settled as `docs/feedback-harmonization.md` §9 after the three apps' reviews. A
 readable by the app's other users its `public_viewer` admits, minus attachments, `context`,
 the crash fingerprint and the author's address; crash reports stay private; a demo is not
 signed in. Upvotes, comments by others as rows, and the admin's answers as a timeline of
-replies. Kastlan keeps the public part off and takes the replies.
+replies. App B keeps the public part off and takes the replies.
 
 ### ⚠ BREAKING CHANGES
 
@@ -2212,7 +2212,7 @@ server-kit 0.10.0: the backend half of round 0.37 (ui-kit 0.37), two contract se
 after the three apps' reviews (Marcel, 2026-10-14: "Do 0.37 as recommended"). **The translation
 review joins layer 2** (`docs/server-services-harmonization.md` §6): a service behind a store
 port, its router factory and testing support, as the feedback service's — about 100, 140 and 115
-lines out of keksdose, kastlan and Kurvenschmiede. **Notifications §9**: a notification mail a
+lines out of App A, App B and App C. **Notifications §9**: a notification mail a
 job sends is owed until it went, for 3 days, with one `Idempotency-Key` per recipient, event and
 day. Nothing is removed. Behaviour that changes: the four translation-review request bodies
 refuse unknown fields (a 422, not a silent drop); `scope()` refuses a kit-only review token on
@@ -2220,13 +2220,13 @@ an area-limited grant; the area rule gains the `<area>:` arm.
 
 ### Added — the translation review, layer 2 (round 0.37, server services §6)
 
-* **translation_review:** `ports` (`TranslationReviewer`, the app's grant on a view, keksdose's
+* **translation_review:** `ports` (`TranslationReviewer`, the app's grant on a view, App A's
   review token being the same view with `kit_only`; `TranslationReviewRow`, `ReviewerName`,
   `NewVerdict`, `TranslationReviewStore[RowT]` with `verdicts`, an upsert `put`, `clear`,
   `by_reviewer`), `service` (`TranslationReviewService`: `scope`, `list_reviews`, `save`,
-  `clear`, `export` in keksdose's shape under `VERDICTS_EXPORT_KEY = "translation_verdicts"`:
+  `clear`, `export` in App A's shape under `VERDICTS_EXPORT_KEY = "translation_verdicts"`:
   locale, string, text, verdict, suggestion, note, reviewed_at, oldest first), `router`
-  (`translation_review_router(TranslationReviewDeps(…))`, the `fastapi` extra, keksdose's
+  (`translation_review_router(TranslationReviewDeps(…))`, the `fastapi` extra, App A's
   endpoint names, no route guards: the grant decides; the kit never commits) and `testing`
   (`InMemoryTranslationReviewStore`, `reviewer`, `check_store`, `check_round_trip`).
 * **translation_review, layer 1:** the `<area>:` arm in `in_areas` and `area_like_patterns`
@@ -2246,14 +2246,14 @@ an area-limited grant; the area rule gains the `<area>:` arm.
 
 ### Changed — from the apps' 0.36 adoptions
 
-* **notifications:** `should_reap(failure_count, *, limit=PUSH_MAX_FAILURES)` (keksdose).
-* **settings:** `apply_patch(None, …)` when every field of the model is skipped (kastlan).
+* **notifications:** `should_reap(failure_count, *, limit=PUSH_MAX_FAILURES)` (App A).
+* **settings:** `apply_patch(None, …)` when every field of the model is skipped (App B).
 
 ### Fixed
 
 * **user_admin:** the export check no longer flags `digest_cadence` ("cadence" is a fact word;
-  keksdose).
-* **feedback:** the module docstring's subclass example no longer shows kastlan's retired
+  App A).
+* **feedback:** the module docstring's subclass example no longer shows App B's retired
   `user_name`.
 
 ## [0.9.0] (2026-10-13)
@@ -2264,7 +2264,7 @@ app-declared types with an in-app and an e-mail switch, quiet hours, the digest 
 shapes and outcomes, and a signed one-click unsubscribe, which `mail` now carries as RFC 8058
 headers and a footer line. **Layer 2** begins (`docs/server-services-harmonization.md`): the
 feedback service behind ports, its router factory (the new `fastapi` extra) and the shared
-erasure — about 160, 225 and 185 lines out of keksdose, kastlan and Kurvenschmiede. Nothing is
+erasure — about 160, 225 and 185 lines out of App A, App B and App C. Nothing is
 removed. One typing change: `render_mail` takes a typed `unsubscribe=`, so a `**Mapping[str, str]`
 splat into it no longer type-checks (no app does this).
 
@@ -2280,8 +2280,8 @@ splat into it no longer type-checks (no app does this).
   grace), `push` (the subscription and payload shapes, `push_outcome`: 404/410 is gone,
   `should_reap` after 10 failures; `vapid_subject`), `unsubscribe` (a signed, unstored,
   non-expiring token whose key is derived from the app's own signing secret; it can only turn
-  e-mail off), `inbox` (the inbox row and its retention) and `errors`. Lifted from keksdose's
-  `schemas/push.py` and its services.
+  e-mail off), `inbox` (the inbox row and its retention) and `errors`. Lifted from App A's
+  push schemas and its services.
 * **mail:** `MailMessage.headers`, `list_unsubscribe_headers(url)` (RFC 8058's
   `List-Unsubscribe` and `List-Unsubscribe-Post`, https only) and `MailUnsubscribe(label, page,
   one_click)`, which `render_mail(…, unsubscribe=)` turns into the footer line; `ResendClient`
@@ -2308,7 +2308,7 @@ splat into it no longer type-checks (no app does this).
   erasure deletes no file: it answers the bare keys, and each app deletes them at its
   own commit.
 * **feedback:** `feedback.router` — `feedback_router(FeedbackDeps(…), *, prefix, tags)`,
-  the contract's seven routes with keksdose's endpoint names (its operation ids and its
+  the contract's seven routes with App A's endpoint names (its operation ids and its
   `Body_upload_attachment_…` component stay), the app's own demo guard factory and admin
   guard first in each route's `dependencies` (so they answer before the body is
   validated), `foreign_row` (403 or 404), the app's schema subclasses and `to_response`,
@@ -2319,7 +2319,7 @@ splat into it no longer type-checks (no app does this).
 * **feedback:** three refusals, answered by `install_contract_error_handlers`:
   `FeedbackNotFoundError` (404 "Feedback not found"), `AttachmentNotFoundError` (404
   "Attachment not found"), `FeedbackThrottledError` (429 with `Retry-After`,
-  `THROTTLED_DETAIL`, keksdose's sentence).
+  `THROTTLED_DETAIL`, App A's sentence).
 * **feedback:** `feedback.testing` (not re-exported, no FastAPI, no httpx):
   `InMemoryFeedbackRepository` (records each write), `InMemoryAttachmentStorage`,
   `MemoryFeedbackRow`, `actor`, `fixed_clock`, and the conformance checks an app runs on
@@ -2339,7 +2339,7 @@ splat into it no longer type-checks (no app does this).
 ## [0.8.0] (2026-10-13)
 
 server-kit 0.8.0: the backend half of round 0.34 (ui-kit 0.34), from the apps' 0.33 / 0.7
-adoption reports and Kurvenschmiede's server-kit asks of 2026-10 (S1, S2, S3, S5). Lemon
+adoption reports and App C's server-kit asks of 2026-10 (S1, S2, S3, S5). Lemon
 Squeezy goes, as 0.7 announced (decision 25, §14.13) — breaking for anything that still
 names it, and no app sells through it. The rest is additive: the dummy hash for an
 address with no account, the two account notices' words, the scheduler's token route as a
@@ -2360,7 +2360,7 @@ notice: the plain `filename=` of a name with a letter outside ASCII (below, Fixe
   `verify_webhook_signature` raise `ValueError` for it as for `"stripe"`, and a route that
   types its path parameter as `BillingProvider` answers 422 for `/webhooks/lemonsqueezy`.
   The three apps read that parameter as text and answer 404 for any provider but their
-  own, so their routes don't change; keksdose's test posting to `/webhooks/lemonsqueezy`
+  own, so their routes don't change; App A's test posting to `/webhooks/lemonsqueezy`
   still gets its 404. Switching billing on with a provider other than Paddle — an app's
   `billing_provider` field typed `str` and holding another name — now fails at start: it
   switched on without Paddle's checks before.
@@ -2369,43 +2369,43 @@ notice: the plain `filename=` of a name with a letter outside ASCII (below, Fixe
   webhook whose `customer_id` is a number is poison (`PoisonEventError`, answered 200) —
   no Paddle id is one.
 * **mail:** the account-deletion mail's word is `account_deletion`
-  (`AccountNoticeKind.ACCOUNT_DELETION`, below), keksdose's. Breaking for an app on
-  adoption, not for the kit's surface: kastlan's `kind="deletion"` and Kurvenschmiede's
+  (`AccountNoticeKind.ACCOUNT_DELETION`, below), App A's. Breaking for an app on
+  adoption, not for the kit's surface: App B's `kind="deletion"` and App C's
   `deletion_request` become `account_deletion`, in their log lines and in Resend's
   `Idempotency-Key`, and a log query or alert on the old word moves with it.
 
 ### Added
 
 * **auth:** `absent_account_check(hash_password, verify_password, *, cost=None)`, the
-  check for an address with no account (auth §5.2, KS S3): one verify against a dummy
+  check for an address with no account (auth §5.2, App C S3): one verify against a dummy
   hash, then `False`, always, so an unknown address costs what a known one does
-  (Kurvenschmiede measured 3.7 ms against 262.2 ms before its own). Built from the app's
+  (App C measured 3.7 ms against 262.2 ms before its own). Built from the app's
   own two functions — the kit hashes nothing — and holding the rules the three apps each
   kept in their own way: the dummy hashes a random secret
-  (`secrets.token_urlsafe(ABSENT_ACCOUNT_SECRET_BYTES)`, 32, keksdose's), never a string in
-  a source file (kastlan's); it is built lazily, at the first unknown address, and again
-  whenever `cost()` changes (Kurvenschmiede's per-cost cache), so it is at the cost the real
+  (`secrets.token_urlsafe(ABSENT_ACCOUNT_SECRET_BYTES)`, 32, App A's), never a string in
+  a source file (App B's); it is built lazily, at the first unknown address, and again
+  whenever `cost()` changes (App C's per-cost cache), so it is at the cost the real
   rows are checked at; and it goes through the app's own `verify_password`, so an over-long
   password is refused without hashing on both paths. In `auth.passwords`, re-exported from
-  `eifi1_server_kit.auth`. Lifted from keksdose `auth_service.py:129-140`.
+  `eifi1_server_kit.auth`. Lifted from App A's auth service.
 * **auth:** the refresh's coded refusal (auth §11, decision 7; ui-kit 0.34's
   `attachSessionRefresh`): `AuthErrorCode.SESSION_ENDED` — `"session_ended"`, 401, "This
-  session has ended. Please sign in again." (Kurvenschmiede's `TokenRefusal.ENDED`) — for
+  session has ended. Please sign in again." (App C's `TokenRefusal.ENDED`) — for
   every definitive refusal of `POST /auth/refresh`: an unknown, expired or revoked token,
   a deactivated account, a required password change. The client decides by the status,
   so an app that has not switched keeps working; each app switches its refusals together
-  (keksdose's five, Kurvenschmiede's `TokenRefusedError`, kastlan's token and session
+  (App A's five, App C's `TokenRefusedError`, App B's token and session
   checks). And `RefreshRequest {refresh_token}` in `auth.schemas`, the body each app
   defined for itself, with no length rule: an empty token is the route's 401, never a 422,
   which the client would read as transient.
 * **mail:** `AccountNoticeKind` — `email_change_notice` (to the old address, user-admin
   §6.2; the three apps' word already) and `account_deletion` (the answer to a deletion
-  request, §6.4) — the `kind` for the two account mails that carry no one-time token (KS
+  request, §6.4) — the `kind` for the two account mails that carry no one-time token (App C
   S5). Not `MailKind`, which is `user_admin`'s word for the mail an admin sends again.
   `Mailer.send`'s docstring names every kind: `OneTimeTokenKind`, `AccountNoticeKind`,
   `BillingNoticeKind`.
 * **jobs:** a new module for the scheduler's token routes (billing §14.7), lifted from
-  kastlan's and Kurvenschmiede's `ops_router.py`: `require_jobs_token(token)`, the FastAPI
+  App B's and App C's ops routers: `require_jobs_token(token)`, the FastAPI
   dependency (`Depends(require_jobs_token(lambda: settings.jobs_token))`; the setting read
   at every call; Starlette's `Request`, so the kit still doesn't import FastAPI), over
   `check_jobs_token(presented, expected)` — `X-Jobs-Token` (`JOBS_TOKEN_HEADER`) compared
@@ -2415,10 +2415,10 @@ notice: the plain `filename=` of a name with a letter outside ASCII (below, Fixe
   None` (`<APP>_JOBS_TOKEN`). `JobsTokenError` joins `CONTRACT_ERRORS`, so
   `install_contract_error_handlers` answers it 401, not an app's `ValueError` 400. The API
   export lists `eifi1_server_kit.jobs` against billing §14.7.
-* **uploads:** `content_disposition(…, *, fallback=None)` (KS S2, part 2): the plain
+* **uploads:** `content_disposition(…, *, fallback=None)` (App C S2, part 2): the plain
   `filename=` an app would rather offer — `curve-12.csv`, a record's id — narrowed as the
   original would be; `filename*` keeps the original either way.
-* **user_admin:** groups in the audit (user-admin §11, KS S1; ui-kit 0.34's
+* **user_admin:** groups in the audit (user-admin §11, App C S1; ui-kit 0.34's
   `AdminActionLog groupNoun`). One vocabulary for both kits: "group" in the words, each
   app's noun — team, company, budget — only in the labels.
   * `AdminAction` gains `group_create`, `group_rename`, `group_delete`, `membership_add`
@@ -2427,23 +2427,23 @@ notice: the plain `filename=` of a name with a letter outside ASCII (below, Fixe
     every entry grows by five. A `match` over `AdminAction` that ends in `assert_never`
     adds the five.
   * `admin_action_record(…, target_group_id=None, target_group_name=None)`: each key only
-    when given, as `company_id`, so a table without the columns (kastlan's, keksdose's)
+    when given, as `company_id`, so a table without the columns (App B's, App A's)
     takes the record as it is. `target_group_name`, a deleted group's name (decision 6),
     is written on its `group_delete` row only and beside its `target_group_id`; anywhere
     else it is a `ValueError`. The columns are the app's, nullable and with no foreign key.
   * `GroupRef {id, name}` and `AdminActionRow.target_group_id` / `.target_group`, joined by
     the app as `actor` is: from the live group, else from its `group_delete` row's stamp
-    (kastlan: from `company_id`).
-  * `require_confirmation(…, target_email: str | None)` (KS 10): `None` is a group, which
+    (App B: from `company_id`).
+  * `require_confirmation(…, target_email: str | None)` (App C 10): `None` is a group, which
     has no address — `none` passes, `acknowledge` passes on `acknowledged` alone (and is
     `confirmation_required` without it), `type_email` raises `ValueError`.
   * An app writes no group row before it pins 0.8: a schema whose `action` is typed
-    `AdminAction` (Kurvenschmiede's `AdminActionOut`) refuses a word it doesn't know when
-    the row is read, so `GET /admin/actions` would answer 500 (KS 19).
+    `AdminAction` (App C's `AdminActionOut`) refuses a word it doesn't know when
+    the row is read, so `GET /admin/actions` would answer 500 (App C 19).
 
 ### Fixed
 
-* **uploads:** `content_disposition`'s plain `filename=` writes no `?` (KS S2, part 1;
+* **uploads:** `content_disposition`'s plain `filename=` writes no `?` (App C S2, part 1;
   round 0.34 B2): accents fold (NFKD, the combining marks dropped:
   `Débattement-à-gauche.csv` → `Debattement-a-gauche.csv`, 0.7 wrote
   `D?battement-?-gauche.csv`), and what is still not safe ASCII — `ß`, `Ø`, a CJK name, and
@@ -2463,14 +2463,14 @@ notice: the plain `filename=` of a name with a letter outside ASCII (below, Fixe
   refusal is `401 session_ended`, never a 403; the route's own failure (a database error,
   a timeout) stays a 5xx, never a 401; and a signed-in endpoint answers 401 only about the
   session, never for a wrong input — a wrong current password or 2FA code is a 400, or the
-  client's replay signs the user out over a typo (kastlan moves `POST /auth/2fa/disable`
+  client's replay signs the user out over a typo (App B moves `POST /auth/2fa/disable`
   to 400 before it adopts).
 * **auth:** the README's sign-in recipe calls `check_absent(password)` for an unknown
   address.
 
 ## [0.7.1] (2026-10-12)
 
-server-kit 0.7.1: a patch from the apps' 0.33 / 0.7 adoption reports (kastlan, keksdose).
+server-kit 0.7.1: a patch from the apps' 0.33 / 0.7 adoption reports (App B, App A).
 No public name is removed or renamed. Three shapes grow where an app may notice:
 `OwedNotice` carries a fifth field, `row` (a hand-built one — a test's expected value —
 passes the row too, and unpacking it into four names no longer works);
@@ -2493,7 +2493,7 @@ builds it); and `resume_after_withdrawal` asks the provider for a row that doesn
   subscription that has ended (`subscription_update_when_canceled`) or a scheduled change
   it won't take (`subscription_scheduled_change_invalid_update`) is `None`, logged at INFO,
   and any other failure stays `"failed"` at ERROR. A third argument, `now=None` (the
-  current time), reads the period as `require_new_checkout` does. From keksdose's 0.33
+  current time), reads the period as `require_new_checkout` does. From App A's 0.33
   report.
 * **billing:** the provider and Paddle's environment are compared by value, not identity:
   `billing_provider_client`, the switch-on check and `verify_webhook_signature` read
@@ -2501,24 +2501,24 @@ builds it); and `resume_after_withdrawal` asks the provider for a row that doesn
   `billing_api_environment()` a plain `"sandbox"` or `"live"` (an unknown one is 503
   `billing_not_configured`). Settings holding the text — a test's `monkeypatch.setattr`
   or `model_construct`, or an app's field typed `str` — got `NoProviderClient`, skipped
-  Paddle's checks at start, or refused a sandbox key against `"sandbox"`. From kastlan's
+  Paddle's checks at start, or refused a sandbox key against `"sandbox"`. From App B's
   0.33 report.
 * **billing:** `billing_app`'s shape (lowercase, a letter first) holds where the app sets
-  its tag as the README shows, `billing_app: str | None = "keksdose"`: redeclaring the
+  its tag as the README shows, `billing_app: str | None = "garden"`: redeclaring the
   field replaced the mixin's annotation and its pattern with it, so `"Not Valid!"` passed.
   A model validator on the mixin checks it whatever the field's type, the subclass's
-  default included. From keksdose's 0.33 report.
+  default included. From App A's 0.33 report.
 * **billing:** a hosted checkout's `locale` is Paddle's, not the app's: `PaddleClient`
   sent the app's `de-CH` as it was. It sends `paddle_locale(locale)` (below); a blank
   locale sends none. The pay page maps its own `lang` (ui-kit's `payPageUrl`). From
-  keksdose's 0.33 report.
+  App A's 0.33 report.
 * **billing:** `PlanChangeResponse.comped_until` is required though it may be `null`: it
-  is always sent, and its default made the generated TypeScript optional (keksdose
-  redeclared it). From keksdose's 0.33 report.
+  is always sent, and its default made the generated TypeScript optional (App A
+  redeclared it). From App A's 0.33 report.
 * **mail:** `render_message`'s plain-text link line sets French's no-break space (U+00A0,
   as ui-kit's French catalogue) before the colon — `Choisir\u00a0: https://…` — for any
   French `lang` (`fr`, `fr-CH`); every other language keeps the plain colon. From
-  keksdose's 0.33 report.
+  App A's 0.33 report.
 
 ### Added
 
@@ -2527,14 +2527,14 @@ builds it); and `resume_after_withdrawal` asks the provider for a row that doesn
   Paddle having no Hungarian; the others as they are), any tag read as the kit reads it
   (`de-AT` the one German, `zh-TW` the one Chinese) and one the kit doesn't ship English.
 * **billing:** `AdminPlan` `{code, limits, sort}` (`.from_spec(plan)`) and
-  `admin_plans_out(catalogue)` for `GET /admin/plans` (§14.12), lifted from keksdose: every
+  `admin_plans_out(catalogue)` for `GET /admin/plans` (§14.12), lifted from App A: every
   plan of the catalogue in `sort` order, the ones not sold any more included, no prices —
-  the operator's plan picker and the roster's plan filter. From keksdose's 0.33 report.
+  the operator's plan picker and the roster's plan filter. From App A's 0.33 report.
 * **billing:** `OwedNotice.row`, the candidate's subscription row, so the notice job sets
   `owed.row.billing_notice_sent = owed.key` without carrying `(user, row)` as the payer.
   `NoticeCandidate` and `OwedNotice` take the row's type as a second parameter, inferred
   from `row` and defaulting to `SubscriptionRow` (`NoticeCandidate[User]` still reads), so
-  the row comes back as the app's own. From keksdose's 0.33 report.
+  the row comes back as the app's own. From App A's 0.33 report.
 
 ## [0.7.0] (2026-10-10)
 
@@ -2548,7 +2548,7 @@ fixtures. Breaking for an app that switches billing on with Paddle (below).
 ### ⚠ BREAKING CHANGES
 
 * **billing:** switching on with `billing_provider = paddle` also needs `billing_app` (the
-  app's tag, set in code: `billing_app: str | None = "keksdose"` in the app's `Settings`)
+  app's tag, set in code: `billing_app: str | None = "garden"` in the app's `Settings`)
   and an API environment that resolves and agrees with the key: `billing_environment`, or
   — unset — the key's prefix (`pdl_sdbx_apikey_`, `pdl_live_apikey_`). A legacy key without
   a prefix needs `billing_environment`; a sandbox key with `billing_environment=live` (or
@@ -2563,7 +2563,7 @@ fixtures. Breaking for an app that switches billing on with Paddle (below).
 
 ### Added
 
-* **billing:** the provider's port and the Paddle client (§14.2), lifted from kastlan
+* **billing:** the provider's port and the Paddle client (§14.2), lifted from App B
   c0b1a24. httpx is the new **`billing` extra** (`billing = ["httpx>=0.28.0"]`), imported
   lazily, so `import eifi1_server_kit.billing` never needs it.
   * **provider:** `BillingProviderClient` — `checkout_url(*, price_id, custom_data,
@@ -2573,7 +2573,7 @@ fixtures. Breaking for an app that switches billing on with Paddle (below).
     subscription_id)`; `NoProviderClient` (every call 503 `billing_not_configured`);
     `billing_provider_client(settings, *, client=None)`, which never raises for the
     settings; `sold_plan(catalogue, request, *, sold=None)` (422
-    `billing_plan_not_sold`; kastlan answered 503); `require_new_checkout(row, now)` (409
+    `billing_plan_not_sold`; App B answered 503); `require_new_checkout(row, now)` (409
     `billing_already_subscribed`, a payer who bought under a grant included);
     `cancel_for_deletion(row, client)` → `CancelOutcome` and
     `resume_after_withdrawal(row, client)` → `ResumeOutcome`, which never raise (§12.37,
@@ -2588,7 +2588,7 @@ fixtures. Breaking for an app that switches billing on with Paddle (below).
     never the body or the key. `PaddleError(BillingError)` with `status`, `paddle_code`,
     `paddle_detail`, `request_id`: 502 `billing_provider_unavailable`, or 503
     `billing_not_configured` for a 401/403 (logged at ERROR); a 2xx without the fields
-    read is a 502, not kastlan's `KeyError`. `paddle_environment_of(api_key)`,
+    read is a 502, not App B's `KeyError`. `paddle_environment_of(api_key)`,
     `PADDLE_API_BASES` (the kit's constant: no base URL setting), `PADDLE_API_VERSION`,
     `PADDLE_TIMEOUT_SECONDS`.
 * **billing:** four codes, each with the `billing_` prefix (decision 22), in
@@ -2597,11 +2597,11 @@ fixtures. Breaking for an app that switches billing on with Paddle (below).
   422. ui-kit 0.33's `BillingErrorCode` reads the same words.
 * **billing:** settings (§14.2): `PaddleEnvironment` (`sandbox`, `live`), `billing_app`,
   `billing_environment`, `billing_checkout_page_url` (the pay page on the app's pay host)
-  and `billing_hosted_checkout_url` (kastlan's, same variable name; wins over the pay
+  and `billing_hosted_checkout_url` (App B's, same variable name; wins over the pay
   page), the URLs `https://` or `http://` on localhost; `billing_api_environment()` (503
   when unknown or disagreeing with the key) and `verify_billing_webhook(provider, raw_body,
   headers, *, now=None)`, the signature check with the deployment's secret AND its
-  tolerance — kastlan and Kurvenschmiede called it without `tolerance=`.
+  tolerance — App B and App C called it without `tolerance=`.
 * **billing:** the `app` tag (decision 18, §14.3): `APP_KEY = "app"`,
   `checkout_custom_data(payer_ref, *, app=None)`, `NormalisedEvent.app`, and
   `parse_webhook_event(provider, raw_body, *, app=None)`: given the app, another app's
@@ -2616,14 +2616,14 @@ fixtures. Breaking for an app that switches billing on with Paddle (below).
   ahead=NOTICE_AHEAD, late_limit=NOTICE_LATE_LIMIT)` → `BillingNotice(kind, ends_at,
   days_left)` with `.key`, the row's `billing_notice_sent` marker; `BillingNoticeKind`,
   `NOTICE_AHEAD` (7 days), `NOTICE_LATE_LIMIT` (3 days), `NOTICE_STATUSES`. A beta row's end
-  is the launch plus 12 months (kastlan's `due_notices` read the stored end only); no grant
+  is the launch plus 12 months (App B's `due_notices` read the stored end only); no grant
   notice while a paid period runs past it. `billing_notices_owed(candidates, now, *,
   settings)` → `OwedNotice(payer, kind, ends_at, days_left)` over `NoticeCandidate`s:
   nothing while billing is off, no deactivated account, none with a deletion request.
 * **billing.testing** (§14.9), in the wheel, not re-exported: `paddle_event(step, *,
   payer_ref, price_id, app=None, at=None, subscription_id, customer_id, event_id=None,
-  period_end=None)` with `PADDLE_STEPS` and `PADDLE_STEP_PERIODS` — keksdose's and
-  Kurvenschmiede's five steps and the scheduled cancellation, the cancelled step without a
+  period_end=None)` with `PADDLE_STEPS` and `PADDLE_STEP_PERIODS` — App A's and
+  App C's five steps and the scheduled cancellation, the cancelled step without a
   period; `sign_paddle`, `signed_paddle_event`; `post_signed` (localhost only);
   `FakeBillingProvider` (records `checkouts`, `portals`, `cancels`, `resumes`; `fail=True`);
   `PaddleApiFake` (an `httpx.MockTransport` handler with `fail_with` and `unreachable`) and
@@ -2637,7 +2637,7 @@ fixtures. Breaking for an app that switches billing on with Paddle (below).
   `verify_lemonsqueezy_signature`, `LEMONSQUEEZY_SIGNATURE_HEADER`, and the numeric variant
   ids `billing_price_ids` accepts. Marked in the docstrings; still working, with no
   runtime warning (the apps run with `error::DeprecationWarning`); removed in 0.8.
-  Kurvenschmiede's `/webhooks/lemonsqueezy` test answers 422 then.
+  App C's `/webhooks/lemonsqueezy` test answers 422 then.
 
 ### Docs
 
@@ -2647,7 +2647,7 @@ fixtures. Breaking for an app that switches billing on with Paddle (below).
 
 ## [0.6.1] (2026-10-09)
 
-From the apps' 0.32 adoptions (kastlan, keksdose, Kurvenschmiede). Additive: no public
+From the apps' 0.32 adoptions (App B, App A, App C). Additive: no public
 name is removed or renamed, and every new argument and setting defaults to 0.6.0's
 behaviour.
 
@@ -2656,16 +2656,16 @@ behaviour.
 * **billing:** `PlanOut`, a plan on the wire for `GET /billing/plans` (§4): `{code, prices,
   limits, sort}` with the prices nested currency → interval → gross minor units — ui-kit's
   `PlanPrices`, which `BillingPlan.prices` takes as it is. `PlanSpec.prices`' `(currency,
-  interval)` keys can't cross JSON, so each app invented its own list (kastlan sent
+  interval)` keys can't cross JSON, so each app invented its own list (App B sent
   `[{currency, interval, amount}]` and converted it in the page). A combination not sold
   is absent, never `0`; unlimited is `null`; names and feature lines stay the app's i18n
   (§3.1). `PlanOut.from_spec(plan)` nests the prices in a fixed order (CHF, EUR; month,
-  year), and `plans_out(catalogue)` answers the route in `sort` order. From kastlan's 0.32
+  year), and `plans_out(catalogue)` answers the route in `sort` order. From App B's 0.32
   report. The prices are typed `PlanPrices` and `PlanIntervalPrices`, TypedDicts with a
   key per currency and per period and no others, so openapi-typescript generates
   `{CHF?: {month?: number; year?: number}; EUR?: …}`, ui-kit's type, without a cast: a
   dict keyed by the enums carried them only as `propertyNames`, which it drops. From
-  keksdose's 0.32 report.
+  App A's 0.32 report.
 * **billing:** `effective_comped_until(row, launch)`, when a row's free grant ends as the
   kit reads it — for a banner's "free until …" — and a `launch=None` keyword on
   `grant_holds`, `in_good_standing`, `dispatch` and `BillingOverview.from_row` (see
@@ -2674,14 +2674,14 @@ behaviour.
   seconds, for the route to pass to `verify_webhook_signature(…, tolerance=…)`. The
   default stays Paddle's five seconds (its docs: "Our SDKs have a default tolerance of
   five seconds between the timestamp and the current time"); a scale-to-zero host, whose
-  cold start can eat them, widens it in its environment — keksdose runs 60.
-  `PADDLE_SIGNATURE_TOLERANCE` is unchanged. From keksdose's 0.32 report.
+  cold start can eat them, widens it in its environment — App A runs 60.
+  `PADDLE_SIGNATURE_TOLERANCE` is unchanged. From App A's 0.32 report.
 * **billing:** `DuplicateEventError`: `EventStore.record` may raise it when its insert hits
   the unique `(provider, event_id)` — a delivery that raced another past `seen` — and
   `dispatch` answers `DispatchOutcome.DUPLICATE`, as for an event seen before;
   `webhook_answer` answers it 200 wherever it is raised. It replaces the savepoint recipe,
   which can't nest on SQLite's driver in the apps' tests. The `seen` path is unchanged.
-  From keksdose's 0.32 report.
+  From App A's 0.32 report.
 
 ### Fixed
 
@@ -2693,14 +2693,14 @@ behaviour.
   `BillingOverview.from_row(…, launch=…)` shows the effective end. An explicit
   `comped_until` wins over the launch, an operator's grant (`manual`) without an end keeps
   none, and without a launch date — switching billing on does not require one — a beta
-  row holds as in 0.6.0. From Kurvenschmiede's 0.32 report.
+  row holds as in 0.6.0. From App C's 0.32 report.
 * **billing:** an empty `<APP>_BILLING_*` variable reads as unset, so an `.env` template
   can list them all empty: `BILLING_LAUNCH_AT=` was no datetime, and `BILLING_PRICE_IDS=`
   failed in pydantic-settings' JSON decoding before any validator ran. The mixin leaves
   its own blank fields at their defaults (an app's own fields are untouched), and the
   price ids carry pydantic-settings' `NoDecode` (imported where it is installed; the kit
   still doesn't depend on it) and are decoded by the mixin. pydantic-settings joins the
-  dev dependencies, for the tests. From keksdose's 0.32 report.
+  dev dependencies, for the tests. From App A's 0.32 report.
 
 ### Docs
 
@@ -2708,18 +2708,18 @@ behaviour.
   parsed shape, lists of ids (`{"pro": {"CHF": {"year": ["pri_test"]}}}`). The string →
   list step, the keys' normalisation and the one-id check are the field's validation,
   which runs when the settings are built, never on assignment; a bare string is read
-  character by character (`billing_price_id` answers `"p"`). From kastlan's 0.32 report.
+  character by character (`billing_price_id` answers `"p"`). From App B's 0.32 report.
 * `row_changes` hands `status`, `source` and `provider` back as the kit's `StrEnum`s; they
   compare equal to and store as their string values, so an app writing `.value` sees no
-  difference. From Kurvenschmiede's 0.32 report.
+  difference. From App C's 0.32 report.
 * `in_good_standing(None)` is true, so with RLS on the subscription table a guest who
   reads the payer's row back as nothing makes the gate FAIL OPEN: read the payer's row
   with the bypass, or treat a missing row as an error where one must exist. From
-  keksdose's 0.32 report.
+  App A's 0.32 report.
 * `PlanChangeRequest`: a running beta grant given no `comped_until` keeps its beta — only
   the plan moves, and the beta still ends at the launch plus 12 months — or a pre-launch
-  plan move would be free for good (keksdose's `kept_beta`). The kit writes no row, so the
-  rule is the app's. From keksdose's 0.32 report.
+  plan move would be free for good (App A's `kept_beta`). The kit writes no row, so the
+  rule is the app's. From App A's 0.32 report.
 
 ## [0.6.0] (2026-10-08)
 
@@ -2741,7 +2741,7 @@ with §10.6). Additive but for the two notes under Changed.
     (everyone is in good standing while billing is off).
   * **plans:** `PlanSpec(code, limits, prices, sort)` with gross prices in strict integer
     minor units keyed by `(currency, interval)`; `plan_catalogue()` (no duplicate codes,
-    the same dimensions in every plan); `normalize_plan()` (lowercase, so keksdose's
+    the same dimensions in every plan); `normalize_plan()` (lowercase, so App A's
     uppercase history reads the same); `check_limit(plan, dimension, used, *, adding=1)`
     raising `PlanLimitError`, 402 `{detail, code: "plan_limit", dimension, plan, limit,
     used}`; `dimensions_over_limit()`; `BillingCurrency` (CHF, EUR), `BillingInterval`,
@@ -2768,8 +2768,8 @@ with §10.6). Additive but for the two notes under Changed.
   * **errors:** `BillingError` (`billing_disabled` 404, `billing_read_only` 402,
     `billing_not_configured` 503, `invalid_signature` 400) and `PlanLimitError` join
     `CONTRACT_ERRORS`, so `install_contract_error_handlers` answers them.
-* **user_admin:** `AdminAction.PLAN` (`"plan"`, keksdose's word) at the `acknowledge` level
-  (billing §6). keksdose's stored rows read as the kit's action, and its type-ignore on
+* **user_admin:** `AdminAction.PLAN` (`"plan"`, App A's word) at the `acknowledge` level
+  (billing §6). App A's stored rows read as the kit's action, and its type-ignore on
   `AdminActionRow` can go.
 * **auth:** the account's text size and contrast (text-size §6, §10.6): `TEXT_SIZES`
   (`normal`, `large`, `xlarge`), `CONTRAST_MODES` (`system`, `standard`, `more`), their
@@ -2792,15 +2792,15 @@ with §10.6). Additive but for the two notes under Changed.
 * **user_admin:** `admin_action_record` keeps an app's own action as written
   (`"reseed_demo"`), as `AdminActionRow` reads it back since 0.5.1; it used to raise
   `'…' is not a valid AdminAction`. A known value is still stored as the enum's value, and
-  an empty or blank action is still a `ValueError`. Found by keksdose after adopting 0.5.1.
+  an empty or blank action is still a `ValueError`. Found by App A after adopting 0.5.1.
 
 ## [0.5.1] (2026-10-07)
 
-From the apps' 0.31 adoptions (kastlan, keksdose).
+From the apps' 0.31 adoptions (App B, App A).
 
 ### Fixed
 
-* **user_admin:** `AdminActionRow.action` takes the app's own action as a string (keksdose's
+* **user_admin:** `AdminActionRow.action` takes the app's own action as a string (App A's
   `plan`), as `admin_action_record` already did. `FACT_SUFFIXES` gains `revoked` and
   `valid` (`api_tokens_revoked` is a fact, not a secret), and `SECRET_VALUE_PATTERNS`
   catches a Web Push endpoint under any key (a capability URL). The README now
@@ -2828,14 +2828,14 @@ status below: no public name is removed or renamed.
   (`plan_update` decides it from `is_admin`); anyone else's still goes to `OPEN`. The
   author's lane is OPEN / READY / IN_PROGRESS, and the refusal says so.
   `AWAITING_STATUSES` gains `OPEN`, as the kit's does.
-* **auth:** `TokenResponse`'s docstring no longer describes keksdose's 60-minute demo
+* **auth:** `TokenResponse`'s docstring no longer describes App A's 60-minute demo
   token: a demo's token lives to the account's end (`expires_at`).
 
 ### Added
 
 * **user_admin:** `UserListResponse.levels` (action → `ConfirmationLevel`, so a roster
   renders the right confirmation before its first request) and `SUMMARY_ACTIVE_ADMINS`,
-  the `summary` key the last-admin lock reads. kastlan's and Kurvenschmiede's list shape.
+  the `summary` key the last-admin lock reads. App B's and App C's list shape.
 * **settings:** a new module (settings §6).
   * `apply_patch(obj, update, *, not_nullable, defaults=None)`: §6.1's rules 1–3 over a
     body's `model_fields_set`, for PATCH and PUT bodies alike — an omitted field keeps its
@@ -2878,7 +2878,7 @@ status below: no public name is removed or renamed.
   `de-CH`); `check.sh` runs it after `uv build`, so every release attaches it.
   `limiter`, `cors`, `uploads` and `errors` gain an `__all__`.
 
-* **feedback:** `FeedbackStatus.READY` (feedback contract §8.2, keksdose live #396), the
+* **feedback:** `FeedbackStatus.READY` (feedback contract §8.2, App A live #396), the
   triage step between `OPEN` and `IN_PROGRESS`: OPEN is "filed, not yet triaged", READY
   "released for implementation". `initial_status(author_is_admin=, crash=False)` → READY
   for an admin's own report, OPEN otherwise and for every crash; `rework_status(
@@ -2891,7 +2891,7 @@ status below: no public name is removed or renamed.
 The user-administration half of the user-management round (ui-kit 0.30.0,
 `docs/user-admin-harmonization.md` §7): the admin rules and their confirmation levels,
 the user list's query, the audit row, the wire shapes, the two-stage deletion, the
-account export and the email change's token. With it, Kurvenschmiede's mail findings: a
+account export and the email change's token. With it, App C's mail findings: a
 whole HTML document, and a Reply-To.
 
 ### ⚠ BREAKING CHANGES
@@ -2906,7 +2906,7 @@ whole HTML document, and a Reply-To.
 
 * **user_admin:** a new subpackage, Layer 1 like the rest.
   * **rules:** `refuse_self(actor_id, target_id)` and `refuse_last_admin(target_is_admin=,
-    active_admins=, change_removes_admin=)` (Kurvenschmiede's rules; kastlan counts per
+    active_admins=, change_removes_admin=)` (App C's rules; App B counts per
     company); `confirm_email_matches` (normalised, caseless, a `+tag` kept);
     `require_confirmation(level, target_email=, acknowledged=, confirm_email=)`:
     acknowledge takes the checkbox or the typed address, type_email the address only.
@@ -2914,17 +2914,17 @@ whole HTML document, and a Reply-To.
     `CONFIRMATION_LEVELS`, the §4.2 table: `type_email` for deactivate, erase, transfer
     and the user's own deletion request; `acknowledge` for a role or a forced password
     change. `confirmation_level(action, at_least=)` treats the contract's level as a
-    floor, which an app may raise (keksdose's password-wrap rule) and never lower.
+    floor, which an app may raise (App A's password-wrap rule) and never lower.
   * **roster:** `parse_roster_query(…)` → `UserListQuery`, or `RosterQueryError` (422).
     The sort keys are `SORT_KEYS`; the contract's `-key` and DataTable's `key.desc` both
     work, each key once, and the default is newest first. The states are
-    `STATE_TOKENS`: §3.1's plus keksdose's `verified`, comma-separated or repeated, and
+    `STATE_TOKENS`: §3.1's plus App A's `verified`, comma-separated or repeated, and
     an app may narrow or widen them. Roles can be checked against the app's own; limit
     1–200; `q` is trimmed, with `search_pattern` for `LIKE`.
   * **audit:** `admin_action_record(action, actor_id=, target_user_id=, target_email=,
     detail=, company_id=, now=)` returns the row's fields. `company_id` is included only
     when given, and `now` is stored as given. `audit_detail` refuses whatever could carry
-    content or a secret (§9.6, Kurvenschmiede's encrypted columns): a string must be a
+    content or a secret (§9.6, App C's encrypted columns): a string must be a
     short token, keys may not be named like secrets nor values shaped like them, and the
     rest is JSON scalars, lists and objects at most three deep and 2 KB.
   * **schemas:** `AdminUserRow` (the `UserResponse` core plus `last_login_at`,
@@ -2972,7 +2972,7 @@ The account half of the sign-in and sign-up harmonisation (ui-kit 0.29.0,
 * **auth:** a new subpackage, Layer 1 like the rest — no database, no app `User`, no
   routes, and no JWT signing (each app keeps its library).
   * **accounts:** `normalise_email` (trim + lower-case, never strips a `+tag`);
-    `tagged_variant` (keksdose's `taggedEmail`); `invitation_accepts` (the exact address
+    `tagged_variant` (App A's `taggedEmail`); `invitation_accepts` (the exact address
     or the app's own tag on it); `verified_by_invitation` (the exact address only — a
     tagged sign-up verifies by its own mail); `addresses_for_reset` (the submitted address,
     then its tagged variant); `registration_decision` → `RegistrationDecision`
@@ -2986,7 +2986,7 @@ The account half of the sign-in and sign-up harmonisation (ui-kit 0.29.0,
     `RESET_TTL` 1 h, `VERIFY_TTL` 48 h, `INVITE_TTL` 14 d. `access_claims`,
     `refresh_claims`, `challenge_claims` (`ChallengeKind`) build `{sub, type, iat, exp}`
     with a fractional `iat` and refuse an `extra` that overrides them or carries a name,
-    an email or a locale; `token_is_revoked(iat, sessions_invalid_before)` is keksdose's
+    an email or a locale; `token_is_revoked(iat, sessions_invalid_before)` is App A's
     exact, fail-closed check. `ACCESS_TOKEN_LIFETIME` 24 h and `REFRESH_TOKEN_LIFETIME`
     30 d as the settings' defaults.
   * **limits:** `AuthLimiters` — login, the 2FA / set-password steps (per IP and per
@@ -3005,7 +3005,7 @@ The account half of the sign-in and sign-up harmonisation (ui-kit 0.29.0,
     `email_taken`, `invitation_invalid`, `invitation_expired`, `token_invalid`) and
     `AuthError(code, detail=None)` with `status_code` and `code`, in `CONTRACT_ERRORS`.
 * **mail:** a new module. `MailText`, `MailMessage`, `pick(locale, texts)` (the exact tag,
-  its language, then `de-CH` → `de` → `en`), `render_message` (keksdose's layout, every
+  its language, then `de-CH` → `de` → `en`), `render_message` (App A's layout, every
   part escaped, the link required http(s) and escaped in the `href`), the `Mailer`
   protocol, `ConsoleMailer` and `ResendClient` — behind the new optional `mail` extra
   (`httpx>=0.28`): injected key and sender, a timeout per attempt, one retry only on a
@@ -3014,7 +3014,7 @@ The account half of the sign-in and sign-up harmonisation (ui-kit 0.29.0,
 * **errors:** `contract_error_response` adds `"code"` to the body for a refusal that
   carries one; every other refusal answers exactly as before.
 * **translation_review:** `area_like_patterns(areas)` and `LIKE_ESCAPE` — `in_areas` as
-  SQL `LIKE` patterns, for a listing that filters by area in the query (Kurvenschmiede's
+  SQL `LIKE` patterns, for a listing that filters by area in the query (App C's
   finding: its SQL filter bypassed the `kit.<area>.` arm).
 * **limiter:** `SlidingWindowRateLimiter.count(key)` and `forget(key)`.
 
@@ -3035,7 +3035,7 @@ removed or renamed.
 
 ## [0.2.0] (2026-10-04)
 
-What keksdose asked for on switching to 0.1.0. Additive: no name is removed or renamed,
+What App A asked for on switching to 0.1.0. Additive: no name is removed or renamed,
 and every new parameter defaults to the canon's behaviour.
 
 ### Added
@@ -3043,38 +3043,38 @@ and every new parameter defaults to the canon's behaviour.
 * **errors:** `install_contract_error_handlers(app)` registers `contract_error_response`
   (`{"detail": str(exc)}` at `exc.status_code`) for every class in `CONTRACT_ERRORS`, so a
   kit refusal no endpoint caught keeps its 403 / 413 / 415 / 422 beside an app-wide
-  `ValueError` → 400 handler (keksdose's and Kurvenschmiede's). Starlette resolves
+  `ValueError` → 400 handler (App A's and App C's). Starlette resolves
   handlers along the MRO, so the order of registration does not matter.
 * **uploads:** `read_capped_upload(file, max_bytes)` reads a Starlette `UploadFile` one
   byte past the cap and no further: over it `UploadTooLargeError` (413), empty
   `EmptyUploadError` (400). `check_upload`'s docstring points at it instead of telling
   each app to write the read itself.
 * **uploads:** `ensure_decodable_image(data, media_type)` behind the optional `images`
-  extra (`pillow>=11`): keksdose's dev#510 guard, lifted as it is — Pillow opens any
+  extra (`pillow>=11`): App A's dev#510 guard, lifted as it is — Pillow opens any
   `image/*` and `verify()`s it (no `load()`), every failure is `NotAnImageError` (400), the
   decompression-bomb limit is Pillow's own `MAX_IMAGE_PIXELS`, and non-image types and
   `UNDECODABLE_IMAGE_TYPES` (HEIC/HEIF) pass unparsed. A truncated PNG or WebP is refused;
   a JPEG or GIF cut off mid-raster still passes. Without the extra every call raises
   `ImportError` naming it.
 * **translation_review:** `TranslationLocaleError` and `TranslationAreaError` carry
-  `status_code = 422`, `TranslationAccessError` `403` (keksdose's mapping), and are in
+  `status_code = 422`, `TranslationAccessError` `403` (App A's mapping), and are in
   `CONTRACT_ERRORS`.
 
 ### Fixed
 
 * **uploads:** declared `text/plain` without a NUL byte is text in any encoding again —
-  keksdose's policy, which its support chat shares; 0.1.0 took Kurvenschmiede's UTF-8 rule
+  App A's policy, which its support chat shares; 0.1.0 took App C's UTF-8 rule
   and refused a Windows-1252 export with a 415. Text is only ever served as an
   `attachment`, so its encoding is no security property. `is_plain_text`, `sniffed_type`,
   `check_upload` and `store_attachment` take `require_utf8_text=False`;
-  **Kurvenschmiede passes `True`** to keep its rule.
+  **App C passes `True`** to keep its rule.
 
 ### Docs
 
 * `decide_crash`'s candidate is the newest row with the fingerprint whose status is NOT
-  terminal — the app's query filters `TERMINAL_STATUSES` (keksdose
-  `feedback_service.py:312-318`); the newest row of any status filed a duplicate when an
-  older row was re-opened after a newer one was settled (kastlan's finding).
+  terminal — the app's query filters `TERMINAL_STATUSES` (App A's
+  feedback service); the newest row of any status filed a duplicate when an
+  older row was re-opened after a newer one was settled (App B's finding).
 * README: the 50 000-character `body` cap and the 8 KB `context` cap are behaviour changes
   for an app switching over (a rework on a long body answers 422; a huge URL in `context`
   can refuse a report — the ui-kit will cap it client-side); how each app installs the
@@ -3083,7 +3083,7 @@ and every new parameter defaults to the canon's behaviour.
 ## [0.1.0] (2026-10-04)
 
 Layer 1: the cross-app contracts as code (`docs/feedback-harmonization.md` §3 in
-`Eifi1/ui-kit`), lifted from keksdose's backend with a `file:line` citation on every rule.
+`Eifi1/ui-kit`), lifted from App A's backend with a `file:line` citation on every rule.
 
 ### Added
 
@@ -3094,26 +3094,26 @@ Layer 1: the cross-app contracts as code (`docs/feedback-harmonization.md` §3 i
   server-side rework re-open, `resolved_at` enter/leave, CRASH refusal) as a pure
   function over the stored status and body; rework bodies (`append_rework`,
   `rework_count` anchored on `^---\s*REWORK\b`, `split_body_attachments`); crash filing
-  (`crash_fingerprint` byte-identical to keksdose's, pinned by golden vectors;
+  (`crash_fingerprint` byte-identical to App A's, pinned by golden vectors;
   `decide_crash` fold-or-file; title, body and context builders); erasure
   (`FEEDBACK_CONTEXT_KEEP` with `environment`, `scrub_text`, `anonymise_feedback`,
   `attachment_keys_to_purge`); `AttachmentUrlPolicy` for `screenshot_url` AND
   `attachment_urls`, with each app's key pattern; `stamp_identity` and the 8 KB context cap.
-* **uploads:** type detection by magic bytes (Kurvenschmiede's `sniffed_type`, no
+* **uploads:** type detection by magic bytes (App C's `sniffed_type`, no
   Pillow), `check_upload` with the contract's 400 / 413 / 415 refusals as exceptions,
   `store_attachment` over an app-supplied `save`, `inline_or_attachment`, a header-safe
   `content_disposition`.
-* **limiter:** keksdose's `SlidingWindowRateLimiter` and a per-app `FeedbackLimiters`.
+* **limiter:** App A's `SlidingWindowRateLimiter` and a per-app `FeedbackLimiters`.
 * **cors:** `ExtraOriginCorsMiddleware` with per-path methods and headers, never
   `Allow-Credentials`, stripping `CORSMiddleware`'s leak; `assert_outside_cors_middleware`;
   `parse_extra_origins`.
 * **translation_review:** the review wire shapes, the `kit.` key scope, grants over an
   app's locales and areas, and the review-token format (per-app prefix, SHA-256 only).
 
-### Fixed against keksdose (each app takes it with adoption)
+### Fixed against App A (each app takes it with adoption)
 
 * `screenshot_url` is validated like `attachment_urls` (contract §3.4 MUST).
-* Attachment keys and URLs anchor with `\Z`: keksdose's `^…$` patterns accept a trailing
+* Attachment keys and URLs anchor with `\Z`: App A's `^…$` patterns accept a trailing
   newline.
 * Erasure strips the body's rework `[screenshot]` lines and purges their objects under the
   same shared-key check as the two picture columns.
