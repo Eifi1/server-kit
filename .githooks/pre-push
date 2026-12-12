@@ -17,6 +17,10 @@ else
   echo "pre-push: node is not installed; the commit-message check is skipped."
 fi
 
+# 1b. No private app by name in a pushed commit message (README → "Private apps stay
+#     unnamed"): scripts/private_names.py holds the names as hashes.
+printf '%s\n' "$input" | uv run --quiet --no-sync python -I scripts/private_names.py --pushed "${1:-origin}" || exit 1
+
 # 2. Dependabot's half, locally (the kit's own eifi1_server_kit.dependency_check, 0.33, the
 #    module every app's hook runs; Marcel, 2026-10-16, as keksdose's): an open Dependabot
 #    alert blocks the push unless this branch's lockfile already fixes it; newer
