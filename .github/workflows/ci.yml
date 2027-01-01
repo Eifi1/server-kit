@@ -33,7 +33,7 @@ jobs:
       # `before` and checks its tip's range only. No .versionrc: the Conventional Commits
       # defaults, as in the hook. Move this pin with scripts/sync-commit-rules.py's.
       - name: Commit messages — Conventional Commits
-        uses: Eifi1/shared-workflows/actions/commit-check@b4f160070fe9a80273925839ae60db80f1674747 # v1.3.1
+        uses: Eifi1/shared-workflows/actions/commit-check@edbfeb7629cd6db1ef79be5a278aca52a153f29c # v1.3.2
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
